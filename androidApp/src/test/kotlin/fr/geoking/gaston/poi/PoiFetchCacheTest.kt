@@ -1,16 +1,30 @@
 package fr.geoking.gaston.poi
 
 import fr.geoking.gaston.AppSettings
+import fr.geoking.gaston.FeatureFlag
 import fr.geoking.gaston.FuelCard
 import fr.geoking.gaston.PoiProviderSelectionMode
 import fr.geoking.gaston.effectiveProviders
 import fr.geoking.gaston.poi.EnergyFilterMode
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class PoiFetchCacheTest {
+
+    @BeforeTest
+    fun enableRadarFeatureFlag() {
+        // speed_camera → Radar is gated by FeatureFlag.RADAR (off by default).
+        FeatureFlag.setOverride(FeatureFlag.Key.RADAR, true)
+    }
+
+    @AfterTest
+    fun clearFeatureFlagOverrides() {
+        FeatureFlag.clearOverrides()
+    }
 
     @Test
     fun buildPoiFetchKey_ignoresCategoryOrder() {
