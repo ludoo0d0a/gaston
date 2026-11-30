@@ -2,6 +2,7 @@ package fr.geoking.gaston.ui
 
 import fr.geoking.gaston.R
 import fr.geoking.gaston.poi.BrandRegistry
+import fr.geoking.gaston.poi.Poi
 import java.util.Locale
 
 /**
@@ -283,6 +284,18 @@ object BrandHelper {
         }
 
         // 3. No match: return null to let UI handle fallback icon (plug vs pump)
+        return null
+    }
+
+    /**
+     * Resolve brand icon from [Poi.brand], then operator / name / siteName.
+     * Prefer this for markers and list rows so logos show even when brand was not yet enriched.
+     */
+    fun getBrandInfoForPoi(poi: Poi): BrandInfo? {
+        getBrandInfo(poi.brand)?.let { return it }
+        getBrandInfo(poi.operator)?.let { return it }
+        getBrandInfo(poi.name)?.let { return it }
+        getBrandInfo(poi.siteName)?.let { return it }
         return null
     }
 

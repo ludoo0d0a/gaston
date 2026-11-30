@@ -1,12 +1,34 @@
 package fr.geoking.gaston.ui
 
 import fr.geoking.gaston.R
+import fr.geoking.gaston.poi.Poi
+import fr.geoking.gaston.poi.PoiCategory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class BrandHelperTest {
+
+    @Test
+    fun getBrandInfoForPoi_usesOperatorWhenBrandMissing() {
+        val poi = Poi(
+            id = "e1",
+            name = "Borne publique",
+            address = "Addr",
+            latitude = 48.85,
+            longitude = 2.35,
+            brand = null,
+            operator = "Tesla",
+            isElectric = true,
+            poiCategory = PoiCategory.Irve,
+        )
+        val info = BrandHelper.getBrandInfoForPoi(poi)
+        assertNotNull(info)
+        assertEquals("Tesla", info.displayName)
+        assertEquals(R.drawable.ic_brand_tesla, info.iconResId)
+    }
+
 
     @Test
     fun testTeslaMatching() {

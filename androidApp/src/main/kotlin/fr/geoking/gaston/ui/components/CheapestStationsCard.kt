@@ -244,7 +244,7 @@ private fun CheapestStationItem(
     isCheapest: Boolean,
     onClick: () -> Unit
 ) {
-    val brandInfo = BrandHelper.getBrandInfo(poi.brand)
+    val brandInfo = BrandHelper.getBrandInfoForPoi(poi)
     val distance = if (userLatitude != null && userLongitude != null) {
         approxDistanceKm(userLatitude, userLongitude, poi.latitude, poi.longitude)
     } else null

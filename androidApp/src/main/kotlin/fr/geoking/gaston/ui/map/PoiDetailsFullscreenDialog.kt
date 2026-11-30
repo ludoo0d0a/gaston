@@ -101,7 +101,7 @@ fun PoiDetailsFullscreenDialog(
     }
 
     val resolvedAvailability = currentPoi.resolveAvailabilitySummary(availabilitySummary)
-    val brandInfo = BrandHelper.getBrandInfo(currentPoi.brand)
+    val brandInfo = BrandHelper.getBrandInfoForPoi(currentPoi)
     val sources = remember(currentPoi.source) {
         currentPoi.source
             ?.split("+")

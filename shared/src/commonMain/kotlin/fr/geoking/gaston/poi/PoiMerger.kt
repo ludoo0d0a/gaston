@@ -637,8 +637,42 @@ object PoiMerger {
         }
     }
 
+    /**
+     * Sync fill of [Poi.brand] from name / site / operator via [BrandRegistry].
+     * Cheap and offline — run on every emission so map/widget logos appear immediately
+     * without waiting for supermarket Overpass enrich.
+     */
+    fun enrichKnownBrands(pois: List<Poi>): List<Poi> {
+        if (pois.isEmpty()) return pois
+        var changed = false
+        val out = pois.map { poi ->
+            if (!isEnergyStation(poi) || !brandMissingOrGeneric(poi)) return@map poi
+            val haystack = listOfNotNull(poi.name, poi.siteName, poi.operator)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+            val detected = BrandRegistry.findBrand(haystack, poi.brand) ?: return@map poi
+            if (detected.equals(poi.brand, ignoreCase = true)) return@map poi
+            changed = true
+            poi.copy(brand = detected)
+        }
+        return if (changed) out else pois
+    }
+
     fun hasNoBrand(poi: Poi): Boolean {
         if (poi.poiCategory != PoiCategory.Gas) return false
+        return brandMissingOrGeneric(poi)
+    }
+
+    private fun isEnergyStation(poi: Poi): Boolean {
+        val cat = poi.poiCategory
+        return cat == PoiCategory.Gas ||
+            cat == PoiCategory.Irve ||
+            cat == PoiCategory.BatterySwap ||
+            poi.isElectric ||
+            (cat == null && !poi.fuelPrices.isNullOrEmpty())
+    }
+
+    private fun brandMissingOrGeneric(poi: Poi): Boolean {
         val brand = poi.brand?.trim()?.lowercase()
         val generic = setOf("station", "independant", "independant (gms)", "sans enseigne", "autoroute", "route")
         return brand.isNullOrBlank() || brand in generic

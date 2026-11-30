@@ -125,7 +125,7 @@ class PhoneDashboardViewModel(
                 .debounce(300)
                 .collectLatest { (key, provider) ->
                     val selectedLoc = key.selectedLocation
-                    rawNearbyPois.value = emptyList()
+                    // Keep prior results visible until the first new emission (cache/network).
                     isLoadingPois.value = true
                     searchError.value = null
 
@@ -158,6 +158,7 @@ class PhoneDashboardViewModel(
                         userLon.value = baseLon
 
                         try {
+                            var firstEmission = true
                             provider.searchFlow(
                                 PoiSearchRequest(
                                     latitude = baseLat,
@@ -167,7 +168,9 @@ class PhoneDashboardViewModel(
                                 )
                             ).collect { result ->
                                 if (result.pois.isEmpty()) return@collect
-                                rawNearbyPois.value = if (rawNearbyPois.value.isEmpty()) {
+                                // First emission replaces (correct center); later waves merge brand enrich.
+                                rawNearbyPois.value = if (firstEmission || rawNearbyPois.value.isEmpty()) {
+                                    firstEmission = false
                                     result.pois
                                 } else {
                                     fr.geoking.gaston.poi.PoiMerger.mergeInto(rawNearbyPois.value, result.pois)

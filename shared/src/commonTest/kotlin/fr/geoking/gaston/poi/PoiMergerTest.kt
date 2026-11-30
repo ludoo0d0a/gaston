@@ -340,6 +340,57 @@ class PoiMergerTest {
     }
 
     @Test
+    fun enrichKnownBrands_fillsGasAndEvFromNameOrOperator() {
+        val gasFromName = Poi(
+            id = "g1",
+            name = "Station Total Access",
+            address = "Addr",
+            latitude = 48.85,
+            longitude = 2.35,
+            brand = null,
+            poiCategory = PoiCategory.Gas,
+        )
+        val gasGeneric = Poi(
+            id = "g2",
+            name = "Station",
+            address = "Addr",
+            latitude = 48.85,
+            longitude = 2.35,
+            brand = "Sans Enseigne",
+            poiCategory = PoiCategory.Gas,
+        )
+        val evFromOperator = Poi(
+            id = "e1",
+            name = "Borne publique",
+            address = "Addr",
+            latitude = 48.85,
+            longitude = 2.35,
+            brand = null,
+            operator = "Ionity",
+            isElectric = true,
+            poiCategory = PoiCategory.Irve,
+        )
+        val alreadyBranded = Poi(
+            id = "g3",
+            name = "Shell",
+            address = "Addr",
+            latitude = 48.85,
+            longitude = 2.35,
+            brand = "Shell",
+            poiCategory = PoiCategory.Gas,
+        )
+
+        val enriched = PoiMerger.enrichKnownBrands(
+            listOf(gasFromName, gasGeneric, evFromOperator, alreadyBranded),
+        )
+
+        assertEquals("Total", enriched.find { it.id == "g1" }!!.brand)
+        assertEquals("Sans Enseigne", enriched.find { it.id == "g2" }!!.brand)
+        assertEquals("Ionity", enriched.find { it.id == "e1" }!!.brand)
+        assertEquals("Shell", enriched.find { it.id == "g3" }!!.brand)
+    }
+
+    @Test
     fun enrichBrandsFromSupermarkets_enrichesNearStations() {
         val lat = 48.85
         val lon = 2.35

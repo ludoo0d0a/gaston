@@ -368,10 +368,12 @@ class SelectorPoiProvider(
         providers: Set<PoiProviderType>,
     ): List<Poi> {
         // Never show enrich-only OSM fuel as map/list pins (preserves DataGouv names + brand icons).
-        val mapPois = pois.filter { poi ->
-            !poi.id.startsWith(OSM_FUEL_ENRICH_ID_PREFIX) &&
-                !(isOsmFuelEnrichCachePoi(poi) && PoiProviderType.Overpass !in providers)
-        }
+        val mapPois = PoiMerger.enrichKnownBrands(
+            pois.filter { poi ->
+                !poi.id.startsWith(OSM_FUEL_ENRICH_ID_PREFIX) &&
+                    !(isOsmFuelEnrichCachePoi(poi) && PoiProviderType.Overpass !in providers)
+            },
+        )
         val enrichRadiusKm = request.viewport?.let { v ->
             radiusKmFromMapViewport(request.latitude, request.longitude, v).coerceIn(1, 50)
         } ?: 10
@@ -391,9 +393,15 @@ class SelectorPoiProvider(
         } else {
             mapPois
         }
-        // Persist direction onto in-memory cache so triangles survive without re-query.
-        if (enriched !== mapPois) {
-            synchronized(cacheLock) {
+        // Persist known brands + radar direction onto in-memory cache so logos/triangles survive.
+        synchronized(cacheLock) {
+            for (poi in mapPois) {
+                val cached = cachedPois[poi.id] ?: continue
+                if (!poi.brand.isNullOrBlank() && cached.brand != poi.brand) {
+                    cachedPois[poi.id] = cached.copy(brand = poi.brand)
+                }
+            }
+            if (enriched !== mapPois) {
                 for (poi in enriched) {
                     if (poi.poiCategory == PoiCategory.Radar &&
                         fr.geoking.gaston.aac.RadarOsmEnricher.alreadyHasDirection(poi)
@@ -456,6 +464,28 @@ class SelectorPoiProvider(
         toRemove.forEach {
             cachedPois.remove(it)
             poiSeenAtMs.remove(it)
+        }
+    }
+
+    private fun persistCachedPoisAsync(updatedAtMs: Long = System.currentTimeMillis()) {
+        val entitiesToPersist = synchronized(cacheLock) { cachedPois.values.toList() }
+        launch {
+            try {
+                val entities = entitiesToPersist.map { p ->
+                    PoiCacheEntity(
+                        id = p.id,
+                        latitude = p.latitude,
+                        longitude = p.longitude,
+                        name = p.name,
+                        address = p.address,
+                        poiJson = json.encodeToString(p),
+                        updatedAtMs = updatedAtMs,
+                    )
+                }
+                poiCacheDao.insertPois(entities)
+            } catch (e: Exception) {
+                Log.e("SelectorPoiProvider", "Failed to persist POIs", e)
+            }
         }
     }
 
@@ -705,6 +735,32 @@ class SelectorPoiProvider(
                     effectiveProviders = providers.map { it.name }.sorted(),
                     poiCount = currentAlreadyCoveredResult.pois.size,
                 )
+                // Cache hit still runs GMS brand enrich so logos fill without a full refetch.
+                val cachedForEnrich = synchronized(cacheLock) { cachedPois.values.toList() }
+                if (cachedForEnrich.any { PoiMerger.hasNoBrand(it) }) {
+                    val brandEnriched = enrichBrandsFromSupermarkets(
+                        pois = cachedForEnrich,
+                        latitude = request.latitude,
+                        longitude = request.longitude,
+                        viewport = request.viewport,
+                    )
+                    if (brandEnriched != cachedForEnrich) {
+                        synchronized(cacheLock) {
+                            PoiMerger.mergeInto(cachedPois, brandEnriched)
+                            brandEnriched.forEach { poiSeenAtMs[it.id] = System.currentTimeMillis() }
+                        }
+                        send(
+                            PoiSearchResult(
+                                pois = finalizePois(
+                                    synchronized(cacheLock) { cachedPois.values.toList() },
+                                    request,
+                                    providers,
+                                ),
+                            ),
+                        )
+                        persistCachedPoisAsync()
+                    }
+                }
                 return@channelFlow
             }
         }
@@ -871,25 +927,7 @@ class SelectorPoiProvider(
         )
 
         // Persist on the provider scope (not channelFlow children) so collectors clear promptly.
-        val entitiesToPersist = synchronized(cacheLock) { cachedPois.values.toList() }
-        this@SelectorPoiProvider.launch {
-            try {
-                val entities = entitiesToPersist.map { p ->
-                    PoiCacheEntity(
-                        id = p.id,
-                        latitude = p.latitude,
-                        longitude = p.longitude,
-                        name = p.name,
-                        address = p.address,
-                        poiJson = json.encodeToString(p),
-                        updatedAtMs = mergedNow
-                    )
-                }
-                poiCacheDao.insertPois(entities)
-            } catch (e: Exception) {
-                Log.e("SelectorPoiProvider", "Failed to persist POIs", e)
-            }
-        }
+        persistCachedPoisAsync(mergedNow)
     }
 
     override suspend fun searchResult(request: PoiSearchRequest): PoiSearchResult {

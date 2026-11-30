@@ -354,7 +354,7 @@ fun MarketingAndroidAutoListScreen() {
 private fun MarketingBrandIcon(poi: Poi, modifier: Modifier = Modifier.size(40.dp)) {
     val context = LocalContext.current
     val image = remember(poi.id) {
-        val brandInfo = BrandHelper.getBrandInfo(poi.brand)
+        val brandInfo = BrandHelper.getBrandInfoForPoi(poi)
         val category = poi.poiCategory ?: if (poi.isElectric) PoiCategory.Irve else PoiCategory.Gas
         val categoryColor = PoiMarkerHelper.getPoiColor(poi, category, emptySet(), emptySet())
 

@@ -66,7 +66,7 @@ fun PoiDetailCard(
     val resolvedAvailability = poi.resolveAvailabilitySummary(availabilitySummary)
     val rawSiteName = poi.siteName?.takeIf { it.isNotBlank() } ?: poi.name
     val isGenericName = isGenericStationName(rawSiteName)
-    val brandInfo = BrandHelper.getBrandInfo(poi.brand)
+    val brandInfo = BrandHelper.getBrandInfoForPoi(poi)
     val locationSummary = buildList {
         listOf(poi.townLocal, poi.postcode).filter { !it.isNullOrBlank() }.joinToString(", ").takeIf { it.isNotBlank() }?.let { add(it) }
         poi.countryLocal?.takeIf { it.isNotBlank() }?.let { add(it) }

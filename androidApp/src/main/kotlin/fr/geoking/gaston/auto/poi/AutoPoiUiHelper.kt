@@ -172,7 +172,7 @@ object AutoPoiUiHelper {
         sizePx: Int = 128
     ): CarIcon {
         val resolvedAvailability = poi.resolveAvailabilitySummary(availability)
-        val brandInfo = BrandHelper.getBrandInfo(poi.brand)
+        val brandInfo = BrandHelper.getBrandInfoForPoi(poi)
         val category = poi.poiCategory ?: if (poi.isElectric) PoiCategory.Irve else PoiCategory.Gas
         val categoryColor = PoiMarkerHelper.getPoiColor(poi, category, effectiveEnergyTypes, effectivePowerLevels)
 
@@ -337,7 +337,7 @@ object AutoPoiUiHelper {
         // 1. Station name + address (template title is name-only on map detail screens)
         val title = if (isFavorite) "⭐ ${poiDetailTitle(poi)}" else poiDetailTitle(poi)
         val brandIcon = buildPoiIcon(carContext, poi, effectiveEnergyTypes, effectivePowerLevels)
-        val brandInfo = BrandHelper.getBrandInfo(poi.brand)
+        val brandInfo = BrandHelper.getBrandInfoForPoi(poi)
 
         val headerRow = Row.Builder().setTitle(title)
         // For PlaceListMapTemplate (includePlace=true), we MUST provide a Place in Metadata and NO image.
@@ -489,7 +489,7 @@ object AutoPoiUiHelper {
 
         // Headline: brand · distance · best-price/power label
         val title = poiDisplayName(poi)
-        val brandInfo = BrandHelper.getBrandInfo(poi.brand)
+        val brandInfo = BrandHelper.getBrandInfoForPoi(poi)
         val headlineParts = mutableListOf<String>()
         brandInfo?.displayName?.takeIf { it.isNotBlank() && it != title }?.let { headlineParts.add(it) }
         distanceFromLatLon?.let { (lat, lon) ->

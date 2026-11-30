@@ -82,7 +82,7 @@ object PoiMarkerHelper {
             MarkerStyle.Bubble -> Unit
         }
         val label = getPoiLabel(poi, effectiveEnergyTypes, effectivePowerLevels)
-        val brandInfo = BrandHelper.getBrandInfo(poi.brand)
+        val brandInfo = BrandHelper.getBrandInfoForPoi(poi)
         val amenityStyle = if (brandInfo == null) {
             AmenityIconCatalog.styleForWeatherPoi(poi)
                 ?: AmenityIconCatalog.styleForTrafficPoi(poi)
