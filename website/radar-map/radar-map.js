@@ -9,6 +9,8 @@ const LIST = document.getElementById("radarList");
 const ATTR = document.getElementById("attribution");
 const FORM = document.getElementById("controls");
 const LIMITED = document.getElementById("limitedNotice");
+const SHEET = document.getElementById("radarSheet");
+const SHEET_HANDLE = document.getElementById("sheetHandle");
 
 const params = new URLSearchParams(location.search);
 const hasDeepLink = params.has("lat");
@@ -388,39 +390,105 @@ function renderData(data) {
     features: approachFeatures,
   });
 
+  const center = map.getCenter();
+  const sorted = [...(data.radars || [])].sort(
+    (a, b) =>
+      haversineKm(center.lat, center.lng, a.lat, a.lon) -
+      haversineKm(center.lat, center.lng, b.lat, b.lon),
+  );
   LIST.innerHTML = "";
-  for (const r of data.radars || []) {
+  for (const r of sorted) {
     const approaches = byRadar.get(r.id) || [];
     const li = document.createElement("li");
     li.dataset.id = r.id;
     if (selectedId === r.id) li.classList.add("active");
+    const props = r.props || {};
+    const road =
+      approaches[0]?.ref ||
+      approaches[0]?.name ||
+      props.tranche ||
+      props.name ||
+      props.num_ro_de_radar ||
+      "";
+    const place = props.commune || props.dir || r.country || "";
     const dirLabel = r.bidirectional
       ? "double sens"
       : approaches[0]?.approach_bearing_deg != null
-        ? `cap ${Math.round(approaches[0].approach_bearing_deg)}°`
-        : "sens n/d";
-    const country = r.country || "";
+        ? `${Math.round(approaches[0].approach_bearing_deg)}°`
+        : props.direction || "—";
+    const distKm = haversineKm(center.lat, center.lng, r.lat, r.lon);
+    const distLabel =
+      distKm < 1 ? `${Math.round(distKm * 1000)} m` : `${distKm.toFixed(1)} km`;
+    const typeLabel = r.type || r.kind || "radar";
+    const vma = r.vma ?? props.vma ?? "?";
     li.innerHTML = `
-      <div class="id">${escapeHtml(r.id)}${country ? ` · ${escapeHtml(country)}` : ""}</div>
-      <div class="title">VMA ${r.vma ?? "?"} · ${escapeHtml(r.type || r.kind || "radar")}</div>
-      <div class="meta">${r.lat.toFixed(5)}, ${r.lon.toFixed(5)} · corridor ${r.danger_radius_m} m · ${dirLabel}</div>
-      <div class="approaches">${
-        approaches
-          .map(
-            (a, i) =>
-              `Approche ${i + 1}: ${Math.round(a.distance_m || 0)} m` +
-              (a.approach_bearing_deg != null
-                ? ` · ${Math.round(a.approach_bearing_deg)}°`
-                : "") +
-              (a.ref || a.name ? ` · ${a.ref || a.name}` : ""),
-          )
-          .join("<br>") || "Pas d’approche en base"
-      }</div>
+      <span class="vma-badge" title="VMA">${escapeHtml(String(vma))}</span>
+      <div class="row-main">
+        <div class="row-title">${escapeHtml(typeLabel)}${road ? ` · ${escapeHtml(String(road))}` : ""}</div>
+        <div class="row-meta">${escapeHtml(String(place))}${place && dirLabel ? " · " : ""}${escapeHtml(String(dirLabel))}</div>
+      </div>
+      <span class="row-dist">${escapeHtml(distLabel)}</span>
     `;
-    li.addEventListener("click", () => focusRadar(r.id));
+    li.addEventListener("click", () => {
+      if (SHEET && window.matchMedia("(max-width: 899px)").matches) {
+        setSheetState("half");
+      }
+      focusRadar(r.id);
+    });
     LIST.appendChild(li);
   }
 }
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+const SHEET_STATES = ["peek", "half", "expanded"];
+function setSheetState(state) {
+  if (!SHEET || !SHEET_STATES.includes(state)) return;
+  SHEET.dataset.state = state;
+}
+
+function initSheetDrag() {
+  if (!SHEET || !SHEET_HANDLE) return;
+  let startY = 0;
+  let startState = "peek";
+  const onDown = (ev) => {
+    if (window.matchMedia("(min-width: 900px)").matches) return;
+    startY = ev.clientY ?? ev.touches?.[0]?.clientY ?? 0;
+    startState = SHEET.dataset.state || "peek";
+    SHEET_HANDLE.setPointerCapture?.(ev.pointerId);
+  };
+  const onUp = (ev) => {
+    if (window.matchMedia("(min-width: 900px)").matches) return;
+    const y = ev.clientY ?? ev.changedTouches?.[0]?.clientY ?? startY;
+    const dy = y - startY;
+    const idx = SHEET_STATES.indexOf(startState);
+    if (dy < -40) setSheetState(SHEET_STATES[Math.min(idx + 1, 2)]);
+    else if (dy > 40) setSheetState(SHEET_STATES[Math.max(idx - 1, 0)]);
+  };
+  SHEET_HANDLE.addEventListener("pointerdown", onDown);
+  SHEET_HANDLE.addEventListener("pointerup", onUp);
+  SHEET_HANDLE.addEventListener("keydown", (ev) => {
+    if (ev.key === "ArrowUp") {
+      ev.preventDefault();
+      const i = SHEET_STATES.indexOf(SHEET.dataset.state || "peek");
+      setSheetState(SHEET_STATES[Math.min(i + 1, 2)]);
+    } else if (ev.key === "ArrowDown") {
+      ev.preventDefault();
+      const i = SHEET_STATES.indexOf(SHEET.dataset.state || "peek");
+      setSheetState(SHEET_STATES[Math.max(i - 1, 0)]);
+    }
+  });
+}
+initSheetDrag();
 
 /** Isolate selected radar via layer filters (reliable on all MapLibre builds). */
 function applySelectionState() {

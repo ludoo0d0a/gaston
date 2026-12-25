@@ -1,7 +1,7 @@
 # Extract upstream road approaches from OSM (Geofabrik regional PBF) → D1 + R2.
-# Default region: Lorraine (~165 MB) — fits GitHub-hosted runners.
-# Full France (~5 GB) is intentionally out of default scope; use a self-hosted
-# runner + RADAR_REGION override / streaming pyosmium if needed later.
+# Default region: Lorraine. Full France = matrix of 22 Geofabrik régions (not the
+# ~5.1 GB national PBF). Each job: download region → osmium tags-filter → bbox
+# extract around radars → match → upsert D1 (batched, per-radar replace).
 
 name: Radar approaches (OSM)
 
@@ -9,14 +9,34 @@ on:
   workflow_dispatch:
     inputs:
       region:
-        description: "Geofabrik region (FR régions or Luxembourg)"
+        description: "Geofabrik région, luxembourg, or france (all FR régions)"
         required: true
         default: "lorraine"
         type: choice
         options:
+          - france
           - lorraine
           - alsace
+          - aquitaine
+          - auvergne
+          - basse-normandie
+          - bourgogne
+          - bretagne
+          - centre
+          - champagne-ardenne
+          - corse
+          - franche-comte
+          - haute-normandie
+          - ile-de-france
+          - languedoc-roussillon
+          - limousin
+          - midi-pyrenees
+          - nord-pas-de-calais
           - pays-de-la-loire
+          - picardie
+          - poitou-charentes
+          - provence-alpes-cote-d-azur
+          - rhone-alpes
           - luxembourg
       target:
         description: "D1 target"
@@ -37,12 +57,46 @@ on:
         default: ""
         type: string
   schedule:
-    # Weekly Sunday 04:00 UTC — low write volume (~few thousand rows).
+    # Weekly Sunday 04:00 UTC — Lorraine only (low write volume).
     - cron: "0 4 * * 0"
 
 jobs:
-  ingest-osm:
+  plan:
     runs-on: ubuntu-latest
+    outputs:
+      regions: ${{ steps.set.outputs.regions }}
+      target: ${{ steps.set.outputs.target }}
+      fixture: ${{ steps.set.outputs.fixture }}
+      limit: ${{ steps.set.outputs.limit }}
+    steps:
+      - id: set
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            echo 'regions=["lorraine"]' >> "$GITHUB_OUTPUT"
+            echo "target=remote" >> "$GITHUB_OUTPUT"
+            echo "fixture=false" >> "$GITHUB_OUTPUT"
+            echo "limit=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          REGION="${{ inputs.region }}"
+          if [ "$REGION" = "france" ]; then
+            # Keep in sync with FRANCE_REGION_KEYS in loadRadars.mjs
+            echo 'regions=["alsace","aquitaine","auvergne","basse-normandie","bourgogne","bretagne","centre","champagne-ardenne","corse","franche-comte","haute-normandie","ile-de-france","languedoc-roussillon","limousin","lorraine","midi-pyrenees","nord-pas-de-calais","pays-de-la-loire","picardie","poitou-charentes","provence-alpes-cote-d-azur","rhone-alpes"]' >> "$GITHUB_OUTPUT"
+          else
+            echo "regions=[\"${REGION}\"]" >> "$GITHUB_OUTPUT"
+          fi
+          echo "target=${{ inputs.target }}" >> "$GITHUB_OUTPUT"
+          echo "fixture=${{ inputs.fixture }}" >> "$GITHUB_OUTPUT"
+          echo "limit=${{ inputs.limit }}" >> "$GITHUB_OUTPUT"
+
+  ingest-osm:
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        region: ${{ fromJson(needs.plan.outputs.regions) }}
     defaults:
       run:
         working-directory: backend
@@ -56,7 +110,7 @@ jobs:
       - name: Install Node deps
         run: npm ci
       - name: Install osmium-tool
-        if: ${{ github.event_name == 'schedule' || inputs.fixture == false }}
+        if: ${{ needs.plan.outputs.fixture != 'true' }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq osmium-tool
@@ -66,21 +120,21 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.target }}" = "remote" ]; then
+          if [ "${{ needs.plan.outputs.target }}" = "remote" ]; then
             npx wrangler d1 migrations apply gaston-pois --remote
           else
             npx wrangler d1 migrations apply gaston-pois --local
           fi
-      - name: Ingest OSM approaches
+      - name: Ingest OSM approaches (${{ matrix.region }})
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          RADAR_REGION: ${{ github.event_name == 'schedule' && 'lorraine' || inputs.region }}
-          RADAR_LIMIT: ${{ github.event_name == 'schedule' && '' || inputs.limit }}
-          OSM_FIXTURE: ${{ github.event_name == 'workflow_dispatch' && inputs.fixture == true && '1' || '0' }}
+          RADAR_REGION: ${{ matrix.region }}
+          RADAR_LIMIT: ${{ needs.plan.outputs.limit }}
+          OSM_FIXTURE: ${{ needs.plan.outputs.fixture == 'true' && '1' || '0' }}
         run: |
           FLAG=--remote
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.target }}" = "local" ]; then
+          if [ "${{ needs.plan.outputs.target }}" = "local" ]; then
             FLAG=--local
           fi
           node scripts/ingest/run.mjs --source=radar-approaches-osm $FLAG
@@ -88,7 +142,57 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: radar-approaches-osm-ndjson
+          name: radar-approaches-osm-${{ matrix.region }}
           path: backend/.cache/dumps/radar-approaches-osm/
           if-no-files-found: ignore
           retention-days: 14
+
+  coverage:
+    needs: [plan, ingest-osm]
+    if: ${{ always() && needs.plan.outputs.target == 'remote' && needs.plan.outputs.fixture != 'true' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install Node deps
+        run: npm ci
+      - name: Report FR approach coverage (remote D1)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          TOTAL=$(npx wrangler d1 execute gaston-pois --remote --json --command \
+            "SELECT COUNT(*) AS n FROM zones WHERE source = 'france-radars';" \
+            | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);const r=j[0]?.results?.[0]||j.results?.[0]||{};console.log(r.n??r.N??0)})')
+          WITH_APP=$(npx wrangler d1 execute gaston-pois --remote --json --command \
+            "SELECT COUNT(DISTINCT z.id) AS n FROM zones z INNER JOIN radar_approaches a ON a.radar_id = z.id WHERE z.source = 'france-radars' AND a.provider = 'osm';" \
+            | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);const r=j[0]?.results?.[0]||j.results?.[0]||{};console.log(r.n??r.N??0)})')
+          LEGS=$(npx wrangler d1 execute gaston-pois --remote --json --command \
+            "SELECT COUNT(*) AS n FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE z.source = 'france-radars' AND a.provider = 'osm';" \
+            | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);const r=j[0]?.results?.[0]||j.results?.[0]||{};console.log(r.n??r.N??0)})')
+          echo "france_radars_total=${TOTAL}"
+          echo "france_radars_with_osm_approaches=${WITH_APP}"
+          echo "france_osm_approach_rows=${LEGS}"
+          {
+            echo "### OSM approach coverage (France)"
+            echo ""
+            echo "| Metric | Value |"
+            echo "|--------|-------|"
+            echo "| France radars (zones) | ${TOTAL} |"
+            echo "| With ≥1 OSM approach | ${WITH_APP} |"
+            echo "| OSM approach rows | ${LEGS} |"
+            if [ "${TOTAL}" != "0" ]; then
+              PCT=$(node -e "console.log((100*${WITH_APP}/${TOTAL}).toFixed(1))")
+              echo "| Coverage | ${PCT}% |"
+            fi
+            echo ""
+            echo "Regions in this run: \`${{ needs.plan.outputs.regions }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

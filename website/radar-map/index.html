@@ -6,9 +6,10 @@
   <title>Gaston — Carte radars &amp; approches</title>
   <meta name="description" content="Visualisation locale des radars et de leurs approches amont (API Gaston).">
   <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="light dark">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
   <link rel="stylesheet" href="radar-map.css">
 </head>
@@ -22,29 +23,29 @@
     <details class="dev-settings" id="devSettings">
       <summary>Paramètres développeur</summary>
       <form class="controls" id="controls">
-        <label title="URL du Worker. Vide : le site appelle le proxy same-origin /api/radar-map (production, derrière Access). Une URL (ex. http://127.0.0.1:8787) interroge le Worker directement, sans ce proxy.">API
+        <label title="URL du Worker. Vide : proxy same-origin /api/radar-map.">API
           <input name="apiBase" type="text" value="" placeholder="(proxy /api)" spellcheck="false">
         </label>
-        <label title="Secret optionnel WEB_MAP_API_KEY, envoyé en Bearer si l’API publique est verrouillée. Ce n’est pas la clé de l’app mobile. En production le proxy Pages peut l’injecter côté serveur : le navigateur n’en a pas besoin.">Clé web <span class="hint">(optionnelle)</span>
+        <label title="Secret optionnel WEB_MAP_API_KEY.">Clé web <span class="hint">(optionnelle)</span>
           <input name="webKey" type="password" placeholder="WEB_MAP_API_KEY" autocomplete="off">
         </label>
-        <label title="Latitude du centrage manuel.">Lat
+        <label>Lat
           <input name="lat" type="number" step="any" value="49.45">
         </label>
-        <label title="Longitude du centrage manuel.">Lon
+        <label>Lon
           <input name="lon" type="number" step="any" value="5.955">
         </label>
-        <label title="Rayon de recherche en km autour du point, utilisé seulement par ce bouton. En usage normal la carte charge le cadre visible.">Rayon km
+        <label>Rayon km
           <input name="radius" type="number" step="any" min="1" max="100" value="8">
         </label>
-        <label title="Filtre le fournisseur d’approches (OSM ou Overture). Vide : les deux.">Provider
+        <label>Provider
           <select name="provider">
             <option value="">tous</option>
             <option value="osm">osm</option>
             <option value="overture">overture</option>
           </select>
         </label>
-        <button type="submit" title="Centre la carte sur lat/lon et recharge ce rayon. Inutile en usage normal : déplacer ou zoomer recharge déjà le cadre.">Charger</button>
+        <button type="submit">Charger</button>
       </form>
     </details>
     <nav class="map-nav" aria-label="Zones">
@@ -53,17 +54,27 @@
       <a href="/?lat=49.50&amp;lon=5.98&amp;radius=20">Esch / LU</a>
       <a href="/?lat=49.61&amp;lon=6.13&amp;radius=12">Lux-ville</a>
     </nav>
-    <a class="admin-link" href="/admin.html">Admin données</a>
+    <a class="admin-link" href="/admin.html">Admin</a>
   </header>
 
   <main class="layout">
     <div id="map" role="application" aria-label="Carte des radars"></div>
-    <aside class="panel" id="panel">
-      <h1>Radars</h1>
-      <p class="status" id="status">Prêt — déplacez la carte pour charger le cadre visible.</p>
-      <p class="limited" id="limitedNotice" hidden></p>
-      <ul id="radarList"></ul>
-      <p class="attr" id="attribution"></p>
+    <aside
+      class="radar-sheet"
+      id="radarSheet"
+      data-state="peek"
+      aria-label="Liste des radars du cadre"
+    >
+      <div class="sheet-handle" id="sheetHandle" role="separator" aria-orientation="horizontal" tabindex="0" title="Glisser"></div>
+      <div class="sheet-head">
+        <h1>Radars</h1>
+        <p class="sheet-status" id="status">Prêt — déplacez la carte.</p>
+        <p class="limited" id="limitedNotice" hidden></p>
+      </div>
+      <div class="sheet-body">
+        <ul id="radarList"></ul>
+        <p class="sheet-attr" id="attribution"></p>
+      </div>
     </aside>
   </main>
 

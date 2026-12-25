@@ -1,24 +1,24 @@
 /**
- * Admin UI — reload radars / recompute corridors.
+ * Admin UI — compact M3: reload radars / recompute corridors.
+ * Countries come from GET /api/admin (functions/_shared/countries.js).
  */
 const statusLine = document.getElementById("statusLine");
 const stats = document.getElementById("stats");
 const actionsLink = document.getElementById("actionsLink");
+const countrySelect = document.getElementById("countrySelect");
+const countryHint = document.getElementById("countryHint");
 const resultCard = document.getElementById("resultCard");
 const resultState = document.getElementById("resultState");
 const resultJobs = document.getElementById("resultJobs");
 const resultRaw = document.getElementById("resultRaw");
 const confirmReset = document.getElementById("confirmReset");
-const countryHelp = document.getElementById("countryHelp");
 
-const HELP = {
-  FR: "France → data.gouv (liste des radars fixes). Dédup + provenance automatiques.",
-  LU: "Luxembourg → PCH / data.public.lu (CC0) + OSM en complément. Dédup + provenance automatiques.",
-  all: "France et Luxembourg : les deux seeds officiels, l’un après l’autre.",
-};
+/** @type {{ code: string, label: string, flag: string, sourceHint?: string, geofabrikRegion?: string }[]} */
+let countries = [];
+let allOption = { code: "all", label: "Tous les pays", flag: "🌍" };
 
 function selectedCountry() {
-  return document.querySelector('input[name="country"]:checked')?.value || "FR";
+  return countrySelect.value || "FR";
 }
 
 function selectedReloadMode() {
@@ -28,51 +28,86 @@ function selectedReloadMode() {
 function advanced() {
   return {
     target: document.getElementById("advTarget").value || "remote",
-    region: document.getElementById("advRegion").value || "",
     overture: document.getElementById("advOverture").checked,
   };
 }
 
-function syncCountryHelp() {
-  countryHelp.textContent = HELP[selectedCountry()] || HELP.FR;
+function renderCountrySelect(list, all) {
+  countries = list;
+  allOption = all || allOption;
+  const prev = countrySelect.value || "FR";
+  countrySelect.innerHTML = "";
+  for (const c of countries) {
+    const opt = document.createElement("option");
+    opt.value = c.code;
+    opt.textContent = `${c.flag} ${c.label}`;
+    countrySelect.appendChild(opt);
+  }
+  const allOpt = document.createElement("option");
+  allOpt.value = allOption.code;
+  allOpt.textContent = `${allOption.flag} ${allOption.label}`;
+  countrySelect.appendChild(allOpt);
+  countrySelect.value = [...countrySelect.options].some((o) => o.value === prev)
+    ? prev
+    : countries[0]?.code || "all";
+  syncCountryHint();
 }
 
-document.querySelectorAll('input[name="country"]').forEach((el) => {
-  el.addEventListener("change", syncCountryHelp);
-});
-syncCountryHelp();
+function syncCountryHint() {
+  const code = selectedCountry();
+  if (code === "all") {
+    countryHint.textContent = countries.map((c) => c.code).join(" + ");
+    return;
+  }
+  const c = countries.find((x) => x.code === code);
+  countryHint.textContent = c?.sourceHint
+    ? `${c.sourceHint} · ${c.geofabrikRegion || ""}`.replace(/ · $/, "")
+    : "";
+}
+
+countrySelect.addEventListener("change", syncCountryHint);
 
 function fmtCount(block, label) {
-  if (!block?.ok) return `<li><strong>${label}</strong> — indisponible</li>`;
-  const lim = block.limited
-    ? ` <em>(limité ${block.radars}/${block.total_candidates})</em>`
-    : "";
-  return `<li><strong>${label}</strong> — ${block.radars} radar(s), ${block.approaches} approche(s)${lim}</li>`;
+  if (!block?.ok) return `<li><span>${label}</span><strong>—</strong></li>`;
+  const lim = block.limited ? ` · max ${block.radars}` : "";
+  return `<li><span>${label}</span><strong>${block.radars}</strong><em>${block.approaches} app.${lim}</em></li>`;
 }
 
 async function refreshStatus() {
-  statusLine.textContent = "Chargement des compteurs…";
+  statusLine.textContent = "Chargement…";
   stats.innerHTML = "";
   try {
     const res = await fetch("/api/admin", { credentials: "same-origin" });
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || res.statusText);
     if (data.actions_url) actionsLink.href = data.actions_url;
-    statusLine.textContent = "Compteurs live (API publique, hors Access Worker).";
+    if (data.countries?.length) {
+      renderCountrySelect(data.countries, data.all);
+    }
+    statusLine.textContent = "Live";
     stats.innerHTML = [
-      fmtCount(data.counts?.lorraine_overview, "Lorraine (vue large)"),
-      fmtCount(data.counts?.audun, "Audun-le-Tiche"),
-      fmtCount(data.counts?.esch_border, "Esch / frontière"),
+      fmtCount(data.counts?.lorraine_overview, "Lorraine"),
+      fmtCount(data.counts?.audun, "Audun"),
+      fmtCount(data.counts?.esch_border, "Esch"),
     ].join("");
   } catch (err) {
-    statusLine.textContent = `Impossible de lire l’état : ${err.message}`;
+    statusLine.textContent = err.message;
+    if (!countries.length) {
+      renderCountrySelect(
+        [
+          { code: "FR", label: "France", flag: "🇫🇷", sourceHint: "data.gouv", geofabrikRegion: "lorraine" },
+          { code: "LU", label: "Luxembourg", flag: "🇱🇺", sourceHint: "PCH + OSM", geofabrikRegion: "luxembourg" },
+        ],
+        allOption,
+      );
+    }
   }
 }
 
 function showResult(data, { running = false } = {}) {
   resultCard.hidden = false;
   resultState.textContent = running
-    ? "Envoi en cours…"
+    ? "Envoi…"
     : data.message || (data.ok ? "OK" : "Échec");
   resultState.classList.toggle("is-error", !running && !data.ok);
   resultState.classList.toggle("is-ok", !running && data.ok);
@@ -80,13 +115,11 @@ function showResult(data, { running = false } = {}) {
   for (const job of data.jobs || []) {
     const li = document.createElement("li");
     const link = job.runs_url
-      ? `<a href="${job.runs_url}" target="_blank" rel="noopener">voir les runs</a>`
+      ? `<a href="${job.runs_url}" target="_blank" rel="noopener">run</a>`
       : "";
-    const hint = job.hint
-      ? `<code class="admin-hint">${job.hint}</code>`
-      : "";
+    const hint = job.hint ? `<code class="admin-hint">${job.hint}</code>` : "";
     li.innerHTML = `<strong>${job.name || job.workflow}</strong> — ${
-      job.ok ? "démarré" : job.error || "échec"
+      job.ok ? "ok" : job.error || "échec"
     } ${link}${hint}`;
     resultJobs.appendChild(li);
   }
@@ -99,7 +132,7 @@ function showResult(data, { running = false } = {}) {
 }
 
 async function postAction(payload) {
-  showResult({ ok: true, message: "Envoi en cours…", jobs: [] }, { running: true });
+  showResult({ ok: true, message: "Envoi…", jobs: [] }, { running: true });
   const res = await fetch("/api/admin", {
     method: "POST",
     credentials: "same-origin",
@@ -144,7 +177,6 @@ document.getElementById("btnCorridors").addEventListener("click", async () => {
     action: "recompute-corridors",
     country: selectedCountry(),
     target: adv.target,
-    region: adv.region || undefined,
     overture: adv.overture,
   });
 });

@@ -295,20 +295,72 @@ function parseMaxspeed(raw) {
   return Number.isFinite(n) ? n : null;
 }
 
-export function pbfToHighwayGeoJson(pbfPath, outPath) {
-  const filter = spawnSync(
-    "osmium",
-    ["tags-filter", pbfPath, "w/highway", "-o", outPath + ".pbf", "--overwrite"],
-    { encoding: "utf8", maxBuffer: 20 * 1024 * 1024 },
-  );
+function runOsmium(args) {
+  return spawnSync("osmium", args, {
+    encoding: "utf8",
+    maxBuffer: 50 * 1024 * 1024,
+  });
+}
+
+/**
+ * tags-filter highways → optional bbox extract around radars → GeoJSON.
+ * Bbox trim keeps large régions (Rhône-Alpes, PACA…) within GHA disk/RAM.
+ */
+export function pbfToHighwayGeoJson(pbfPath, outPath, { bbox = null } = {}) {
+  const highwaysPbf = outPath + ".highways.pbf";
+  const filter = runOsmium([
+    "tags-filter",
+    pbfPath,
+    "w/highway",
+    "-o",
+    highwaysPbf,
+    "--overwrite",
+  ]);
   if (filter.status !== 0) {
     return { ok: false, error: filter.stderr || filter.stdout || "osmium tags-filter failed" };
   }
-  const exportRes = spawnSync(
-    "osmium",
-    ["export", outPath + ".pbf", "-o", outPath, "--overwrite", "-f", "geojson"],
-    { encoding: "utf8", maxBuffer: 50 * 1024 * 1024 },
-  );
+
+  let exportInput = highwaysPbf;
+  if (
+    bbox &&
+    Number.isFinite(bbox.minLon) &&
+    Number.isFinite(bbox.minLat) &&
+    Number.isFinite(bbox.maxLon) &&
+    Number.isFinite(bbox.maxLat)
+  ) {
+    const clipped = outPath + ".bbox.pbf";
+    const extract = runOsmium([
+      "extract",
+      "-b",
+      `${bbox.minLon},${bbox.minLat},${bbox.maxLon},${bbox.maxLat}`,
+      highwaysPbf,
+      "-o",
+      clipped,
+      "--overwrite",
+      "--strategy",
+      "complete_ways",
+    ]);
+    if (extract.status === 0) {
+      exportInput = clipped;
+    } else {
+      console.warn(
+        JSON.stringify({
+          event: "osmium_extract_skip",
+          error: extract.stderr || extract.stdout || "extract failed",
+        }),
+      );
+    }
+  }
+
+  const exportRes = runOsmium([
+    "export",
+    exportInput,
+    "-o",
+    outPath,
+    "--overwrite",
+    "-f",
+    "geojson",
+  ]);
   if (exportRes.status !== 0) {
     return { ok: false, error: exportRes.stderr || exportRes.stdout || "osmium export failed" };
   }
@@ -381,7 +433,17 @@ export function extractApproachesFromPbf(pbfPath, radars, { datasetVersion = nul
   const work = join(tmpdir(), `gaston-osm-${Date.now()}`);
   mkdirSync(work, { recursive: true });
   const geojsonPath = join(work, "highways.geojson");
-  const converted = pbfToHighwayGeoJson(pbfPath, geojsonPath);
+  let bbox = null;
+  if (radars.length) {
+    const pad = 0.08; // ~9 km — keep approach legs + junctions
+    bbox = {
+      minLon: Math.min(...radars.map((r) => r.lon)) - pad,
+      minLat: Math.min(...radars.map((r) => r.lat)) - pad,
+      maxLon: Math.max(...radars.map((r) => r.lon)) + pad,
+      maxLat: Math.max(...radars.map((r) => r.lat)) + pad,
+    };
+  }
+  const converted = pbfToHighwayGeoJson(pbfPath, geojsonPath, { bbox });
   if (!converted.ok) {
     throw new Error(converted.error);
   }

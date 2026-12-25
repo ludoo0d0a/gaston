@@ -3,41 +3,24 @@
  *
  * POST body:
  *   action: "reload-radars" | "recompute-corridors"
- *   country: "FR" | "LU" | "all"
+ *   country: "<code>" | "all"
  *   reset: true → remise à zéro (seed --replace)
- *   Advanced (optional): target, region, overture
+ *   Advanced (optional): target, overture
  *
- * GET → live counts + recent workflow hints.
+ * GET → countries registry + live counts.
  */
+import {
+  COUNTRIES,
+  expandCountrySelection,
+  getCountry,
+  countriesForUi,
+} from "../_shared/countries.js";
+
 const REF = "cursor/radar-road-geometry-api-7005";
 const ADMIN = "ludovic.valente@gmail.com";
 const REPO = "ludoo0d0a/gaston";
 const API = "https://gaston-api.ludovic-valente.workers.dev";
 const ACTIONS = `https://github.com/${REPO}/actions`;
-
-const SEEDS = {
-  FR: {
-    file: "radars-seed-france.yml",
-    name: "Radars seed France",
-    source: "data.gouv (liste des radars fixes)",
-  },
-  LU: {
-    file: "radars-seed-luxembourg.yml",
-    name: "Radars seed Luxembourg",
-    source: "PCH / data.public.lu (CC0) + OSM complément",
-  },
-};
-
-const REGIONS = {
-  FR: "lorraine",
-  LU: "luxembourg",
-};
-
-function countriesOf(country) {
-  if (country === "all") return ["FR", "LU"];
-  if (country === "FR" || country === "LU") return [country];
-  return null;
-}
 
 function ghHint(name, inputs) {
   const flags = Object.entries(inputs)
@@ -58,7 +41,7 @@ async function dispatchWorkflow(token, file, name, inputs) {
       hint: ghHint(name, inputs),
       runs_url: `${ACTIONS}/workflows/${file}`,
       message:
-        "Secret Pages GITHUB_DISPATCH_TOKEN absent. Vous pouvez lancer le workflow depuis GitHub Actions, ou au push de la branche.",
+        "Secret Pages GITHUB_DISPATCH_TOKEN absent. Lancez le workflow depuis GitHub Actions.",
     };
   }
   const res = await fetch(
@@ -122,17 +105,21 @@ export async function onRequestGet() {
     ok: true,
     ref: REF,
     actions_url: ACTIONS,
+    ...countriesForUi(),
     counts: {
       lorraine_overview: lorraine,
       esch_border: esch,
       audun: audun,
     },
-    workflows: {
-      france: `${ACTIONS}/workflows/radars-seed-france.yml`,
-      luxembourg: `${ACTIONS}/workflows/radars-seed-luxembourg.yml`,
-      osm: `${ACTIONS}/workflows/radar-approaches-osm.yml`,
-      overture: `${ACTIONS}/workflows/radar-approaches-overture.yml`,
-    },
+    workflows: Object.fromEntries(
+      COUNTRIES.map((c) => [
+        c.code,
+        `${ACTIONS}/workflows/${c.seedWorkflow}`,
+      ]).concat([
+        ["osm", `${ACTIONS}/workflows/radar-approaches-osm.yml`],
+        ["overture", `${ACTIONS}/workflows/radar-approaches-overture.yml`],
+      ]),
+    ),
   });
 }
 
@@ -159,10 +146,13 @@ export async function onRequestPost(context) {
 
   const action = body.action || "reload-radars";
   const country = body.country || "FR";
-  const countries = countriesOf(country);
+  const countries = expandCountrySelection(country);
   if (!countries) {
     return Response.json(
-      { error: "bad_country", message: "Pays : FR, LU ou all." },
+      {
+        error: "bad_country",
+        message: `Pays : ${COUNTRIES.map((c) => c.code).join(", ")} ou all.`,
+      },
       { status: 400 },
     );
   }
@@ -173,23 +163,19 @@ export async function onRequestPost(context) {
   const jobs = [];
 
   if (action === "reload-radars") {
-    for (const c of countries) {
-      const seed = SEEDS[c];
+    for (const code of countries) {
+      const seed = getCountry(code);
       jobs.push(
-        await dispatchWorkflow(token, seed.file, seed.name, {
+        await dispatchWorkflow(token, seed.seedWorkflow, seed.seedName, {
           target,
           reset: reset ? "true" : "false",
         }),
       );
     }
   } else if (action === "recompute-corridors") {
-    const regionDefault =
-      body.region ||
-      (countries.length === 1 ? REGIONS[countries[0]] : "lorraine");
-    const regions =
-      country === "all"
-        ? ["lorraine", "luxembourg"]
-        : [body.region || REGIONS[countries[0]]];
+    // One dispatch per country: FR → region=france (22-région matrix);
+    // LU → luxembourg. "all" dispatches both.
+    const regions = countries.map((code) => getCountry(code).geofabrikRegion);
     for (const region of regions) {
       jobs.push(
         await dispatchWorkflow(
@@ -197,27 +183,34 @@ export async function onRequestPost(context) {
           "radar-approaches-osm.yml",
           "Radar approaches (OSM)",
           {
-            region: region || regionDefault,
+            region,
             target,
             fixture: "false",
-            limit: body.limit || "",
+            limit: "",
           },
         ),
       );
     }
     if (body.overture === true || body.overture === "true") {
-      for (const region of regions) {
+      // Overture workflow still uses single-region inputs (lorraine / luxembourg…).
+      const overtureRegions =
+        country === "all"
+          ? ["lorraine", "luxembourg"]
+          : countries[0] === "FR"
+            ? ["lorraine"]
+            : ["luxembourg"];
+      for (const region of overtureRegions) {
         jobs.push(
           await dispatchWorkflow(
             token,
             "radar-approaches-overture.yml",
             "Radar approaches (Overture)",
             {
-              region: region || regionDefault,
+              region,
               target,
               fixture: "false",
-              limit: body.limit || "",
-              release: body.release || "2026-12-16.0",
+              limit: "",
+              release: "2026-12-16.0",
             },
           ),
         );
@@ -244,7 +237,7 @@ export async function onRequestPost(context) {
       jobs,
       actions_url: ACTIONS,
       message: allOk
-        ? "Workflow(s) démarré(s). Suivez l’exécution sur GitHub Actions."
+        ? "Workflow(s) démarré(s)."
         : anyHint?.message || "Au moins un workflow n’a pas pu être lancé.",
     },
     { status: allOk ? 202 : jobs[0]?.status || 409 },

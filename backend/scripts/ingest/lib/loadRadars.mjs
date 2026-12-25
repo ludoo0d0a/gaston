@@ -16,35 +16,63 @@ const FALLBACK_CSV =
   "https://static.data.gouv.fr/resources/liste-des-radars-fixes-en-france/20251230-134204/jeu-de-donnees-liste-des-radars-fixes-en-france-12-2025.csv";
 const LU_GEOJSON_URL = "https://data.geoportail.lu/radar";
 
-/** Named sample regions small enough for GHA (Geofabrik extracts). */
+/** Build a Geofabrik FR région entry (nested …/name/name-latest.osm.pbf). */
+function frRegion(name, minLat, maxLat, minLon, maxLon) {
+  return {
+    minLat,
+    maxLat,
+    minLon,
+    maxLon,
+    geofabrik: `europe/france/${name}/${name}-latest.osm.pbf`,
+    country: "FR",
+  };
+}
+
+/**
+ * Geofabrik regional extracts — each fits GitHub-hosted runners.
+ * Prefer matrix over `france` meta-region rather than the ~5.1 GB national PBF.
+ * Bboxes are padded so border radars are not dropped between régions.
+ */
 export const REGIONS = {
-  lorraine: {
-    minLat: 48.3,
-    maxLat: 49.65,
-    minLon: 5.0,
-    maxLon: 7.25,
-    // Geofabrik nested path (old …/lorraine-latest.osm.pbf redirects / can break fetch).
-    geofabrik: "europe/france/lorraine/lorraine-latest.osm.pbf",
-  },
-  alsace: {
-    minLat: 47.4,
-    maxLat: 49.1,
-    minLon: 6.8,
-    maxLon: 8.3,
-    geofabrik: "europe/france/alsace/alsace-latest.osm.pbf",
-  },
-  "pays-de-la-loire": {
-    minLat: 46.2,
-    maxLat: 48.6,
-    minLon: -2.6,
-    maxLon: 1.0,
-    geofabrik: "europe/france/pays-de-la-loire/pays-de-la-loire-latest.osm.pbf",
-  },
+  alsace: frRegion("alsace", 47.25, 49.25, 6.7, 8.35),
+  aquitaine: frRegion("aquitaine", 42.7, 45.8, -1.9, 1.3),
+  auvergne: frRegion("auvergne", 44.5, 46.9, 1.9, 4.6),
+  "basse-normandie": frRegion("basse-normandie", 48.2, 49.85, -2.1, 0.6),
+  bourgogne: frRegion("bourgogne", 46.0, 48.5, 2.7, 5.6),
+  bretagne: frRegion("bretagne", 47.15, 48.95, -5.25, -0.95),
+  centre: frRegion("centre", 46.2, 49.0, -0.1, 3.3),
+  "champagne-ardenne": frRegion("champagne-ardenne", 47.7, 50.2, 3.2, 6.0),
+  corse: frRegion("corse", 41.25, 43.1, 8.4, 9.7),
+  "franche-comte": frRegion("franche-comte", 46.1, 48.1, 5.2, 7.3),
+  "haute-normandie": frRegion("haute-normandie", 48.6, 50.15, -0.05, 2.0),
+  "ile-de-france": frRegion("ile-de-france", 48.05, 49.3, 1.3, 3.7),
+  "languedoc-roussillon": frRegion("languedoc-roussillon", 42.25, 45.2, 1.6, 5.0),
+  limousin: frRegion("limousin", 44.8, 46.6, 0.5, 2.7),
+  lorraine: frRegion("lorraine", 48.25, 49.7, 4.9, 7.35),
+  "midi-pyrenees": frRegion("midi-pyrenees", 42.2, 45.2, -0.4, 4.1),
+  "nord-pas-de-calais": frRegion("nord-pas-de-calais", 49.9, 51.15, 1.4, 4.4),
+  "pays-de-la-loire": frRegion("pays-de-la-loire", 46.1, 48.7, -2.7, 1.1),
+  picardie: frRegion("picardie", 48.7, 50.5, 1.3, 4.4),
+  "poitou-charentes": frRegion("poitou-charentes", 44.9, 47.3, -1.8, 1.3),
+  "provence-alpes-cote-d-azur": frRegion(
+    "provence-alpes-cote-d-azur",
+    42.8,
+    45.2,
+    4.1,
+    7.9,
+  ),
+  "rhone-alpes": frRegion("rhone-alpes", 44.0, 46.6, 3.7, 7.3),
   luxembourg: {
     ...LU_BBOX,
     geofabrik: "europe/luxembourg/luxembourg-latest.osm.pbf",
+    country: "LU",
   },
 };
+
+/** All French Geofabrik région keys (excludes Luxembourg). */
+export const FRANCE_REGION_KEYS = Object.keys(REGIONS).filter(
+  (k) => REGIONS[k].country === "FR",
+);
 
 async function resolveCsvUrl() {
   try {
