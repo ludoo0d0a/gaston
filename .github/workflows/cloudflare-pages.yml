@@ -89,13 +89,13 @@ jobs:
           command: pages project create gaston-radars --production-branch=main
         continue-on-error: true
 
-      - name: Deploy radar-map
+      - name: Deploy radar-map (production)
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: "4.40.0"
-          command: pages deploy website/radar-map --project-name=gaston-radars --commit-dirty=true
+          command: pages deploy website/radar-map --project-name=gaston-radars --branch=main --commit-dirty=true
 
       - name: Attach custom domain
         if: ${{ inputs.attach_domain }}
@@ -108,6 +108,7 @@ jobs:
 
       - name: Configure Cloudflare Access
         if: ${{ inputs.configure_access }}
+        continue-on-error: true
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -116,17 +117,21 @@ jobs:
           chmod +x scripts/radar-map/cloudflare_access.sh
           ./scripts/radar-map/cloudflare_access.sh --yes
 
-      - name: Probe Access gate
+      - name: Probe Access gate / site
         run: |
           set +e
-          code="$(curl -sS -o /tmp/radar_probe.html -w '%{http_code}' --max-time 20 \
-            https://gaston-radars.geoking.fr/ || echo 000)"
-          echo "HTTP ${code}"
-          case "${code}" in
-            302|401|403) echo "✓ Unauthenticated request challenged (Access)" ;;
-            000) echo "⚠ Host unreachable — DNS/TLS may still be provisioning" ;;
-            *) echo "⚠ Status ${code} — verify Access manually" ;;
-          esac
+          for url in \
+            "https://gaston-radars.pages.dev/" \
+            "https://gaston-radars.geoking.fr/"; do
+            code="$(curl -sS -o /tmp/radar_probe.html -w '%{http_code}' --max-time 20 "$url" || echo 000)"
+            echo "${url} → HTTP ${code}"
+            case "${code}" in
+              302|401|403) echo "✓ Access challenge on ${url}" ;;
+              000) echo "⚠ ${url} unreachable — DNS/TLS may still be provisioning" ;;
+              200) echo "⚠ HTTP 200 — Access not gating yet (needs Zero Trust Edit on API token, or manual Access app)" ;;
+              *) echo "⚠ Status ${code} for ${url}" ;;
+            esac
+          done
 
   deploy-api:
     if: |
