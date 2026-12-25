@@ -31,7 +31,8 @@ export async function onRequestGet(context) {
   const out = new Headers();
   const contentType = upstreamRes.headers.get("content-type");
   if (contentType) out.set("content-type", contentType);
-  out.set("cache-control", "private, max-age=60");
+  // Viewport queries change often; avoid sticky empty/partial caches on phones.
+  out.set("cache-control", "private, no-store");
   return new Response(body, { status: upstreamRes.status, headers: out });
 }
 

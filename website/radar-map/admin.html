@@ -7,7 +7,7 @@
   <meta name="robots" content="noindex">
   <link rel="stylesheet" href="/radar-map.css">
 </head>
-<body>
+<body class="admin-page">
   <header class="bar">
     <div class="brand">
       <a href="/">Gaston</a>
@@ -17,16 +17,15 @@
       <strong>Admin données</strong>
     </div>
   </header>
-  <main class="panel" style="max-width: 46rem; margin: 0 auto;">
+  <main class="admin-main">
     <h1>Imports radars</h1>
     <p class="status" id="status">
       Même Access que la carte. Les écritures exigent en plus l’identité
       ludovic.valente@gmail.com.
-      Seeds officiels : <strong>Radars seed France</strong> (data.gouv) et
-      <strong>Radars seed Luxembourg</strong> (PCH / data.public.lu, CC0) —
-      pas Backend ingest.
+      Seeds : <strong>Radars seed France</strong> et
+      <strong>Radars seed Luxembourg</strong> — pas Backend ingest.
     </p>
-    <form id="job">
+    <form id="job" class="admin-form">
       <label>Jeu / pays
         <select name="provider">
           <option value="france-radars">Radars France (data.gouv)</option>
@@ -51,11 +50,13 @@
       </label>
       <button type="submit">Lancer l’import</button>
     </form>
-    <p class="hint">
-      Carte : <a href="/?lat=49.50&amp;lon=5.98&amp;radius=20">Esch-sur-Alzette / frontière</a>
-      · <a href="/?lat=49.61&amp;lon=6.13&amp;radius=12">Luxembourg-ville</a>
-    </p>
-    <pre id="out" class="meta"></pre>
+    <div class="admin-links">
+      <a href="/?lat=49.12&amp;lon=6.18">Lorraine (vue large)</a>
+      <a href="/?lat=49.50&amp;lon=5.98&amp;radius=20">Esch / frontière</a>
+      <a href="/?lat=49.45&amp;lon=5.955&amp;radius=8">Audun</a>
+      <a href="/?lat=49.61&amp;lon=6.13&amp;radius=12">Lux-ville</a>
+    </div>
+    <pre id="out" class="admin-out"></pre>
   </main>
   <script type="module">
     const out = document.getElementById("out");

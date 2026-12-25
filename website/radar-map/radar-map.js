@@ -1,6 +1,7 @@
 /**
  * Gaston radar map — calls Worker GET /v1/public/radar-map (never APP_API_KEY).
- * Normal use: pan/zoom refreshes the viewport (debounced, cancellable).
+ * Normal use: pan/zoom refreshes the viewport (debounced, cancellable), up to 200.
+ * Selecting a radar isolates its corridor; Esc / map click / popup close restores.
  * Dev controls (API / clé / Charger) only on localhost or ?dev=1.
  */
 const STATUS = document.getElementById("status");
@@ -8,6 +9,9 @@ const LIST = document.getElementById("radarList");
 const ATTR = document.getElementById("attribution");
 const FORM = document.getElementById("controls");
 const LIMITED = document.getElementById("limitedNotice");
+
+const params = new URLSearchParams(location.search);
+const hasDeepLink = params.has("lat");
 
 const map = new maplibregl.Map({
   container: "map",
@@ -23,17 +27,21 @@ const map = new maplibregl.Map({
     },
     layers: [{ id: "osm", type: "raster", source: "osm" }],
   },
-  center: [5.955, 49.45],
-  zoom: 12.5,
+  // Deep-link stays close; otherwise start zoomed out so the viewport can hit the 200 cap.
+  center: hasDeepLink
+    ? [Number(params.get("lon") || 5.955), Number(params.get("lat") || 49.45)]
+    : [6.1, 49.05],
+  zoom: hasDeepLink ? 12.5 : 9.2,
 });
 
 map.addControl(new maplibregl.NavigationControl(), "top-left");
 
-let popup = new maplibregl.Popup({ closeButton: true, maxWidth: "360px" });
+let popup = new maplibregl.Popup({ closeButton: true, maxWidth: "min(360px, 92vw)" });
 let lastData = null;
 let abortCtrl = null;
 let debounceTimer = null;
 let suppressMoveFetch = false;
+let selectedId = null;
 
 map.on("load", () => {
   map.addSource("danger-zones", { type: "geojson", data: emptyFc() });
@@ -44,7 +52,7 @@ map.on("load", () => {
     id: "danger-fill",
     type: "fill",
     source: "danger-zones",
-    paint: { "fill-color": "#e53935", "fill-opacity": 0.18 },
+    paint: { "fill-color": "#e53935", "fill-opacity": 0.2 },
   });
   map.addLayer({
     id: "danger-outline",
@@ -52,8 +60,8 @@ map.on("load", () => {
     source: "danger-zones",
     paint: {
       "line-color": "#c62828",
-      "line-width": 1.5,
-      "line-opacity": 0.7,
+      "line-width": 2,
+      "line-opacity": 0.85,
     },
   });
   map.addLayer({
@@ -82,6 +90,7 @@ map.on("load", () => {
     paint: {
       "circle-radius": 7,
       "circle-color": "#c62828",
+      "circle-opacity": 1,
       "circle-stroke-width": 2,
       "circle-stroke-color": "#fff",
     },
@@ -90,7 +99,13 @@ map.on("load", () => {
   map.on("click", "radar-circle", (e) => {
     const f = e.features?.[0];
     if (!f) return;
+    e.originalEvent?.stopPropagation?.();
     focusRadar(f.properties.id, { fly: false });
+  });
+  map.on("click", (e) => {
+    // Click on empty map clears isolation (not when hitting a radar).
+    const hits = map.queryRenderedFeatures(e.point, { layers: ["radar-circle"] });
+    if (hits.length === 0) clearSelection();
   });
   map.on("mouseenter", "radar-circle", () => {
     map.getCanvas().style.cursor = "pointer";
@@ -103,6 +118,17 @@ map.on("load", () => {
     if (suppressMoveFetch) return;
     scheduleViewportFetch();
   });
+
+  popup.on("close", () => {
+    if (selectedId) clearSelection({ keepPopup: true });
+  });
+
+  // First paint: always load the current viewport (up to 200).
+  scheduleViewportFetch();
+});
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") clearSelection();
 });
 
 function emptyFc() {
@@ -164,14 +190,15 @@ function viewportQuery() {
   const b = map.getBounds();
   const c = map.getCenter();
   const { apiBase, webKey, provider } = formValues();
-  // Approximate radius covering the half-diagonal of the viewport.
   const ne = b.getNorthEast();
   const sw = b.getSouthWest();
   const dLat = (ne.lat - sw.lat) / 2;
   const dLon = (ne.lng - sw.lng) / 2;
+  // Pad slightly so edge radars stay in frame while panning.
+  const pad = 1.08;
   const radius = Math.min(
     100,
-    Math.max(2, Math.sqrt(dLat * dLat + dLon * dLon) * 111.32 * 1.15),
+    Math.max(3, Math.sqrt(dLat * dLat + dLon * dLon) * 111.32 * pad),
   );
   return {
     apiBase,
@@ -180,10 +207,10 @@ function viewportQuery() {
     lon: c.lng,
     radius,
     provider,
-    minLat: sw.lat,
-    maxLat: ne.lat,
-    minLon: sw.lng,
-    maxLon: ne.lng,
+    minLat: sw.lat - dLat * 0.04,
+    maxLat: ne.lat + dLat * 0.04,
+    minLon: sw.lng - dLon * 0.04,
+    maxLon: ne.lng + dLon * 0.04,
   };
 }
 
@@ -191,7 +218,7 @@ function scheduleViewportFetch() {
   clearTimeout(debounceTimer);
   debounceTimer = setTimeout(() => {
     void fetchRadars(viewportQuery(), { fly: false });
-  }, 350);
+  }, 280);
 }
 
 async function fetchRadars(query, { fly = false } = {}) {
@@ -208,6 +235,7 @@ async function fetchRadars(query, { fly = false } = {}) {
       headers,
       credentials: "same-origin",
       signal: abortCtrl.signal,
+      cache: "no-store",
     });
     const text = await res.text();
     data = JSON.parse(text);
@@ -226,14 +254,17 @@ async function fetchRadars(query, { fly = false } = {}) {
 
   lastData = data;
   renderData(data);
+  applySelectionState();
   if (fly) {
     suppressMoveFetch = true;
     map.flyTo({
       center: [query.lon, query.lat],
-      zoom: query.radius <= 5 ? 13.5 : 12,
+      zoom: query.radius <= 5 ? 13.5 : query.radius <= 15 ? 11.5 : 9.5,
     });
     map.once("moveend", () => {
       suppressMoveFetch = false;
+      // After centering, reload the real viewport bbox (up to 200).
+      scheduleViewportFetch();
     });
   }
   const nR = data.meta?.count_radars ?? 0;
@@ -251,13 +282,13 @@ async function fetchRadars(query, { fly = false } = {}) {
     LIMITED.hidden = !data.meta?.limited;
     LIMITED.textContent = data.meta?.limited
       ? data.meta.note ||
-        "Résultats limités — zoomez pour voir tous les radars de la zone."
+        "Résultats limités à 200 radars — zoomez pour tout voir."
       : "";
   }
   ATTR.textContent = (data.meta?.attribution || []).join(" · ");
 }
 
-/** Dev « Charger » : centre sur lat/lon du formulaire puis recharge ce rayon. */
+/** Dev « Charger » : centre sur lat/lon du formulaire puis recharge le cadre. */
 async function loadMap(ev) {
   ev?.preventDefault();
   const q = formValues();
@@ -279,6 +310,7 @@ function renderData(data) {
     if (!c.coordinates || c.coordinates.length < 4) continue;
     dangerFeatures.push({
       type: "Feature",
+      id: `dz:${c.radar_id}:${c.approach_id}`,
       geometry: { type: "Polygon", coordinates: [c.coordinates] },
       properties: {
         id: c.radar_id,
@@ -292,6 +324,7 @@ function renderData(data) {
   for (const r of data.radars || []) {
     radarFeatures.push({
       type: "Feature",
+      id: r.id,
       geometry: { type: "Point", coordinates: [r.lon, r.lat] },
       properties: {
         id: r.id,
@@ -305,6 +338,7 @@ function renderData(data) {
     if (!radarsWithCorridor.has(r.id)) {
       dangerFeatures.push({
         type: "Feature",
+        id: `dz:${r.id}:disc`,
         geometry: {
           type: "Polygon",
           coordinates: [circlePolygon(r.lon, r.lat, r.danger_radius_m || 300)],
@@ -327,6 +361,7 @@ function renderData(data) {
     list.forEach((a, leg) => {
       approachFeatures.push({
         type: "Feature",
+        id: `ap:${a.id}`,
         geometry: { type: "LineString", coordinates: a.coordinates },
         properties: {
           id: a.id,
@@ -358,6 +393,7 @@ function renderData(data) {
     const approaches = byRadar.get(r.id) || [];
     const li = document.createElement("li");
     li.dataset.id = r.id;
+    if (selectedId === r.id) li.classList.add("active");
     const dirLabel = r.bidirectional
       ? "double sens"
       : approaches[0]?.approach_bearing_deg != null
@@ -386,6 +422,50 @@ function renderData(data) {
   }
 }
 
+/** Isolate selected radar via layer filters (reliable on all MapLibre builds). */
+function applySelectionState() {
+  if (!map.getLayer("radar-circle")) return;
+  if (selectedId) {
+    map.setFilter("danger-fill", ["==", ["get", "id"], selectedId]);
+    map.setFilter("danger-outline", ["==", ["get", "id"], selectedId]);
+    map.setFilter("approach-line", ["==", ["get", "radar_id"], selectedId]);
+    map.setPaintProperty("radar-circle", "circle-opacity", [
+      "case",
+      ["==", ["get", "id"], selectedId],
+      1,
+      0.22,
+    ]);
+    map.setPaintProperty("radar-circle", "circle-radius", [
+      "case",
+      ["==", ["get", "id"], selectedId],
+      11,
+      5,
+    ]);
+    map.setPaintProperty("radar-circle", "circle-color", [
+      "case",
+      ["==", ["get", "id"], selectedId],
+      "#b71c1c",
+      "#c62828",
+    ]);
+  } else {
+    map.setFilter("danger-fill", null);
+    map.setFilter("danger-outline", null);
+    map.setFilter("approach-line", null);
+    map.setPaintProperty("radar-circle", "circle-opacity", 1);
+    map.setPaintProperty("radar-circle", "circle-radius", 7);
+    map.setPaintProperty("radar-circle", "circle-color", "#c62828");
+  }
+  [...LIST.children].forEach((li) => {
+    li.classList.toggle("active", li.dataset.id === selectedId);
+  });
+}
+
+function clearSelection({ keepPopup = false } = {}) {
+  selectedId = null;
+  applySelectionState();
+  if (!keepPopup && popup.isOpen()) popup.remove();
+}
+
 function row(label, value) {
   if (value == null || value === "") return "";
   return `<div class="pop-row"><span>${escapeHtml(label)}</span> ${escapeHtml(String(value))}</div>`;
@@ -395,12 +475,11 @@ function focusRadar(id, { fly = true } = {}) {
   if (!lastData) return;
   const r = (lastData.radars || []).find((x) => x.id === id);
   if (!r) return;
-  [...LIST.children].forEach((li) => {
-    li.classList.toggle("active", li.dataset.id === id);
-  });
+  selectedId = id;
+  applySelectionState();
   if (fly) {
     suppressMoveFetch = true;
-    map.flyTo({ center: [r.lon, r.lat], zoom: 14.2 });
+    map.flyTo({ center: [r.lon, r.lat], zoom: Math.max(map.getZoom(), 13.5) });
     map.once("moveend", () => {
       suppressMoveFetch = false;
     });
@@ -471,9 +550,16 @@ function focusRadar(id, { fly = true } = {}) {
           ? `<div class="pop-block"><em>Provenance</em>${provHtml}</div>`
           : "") +
         (approachHtml || "<div>Pas d’approche en base</div>") +
+        `<button type="button" class="pop-clear" id="popClear">Tout afficher</button>` +
         `</div>`,
     )
     .addTo(map);
+  queueMicrotask(() => {
+    document.getElementById("popClear")?.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      clearSelection();
+    });
+  });
 }
 
 function escapeHtml(s) {
@@ -486,7 +572,6 @@ function escapeHtml(s) {
 
 FORM.addEventListener("submit", loadMap);
 
-const params = new URLSearchParams(location.search);
 if (params.has("lat")) FORM.lat.value = params.get("lat");
 if (params.has("lon")) FORM.lon.value = params.get("lon");
 if (params.has("radius") || params.has("radius_km")) {
@@ -506,8 +591,9 @@ const devOn = params.get("dev") === "1" || isLocalHost;
 const devBox = document.getElementById("devSettings");
 if (devBox && !devOn) devBox.hidden = true;
 
-if (params.has("lat")) {
-  void loadMap();
-} else if (!isLocalHost) {
-  map.once("load", () => scheduleViewportFetch());
+// Deep-link: also center once; viewport fetch on map load covers the bbox.
+if (hasDeepLink) {
+  map.once("load", () => {
+    void loadMap();
+  });
 }

@@ -237,45 +237,79 @@ async function loadApproachesInBox(
   box: { minLat: number; maxLat: number; minLon: number; maxLon: number },
   provider: string | null,
 ): Promise<ApproachRow[]> {
-  const cells = cellsForBbox(
+  const allCells = cellsForBbox(
     box.minLat,
     box.maxLat,
     box.minLon,
     box.maxLon,
     5,
-  ).slice(0, 80);
-  if (cells.length === 0) return [];
-  const placeholders = cells.map(() => "?").join(", ");
-  const params: unknown[] = [...cells];
-  let sql = `
-    SELECT id, radar_id, provider, provider_feature_id, road_class, name, ref,
-           maxspeed, oneway, direction, approach_bearing_deg, distance_m, geom_json,
-           radar_lat, radar_lon, dataset_version, attribution, updated_at,
-           provenance_json
-    FROM radar_approaches
-    WHERE cell IN (${placeholders})
-  `;
-  if (provider) {
-    sql += ` AND provider = ?`;
-    params.push(provider);
-  }
-  sql += ` LIMIT 5000`;
+  );
+  const useCells = allCells.length > 0 && allCells.length <= 80;
+
+  const run = async (sql: string, params: unknown[]) => {
+    const result = await env.DB.prepare(sql)
+      .bind(...params)
+      .all<ApproachRow>();
+    return (result.results ?? []).filter((r) =>
+      inBox(r.radar_lat, r.radar_lon, box),
+    );
+  };
+
+  const selectCols = `
+    id, radar_id, provider, provider_feature_id, road_class, name, ref,
+    maxspeed, oneway, direction, approach_bearing_deg, distance_m, geom_json,
+    radar_lat, radar_lon, dataset_version, attribution, updated_at,
+    provenance_json`;
+  const selectColsNoProv = selectCols.replace(
+    ",\n    provenance_json",
+    "",
+  );
+
   try {
-    const result = await env.DB.prepare(sql)
-      .bind(...params)
-      .all<ApproachRow>();
-    return (result.results ?? []).filter((r) =>
-      inBox(r.radar_lat, r.radar_lon, box),
-    );
+    if (useCells) {
+      const placeholders = allCells.map(() => "?").join(", ");
+      const params: unknown[] = [...allCells];
+      let sql = `
+        SELECT ${selectCols}
+        FROM radar_approaches
+        WHERE cell IN (${placeholders})
+      `;
+      if (provider) {
+        sql += ` AND provider = ?`;
+        params.push(provider);
+      }
+      sql += ` LIMIT 5000`;
+      try {
+        return await run(sql, params);
+      } catch {
+        sql = sql.replace(selectCols, selectColsNoProv);
+        return await run(sql, params);
+      }
+    }
+    const params: unknown[] = [
+      box.minLat,
+      box.maxLat,
+      box.minLon,
+      box.maxLon,
+    ];
+    let sql = `
+      SELECT ${selectCols}
+      FROM radar_approaches
+      WHERE radar_lat BETWEEN ? AND ? AND radar_lon BETWEEN ? AND ?
+    `;
+    if (provider) {
+      sql += ` AND provider = ?`;
+      params.push(provider);
+    }
+    sql += ` LIMIT 5000`;
+    try {
+      return await run(sql, params);
+    } catch {
+      sql = sql.replace(selectCols, selectColsNoProv);
+      return await run(sql, params);
+    }
   } catch {
-    // provenance_json may be absent before migration 0006
-    sql = sql.replace(",\n           provenance_json", "");
-    const result = await env.DB.prepare(sql)
-      .bind(...params)
-      .all<ApproachRow>();
-    return (result.results ?? []).filter((r) =>
-      inBox(r.radar_lat, r.radar_lon, box),
-    );
+    return [];
   }
 }
 

@@ -69,4 +69,29 @@ describe("public radar map 200 cap", () => {
     assert.equal(limited, false);
     assert.equal(selected.length, 2);
   });
+
+  it("marks limited exactly when candidates exceed 200", () => {
+    const items = Array.from({ length: 201 }, (_, i) => ({
+      id: `r${i}`,
+      lat: 49 + i * 0.001,
+      lon: 6,
+    }));
+    const { selected, limited, total } = selectClosestRadars(
+      items,
+      49,
+      6,
+      200,
+    );
+    assert.equal(total, 201);
+    assert.equal(limited, true);
+    assert.equal(selected.length, 200);
+  });
+});
+
+describe("viewport cell strategy", () => {
+  it("Lorraine-sized bbox needs more than 80 geohash cells (must use lat/lon query)", async () => {
+    const { cellsForBbox } = await import("./geohash.ts");
+    const cells = cellsForBbox(48.3, 49.65, 5.0, 7.25, 5);
+    assert.ok(cells.length > 80, `got ${cells.length}`);
+  });
 });

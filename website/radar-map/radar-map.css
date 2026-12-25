@@ -210,14 +210,131 @@ body {
 }
 .maplibregl-popup-content strong { display: block; margin-bottom: 0.2rem; }
 
+.maplibregl-popup-content .pop-clear {
+  margin-top: 0.55rem;
+  font: 600 0.8rem var(--font);
+  padding: 0.4rem 0.7rem;
+  border: 0;
+  border-radius: 8px;
+  background: #eee;
+  color: var(--ink);
+  cursor: pointer;
+  width: 100%;
+}
+
+.admin-page .admin-main {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 1rem 1rem 2rem;
+  width: 100%;
+}
+.admin-form {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1rem 0;
+}
+.admin-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.admin-form select,
+.admin-form button {
+  font: 500 1rem var(--font);
+  padding: 0.7rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  min-height: 2.75rem;
+}
+.admin-form button {
+  border: 0;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+.admin-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.85rem;
+  font-size: 0.88rem;
+  margin-bottom: 1rem;
+}
+.admin-links a { color: var(--accent); }
+.admin-out {
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.75rem;
+  font-size: 0.78rem;
+  max-height: 40vh;
+  overflow: auto;
+}
+
 @media (max-width: 840px) {
+  .bar {
+    padding: 0.55rem 0.75rem;
+    gap: 0.5rem;
+    align-items: flex-start;
+  }
+  .brand {
+    width: 100%;
+    margin-right: 0;
+    font-size: 1.05rem;
+  }
+  .map-nav {
+    width: 100%;
+    gap: 0.45rem 0.75rem;
+  }
+  .admin-link {
+    margin-left: auto;
+  }
   .layout {
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(50vh, 1fr) auto;
+    grid-template-rows: minmax(48vh, 1fr) minmax(0, 42vh);
   }
   .panel {
     border-left: 0;
     border-top: 1px solid var(--border);
-    max-height: 42vh;
+    max-height: none;
+    padding: 0.75rem;
+  }
+  #map { min-height: 48vh; }
+  .maplibregl-popup-content {
+    max-width: min(92vw, 360px);
+  }
+  .maplibregl-popup-content .pop {
+    max-height: 40vh;
+  }
+  .controls {
+    width: 100%;
+  }
+  .controls input,
+  .controls select {
+    min-width: 0;
+    width: 100%;
+  }
+  .controls label {
+    flex: 1 1 calc(50% - 0.5rem);
+    min-width: 6.5rem;
+  }
+  .admin-form {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .controls label {
+    flex: 1 1 100%;
+  }
+  .controls button {
+    width: 100%;
+    border-radius: 10px;
   }
 }
