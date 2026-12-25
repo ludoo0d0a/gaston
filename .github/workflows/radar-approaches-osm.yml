@@ -76,6 +76,9 @@ jobs:
       fixture: ${{ steps.set.outputs.fixture }}
       limit: ${{ steps.set.outputs.limit }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - id: set
         run: |
           FRANCE='["alsace","aquitaine","auvergne","basse-normandie","bourgogne","bretagne","centre","champagne-ardenne","corse","franche-comte","haute-normandie","ile-de-france","languedoc-roussillon","limousin","lorraine","midi-pyrenees","nord-pas-de-calais","pays-de-la-loire","picardie","poitou-charentes","provence-alpes-cote-d-azur","rhone-alpes"]'
@@ -87,12 +90,13 @@ jobs:
             exit 0
           fi
           if [ "${{ github.event_name }}" = "push" ]; then
-            # Which trigger file(s) changed?
+            # Which trigger file(s) changed? (needs checkout above)
             if git rev-parse HEAD^ >/dev/null 2>&1; then
               CHANGED=$(git diff --name-only HEAD^ HEAD || true)
             else
               CHANGED=$(git show --name-only --pretty='' HEAD || true)
             fi
+            echo "changed_files=${CHANGED}" >> "$GITHUB_STEP_SUMMARY"
             REGIONS_JSON=""
             if echo "$CHANGED" | grep -q 'run-france-approaches'; then
               REGIONS_JSON="$FRANCE"
