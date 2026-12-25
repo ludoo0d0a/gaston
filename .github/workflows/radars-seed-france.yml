@@ -85,6 +85,18 @@ jobs:
             EXTRA=--replace
           fi
           node scripts/ingest/run.mjs --source=france-radars $FLAG $EXTRA
+      - name: Complete addresses (Géoplateforme / BAN)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GEOCODE_COUNTRY: FR
+          GEOCODE_FORCE: "0"
+        run: |
+          FLAG=--remote
+          if [ "${{ github.event_name }}" != "push" ] && [ "${{ inputs.target }}" = "local" ]; then
+            FLAG=--local
+          fi
+          node scripts/ingest/run.mjs --source=radar-geocode $FLAG
       - name: Upload CSV dump
         if: always()
         uses: actions/upload-artifact@v4

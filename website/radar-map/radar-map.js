@@ -11,6 +11,7 @@ const FORM = document.getElementById("controls");
 const LIMITED = document.getElementById("limitedNotice");
 const SHEET = document.getElementById("radarSheet");
 const SHEET_HANDLE = document.getElementById("sheetHandle");
+const LEGEND = document.getElementById("categoryLegend");
 
 const params = new URLSearchParams(location.search);
 const hasDeepLink = params.has("lat");
@@ -91,7 +92,7 @@ map.on("load", () => {
     source: "radars",
     paint: {
       "circle-radius": 7,
-      "circle-color": "#c62828",
+      "circle-color": ["coalesce", ["get", "category_color"], "#c62828"],
       "circle-opacity": 1,
       "circle-stroke-width": 2,
       "circle-stroke-color": "#fff",
@@ -335,6 +336,8 @@ function renderData(data) {
         country: r.country,
         bidirectional: r.bidirectional,
         danger_radius_m: r.danger_radius_m,
+        category_color: r.category?.color || "#c62828",
+        category_id: r.category?.id || "fixe",
       },
     });
     if (!radarsWithCorridor.has(r.id)) {
@@ -396,6 +399,7 @@ function renderData(data) {
       haversineKm(center.lat, center.lng, a.lat, a.lon) -
       haversineKm(center.lat, center.lng, b.lat, b.lon),
   );
+  renderLegend(data.meta?.category_legend, sorted);
   LIST.innerHTML = "";
   for (const r of sorted) {
     const approaches = byRadar.get(r.id) || [];
@@ -403,6 +407,7 @@ function renderData(data) {
     li.dataset.id = r.id;
     if (selectedId === r.id) li.classList.add("active");
     const props = r.props || {};
+    const cat = r.category || {};
     const road =
       approaches[0]?.ref ||
       approaches[0]?.name ||
@@ -410,7 +415,13 @@ function renderData(data) {
       props.name ||
       props.num_ro_de_radar ||
       "";
-    const place = props.commune || props.dir || r.country || "";
+    const place =
+      r.address_label ||
+      [r.address?.street, r.address?.city].filter(Boolean).join(", ") ||
+      props.commune ||
+      props.dir ||
+      r.country ||
+      "";
     const dirLabel = r.bidirectional
       ? "double sens"
       : approaches[0]?.approach_bearing_deg != null
@@ -419,12 +430,13 @@ function renderData(data) {
     const distKm = haversineKm(center.lat, center.lng, r.lat, r.lon);
     const distLabel =
       distKm < 1 ? `${Math.round(distKm * 1000)} m` : `${distKm.toFixed(1)} km`;
-    const typeLabel = r.type || r.kind || "radar";
+    const typeLabel = cat.label || r.type || r.kind || "radar";
     const vma = r.vma ?? props.vma ?? "?";
+    const color = cat.color || "#c62828";
     li.innerHTML = `
-      <span class="vma-badge" title="VMA">${escapeHtml(String(vma))}</span>
+      <span class="vma-badge" title="VMA" style="--cat-color:${escapeHtml(color)}">${escapeHtml(String(vma))}</span>
       <div class="row-main">
-        <div class="row-title">${escapeHtml(typeLabel)}${road ? ` · ${escapeHtml(String(road))}` : ""}</div>
+        <div class="row-title"><i class="cat-dot" style="background:${escapeHtml(color)}"></i>${escapeHtml(typeLabel)}${road ? ` · ${escapeHtml(String(road))}` : ""}</div>
         <div class="row-meta">${escapeHtml(String(place))}${place && dirLabel ? " · " : ""}${escapeHtml(String(dirLabel))}</div>
       </div>
       <span class="row-dist">${escapeHtml(distLabel)}</span>
@@ -437,6 +449,26 @@ function renderData(data) {
     });
     LIST.appendChild(li);
   }
+}
+
+function renderLegend(legend, radars) {
+  if (!LEGEND) return;
+  const present = new Set(
+    (radars || []).map((r) => r.category?.id).filter(Boolean),
+  );
+  const items = (legend || []).filter((c) => present.has(c.id));
+  if (items.length === 0) {
+    LEGEND.hidden = true;
+    LEGEND.innerHTML = "";
+    return;
+  }
+  LEGEND.hidden = false;
+  LEGEND.innerHTML = items
+    .map(
+      (c) =>
+        `<span><i style="background:${escapeHtml(c.color)}"></i>${escapeHtml(c.label)}</span>`,
+    )
+    .join("");
 }
 
 function haversineKm(lat1, lon1, lat2, lon2) {
@@ -512,8 +544,8 @@ function applySelectionState() {
     map.setPaintProperty("radar-circle", "circle-color", [
       "case",
       ["==", ["get", "id"], selectedId],
-      "#b71c1c",
-      "#c62828",
+      ["coalesce", ["get", "category_color"], "#b71c1c"],
+      ["coalesce", ["get", "category_color"], "#c62828"],
     ]);
   } else {
     map.setFilter("danger-fill", null);
@@ -521,7 +553,11 @@ function applySelectionState() {
     map.setFilter("approach-line", null);
     map.setPaintProperty("radar-circle", "circle-opacity", 1);
     map.setPaintProperty("radar-circle", "circle-radius", 7);
-    map.setPaintProperty("radar-circle", "circle-color", "#c62828");
+    map.setPaintProperty("radar-circle", "circle-color", [
+      "coalesce",
+      ["get", "category_color"],
+      "#c62828",
+    ]);
   }
   [...LIST.children].forEach((li) => {
     li.classList.toggle("active", li.dataset.id === selectedId);
@@ -598,15 +634,22 @@ function focusRadar(id, { fly = true } = {}) {
     )
     .join("");
 
+  const cat = r.category || {};
+  const addr =
+    r.address_label ||
+    [r.address?.housenumber, r.address?.street, r.address?.postcode, r.address?.city]
+      .filter(Boolean)
+      .join(" ");
   popup
     .setLngLat([r.lon, r.lat])
     .setHTML(
       `<div class="pop">` +
-        `<strong>${escapeHtml(r.id)}</strong>` +
+        `<strong>${escapeHtml(cat.label || r.type || r.id)}</strong>` +
+        row("code", r.type) +
+        row("adresse", addr) +
         row("pays", r.country) +
         row("source", r.source) +
         row("VMA", r.vma) +
-        row("type", r.type || r.kind) +
         row("lat", r.lat) +
         row("lon", r.lon) +
         row(

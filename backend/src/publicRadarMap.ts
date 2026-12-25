@@ -11,6 +11,14 @@ import {
   selectClosestRadars,
 } from "./publicMapSelect";
 import { dangerRadiusMForVma } from "./webMapAuth";
+import {
+  categoryLegend,
+  formatAddressLine,
+  parseAddress,
+  radarCategory,
+  type RadarAddress,
+  type RadarCategory,
+} from "./radarCategory";
 
 export { dangerRadiusMForVma, requireWebMapAccess } from "./webMapAuth";
 export { PUBLIC_MAP_RADAR_LIMIT, selectClosestRadars } from "./publicMapSelect";
@@ -32,6 +40,9 @@ export type PublicRadarMapResponse = {
     props: Record<string, unknown>;
     provenance: unknown[];
     approach_count: number;
+    address: RadarAddress | null;
+    address_label: string | null;
+    category: RadarCategory;
   }>;
   approaches: Array<{
     id: string;
@@ -63,6 +74,7 @@ export type PublicRadarMapResponse = {
     attribution: string[];
     auth: "public" | "web_key";
     danger_zone_note: string;
+    category_legend: RadarCategory[];
     note?: string;
   };
 };
@@ -416,6 +428,16 @@ export async function searchPublicRadarMap(
           : String(z.id).startsWith("fr_")
             ? "FR"
             : null;
+    const roadClass =
+      radarApproaches.find((a) => a.road_class)?.road_class ?? null;
+    const category = radarCategory({
+      type: type || (typeof props.type_de_radar === "string" ? props.type_de_radar : null),
+      vma,
+      roadClass,
+      country,
+      source: z.source,
+    });
+    const address = parseAddress(props);
     return {
       id: z.id,
       lat: z.lat,
@@ -431,6 +453,9 @@ export async function searchPublicRadarMap(
       props,
       provenance,
       approach_count: approachCount,
+      address,
+      address_label: formatAddressLine(address),
+      category,
     };
   });
 
@@ -461,6 +486,7 @@ export async function searchPublicRadarMap(
       auth: env.WEB_MAP_API_KEY ? "web_key" : "public",
       danger_zone_note:
         "danger zone = road corridor along approaches (length from VMA class); not a disc",
+      category_legend: categoryLegend(),
       note: limited
         ? `Résultats limités à ${limit} radars les plus proches du centre — zoomez pour tout voir`
         : radars.length === 0

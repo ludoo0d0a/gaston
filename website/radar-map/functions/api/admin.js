@@ -2,7 +2,7 @@
  * Admin radar actions (Access email gate for writes).
  *
  * POST body:
- *   action: "reload-radars" | "recompute-corridors"
+ *   action: "reload-radars" | "recompute-corridors" | "complete-addresses"
  *   country: "<code>" | "all"
  *   reset: true → remise à zéro (seed --replace)
  *   Advanced (optional): target, overture
@@ -216,11 +216,27 @@ export async function onRequestPost(context) {
         );
       }
     }
+  } else if (action === "complete-addresses") {
+    const geocodeCountry =
+      country === "all" ? "all" : countries[0] === "FR" ? "FR" : "LU";
+    jobs.push(
+      await dispatchWorkflow(
+        token,
+        "radars-geocode.yml",
+        "Radars geocode addresses",
+        {
+          country: geocodeCountry,
+          target,
+          force: "false",
+        },
+      ),
+    );
   } else {
     return Response.json(
       {
         error: "unknown_action",
-        message: "Actions : reload-radars | recompute-corridors",
+        message:
+          "Actions : reload-radars | recompute-corridors | complete-addresses",
       },
       { status: 400 },
     );

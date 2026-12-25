@@ -1,0 +1,92 @@
+/**
+ * Read helpers for wrangler d1 execute --json (ingest scripts).
+ */
+import { spawnSync } from "node:child_process";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const BACKEND_ROOT = join(__dirname, "../../..");
+
+export function queryD1(sql, { local = true } = {}) {
+  const args = [
+    "wrangler",
+    "d1",
+    "execute",
+    "gaston-pois",
+    local ? "--local" : "--remote",
+    "--json",
+    "--command",
+    sql,
+  ];
+  const result = spawnSync("npx", args, {
+    cwd: BACKEND_ROOT,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (result.status !== 0) {
+    throw new Error(
+      `d1 query failed: ${(result.stderr || result.stdout || "").slice(0, 1500)}`,
+    );
+  }
+  const raw = (result.stdout || "").trim();
+  if (!raw) return [];
+  const parsed = JSON.parse(raw);
+  // wrangler may return [{ results: [...] }] or { results: [...] }
+  if (Array.isArray(parsed)) {
+    return parsed[0]?.results || parsed.results || [];
+  }
+  return parsed.results || [];
+}
+
+/** Load radar zones that may need address enrichment. */
+export function loadRadarZonesForGeocode({ local = true, country = "all" } = {}) {
+  let sourceFilter = `source IN ('france-radars','luxembourg-radars','osm')`;
+  if (country === "FR") {
+    sourceFilter = `source = 'france-radars'`;
+  } else if (country === "LU") {
+    sourceFilter = `source IN ('luxembourg-radars','osm')`;
+  }
+  const rows = queryD1(
+    `SELECT id, source, kind, lat, lon, radius_m, vma, props_json, updated_at, cell
+     FROM zones WHERE ${sourceFilter};`,
+    { local },
+  );
+  return rows.map((r) => {
+    let props = {};
+    try {
+      props = JSON.parse(r.props_json || "{}");
+    } catch {
+      props = {};
+    }
+    return {
+      id: r.id,
+      source: r.source,
+      kind: r.kind,
+      lat: r.lat,
+      lon: r.lon,
+      radius_m: r.radius_m,
+      vma: r.vma,
+      props,
+      updated_at: r.updated_at,
+      cell: r.cell,
+    };
+  });
+}
+
+/** Existing props by id for a source — used to preserve address across seed upserts. */
+export function loadZonePropsBySource(source, { local = true } = {}) {
+  const rows = queryD1(
+    `SELECT id, props_json FROM zones WHERE source = '${String(source).replaceAll("'", "''")}';`,
+    { local },
+  );
+  const map = new Map();
+  for (const r of rows) {
+    try {
+      map.set(r.id, JSON.parse(r.props_json || "{}"));
+    } catch {
+      map.set(r.id, {});
+    }
+  }
+  return map;
+}

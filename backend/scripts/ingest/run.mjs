@@ -44,6 +44,7 @@ const SOURCES = {
   "radar-approaches-osm": () => import("./sources/radar-approaches-osm.mjs"),
   "radar-approaches-overture": () =>
     import("./sources/radar-approaches-overture.mjs"),
+  "radar-geocode": () => import("./sources/radar-geocode.mjs"),
 };
 
 function parseArgs(argv) {
@@ -189,6 +190,36 @@ async function runOne(sourceId, { local, replace, force }) {
         }),
       );
     }
+    // Preserve reverse-geocoded address across seed upserts (unless --replace).
+    if (mode === "upsert") {
+      try {
+        const { loadZonePropsBySource } = await import("./lib/d1Query.mjs");
+        const existing = loadZonePropsBySource(result.source, { local });
+        let kept = 0;
+        for (const row of deduped) {
+          const prev = existing.get(row.id);
+          if (prev?.address && !row.props?.address) {
+            row.props = { ...(row.props || {}), address: prev.address };
+            if (prev.category && !row.props.category) {
+              row.props.category = prev.category;
+            }
+            kept += 1;
+          }
+        }
+        if (kept) {
+          console.log(
+            JSON.stringify({ event: "preserve_address", kept, source: result.source }),
+          );
+        }
+      } catch (err) {
+        console.warn(
+          JSON.stringify({
+            event: "preserve_address_skip",
+            error: String(err?.message || err),
+          }),
+        );
+      }
+    }
     const sqlRows = deduped.map((r) => zoneSqlCells(r));
     const written = replaceSourceRows({
       table: "zones",
@@ -198,6 +229,12 @@ async function runOne(sourceId, { local, replace, force }) {
       local,
       mode,
     });
+    console.log(JSON.stringify({ event: "ingest_done", source: sourceId, ...written }));
+  } else if (result.table === "radar_geocode") {
+    if (typeof mod.writeResult !== "function") {
+      throw new Error("radar-geocode missing writeResult()");
+    }
+    const written = await mod.writeResult(result, { local, replace });
     console.log(JSON.stringify({ event: "ingest_done", source: sourceId, ...written }));
   } else if (result.table === "radar_approaches") {
     // Prefer replace-per-provider so stale geometries are dropped (row counts stay small).

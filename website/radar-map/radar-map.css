@@ -284,7 +284,7 @@ body {
   height: 2.4rem;
   padding: 0 0.35rem;
   border-radius: var(--md-sys-shape-sm);
-  background: var(--md-sys-color-primary);
+  background: var(--cat-color, var(--md-sys-color-primary));
   color: var(--md-sys-color-on-primary);
   font-weight: 700;
   font-size: 0.85rem;
@@ -313,6 +313,33 @@ body {
   font-weight: 600;
   color: var(--muted);
   white-space: nowrap;
+}
+.sheet-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.65rem;
+  margin-top: 0.45rem;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.sheet-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.sheet-legend i {
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 50%;
+  display: inline-block;
+}
+.cat-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  display: inline-block;
+  margin-right: 0.25rem;
+  vertical-align: middle;
 }
 
 .maplibregl-popup-content {

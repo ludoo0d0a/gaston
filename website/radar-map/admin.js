@@ -181,4 +181,13 @@ document.getElementById("btnCorridors").addEventListener("click", async () => {
   });
 });
 
+document.getElementById("btnGeocode").addEventListener("click", async () => {
+  const adv = advanced();
+  await postAction({
+    action: "complete-addresses",
+    country: selectedCountry(),
+    target: adv.target,
+  });
+});
+
 void refreshStatus();
