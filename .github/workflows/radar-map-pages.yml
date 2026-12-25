@@ -59,9 +59,10 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: "4.40.0"
-          # --branch main so custom domain / pages.dev production alias serve this build
-          # (feature-branch deploys are otherwise preview-only).
-          command: pages deploy website/radar-map --project-name=gaston-radars --branch=main --commit-dirty=true
+          # Deploy from website/radar-map so ./functions is bundled (same-origin /api proxy).
+          # --branch main so custom domain / pages.dev production alias serve this build.
+          workingDirectory: website/radar-map
+          command: pages deploy . --project-name=gaston-radars --branch=main --commit-dirty=true
 
       - name: Attach custom domain
         if: ${{ github.event_name == 'push' || inputs.attach_domain != false }}
@@ -83,7 +84,7 @@ jobs:
           chmod +x scripts/radar-map/cloudflare_access.sh
           ./scripts/radar-map/cloudflare_access.sh --yes
 
-      - name: Probe Access gate / site
+      - name: Probe Access gate / site / API proxy
         run: |
           set +e
           for url in \
@@ -110,6 +111,17 @@ jobs:
                 ;;
             esac
           done
+          # Same-origin proxy must return JSON (Pages Function), not index.html.
+          pcode="$(curl -sS -o /tmp/proxy.json -w '%{http_code}' --max-time 20 \
+            'https://gaston-radars.pages.dev/api/radar-map?lat=49.45&lon=5.955&radius_km=8' || echo 000)"
+          echo "proxy /api/radar-map → HTTP ${pcode}"
+          head -c 200 /tmp/proxy.json; echo
+          if [[ "${pcode}" == "200" ]] && jq -e '.meta' /tmp/proxy.json >/dev/null 2>&1; then
+            echo "✓ API proxy OK — radars=$(jq -r '.meta.count_radars' /tmp/proxy.json)"
+          else
+            echo "⚠ API proxy not returning JSON — check Pages Functions bundle"
+            exit 1
+          fi
 
   deploy-api:
     # On feature-branch push: always deploy API so /v1/public/radar-map exists without merging.

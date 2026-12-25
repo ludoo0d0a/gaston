@@ -248,6 +248,7 @@ main() {
     fail "Access API failed (${CF_API_LAST_ERRORS})"
     echo "  Enable Zero Trust if needed, then re-run."
     echo "  https://one.dash.cloudflare.com/${CF_ACCOUNT_ID}/home/onboarding"
+    echo "  Or create the app manually (same policy as analytics.scorawatch.com)."
     exit 1
   fi
 
@@ -281,7 +282,18 @@ main() {
       exit 1
     fi
     for host in "${ACCESS_HOSTNAMES[@]}"; do
-      app_id="$(ensure_access_app "${host}")"
+      if ! app_id="$(ensure_access_app "${host}")"; then
+        if [[ "${CF_API_LAST_ERRORS}" == *forbidden* ]]; then
+          fail "CLOUDFLARE_API_TOKEN lacks Account → Zero Trust → Edit"
+          echo "  Manual (mirror analytics.scorawatch.com):"
+          echo "  https://one.dash.cloudflare.com/${CF_ACCOUNT_ID}/access/applications"
+          echo "  Add self-hosted for: ${ACCESS_HOSTNAMES[*]}"
+          echo "  Policy: same group/emails (ludovic.valente@gmail.com) · IdP Google"
+          exit 1
+        fi
+        fail "Could not create Access app for ${host}"
+        exit 1
+      fi
       ensure_allow_policy "${app_id}" "${INCLUDE_JSON}"
     done
   fi

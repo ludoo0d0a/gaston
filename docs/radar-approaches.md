@@ -63,24 +63,36 @@ Front-end : [`website/radar-map/`](../website/radar-map/) — radars, VMA/type, 
 
 ```bash
 # Access (réutilise la policy/groupe analytics si lisible via API)
+# Token GHA doit avoir Account → Zero Trust → Edit (sinon auth.forbidden).
 ./scripts/radar-map/cloudflare_access.sh --check
 ./scripts/radar-map/cloudflare_access.sh --yes
 
-# Domaine Pages
+# Domaine Pages (déjà attaché si le workflow a tourné)
 ./scripts/radar-map/attach_custom_domain.sh
-
-# CI depuis la branche PR
-gh workflow run "Radar map Pages" --ref cursor/radar-road-geometry-api-7005 \
-  -f deploy_api=true -f configure_access=true -f attach_domain=true
 ```
 
-Manage Access: [Zero Trust → Applications](https://one.dash.cloudflare.com/04efa4000e37d6c1df300af5da041485/access/applications)  
-Team: `scora.cloudflareaccess.com` (compte `04efa4000e37d6c1df300af5da041485`).
+Push sur la branche PR déclenche le workflow **Radar map Pages** (Pages production + Worker). Une fois le workflow sur `main` : `gh workflow run "Deploy website" -f target=radar-map …`.
+
+| Lien | |
+|------|--|
+| **Access apps** | [Zero Trust → Applications](https://one.dash.cloudflare.com/04efa4000e37d6c1df300af5da041485/access/applications) |
+| **Pages** | [gaston-radars](https://dash.cloudflare.com/04efa4000e37d6c1df300af5da041485/pages/view/gaston-radars) |
+| **Team** | `scora.cloudflareaccess.com` (même org que analytics) |
+
+#### Access — étapes manuelles (si le token GHA n’a pas Zero Trust Edit)
+
+Le token `CLOUDFLARE_API_TOKEN` du repo a Pages + Workers mais renvoie `auth.forbidden` sur Access. À faire une fois :
+
+1. Option A — élargir le token : [API tokens](https://dash.cloudflare.com/profile/api-tokens) → **Account → Zero Trust → Edit**, puis `./scripts/radar-map/cloudflare_access.sh --yes`.
+2. Option B — UI : [Applications](https://one.dash.cloudflare.com/04efa4000e37d6c1df300af5da041485/access/applications) → **Add** self-hosted :
+   - Domains : `gaston-radars.geoking.fr` **et** `*.gaston-radars.pages.dev`
+   - Policy : même groupe / emails que l’app **analytics.scorawatch.com** (au minimum `ludovic.valente@gmail.com`)
+   - IdP : Google (déjà configuré pour analytics — ne pas recréer)
+3. Vérifier en navigation privée : redirect → `scora.cloudflareaccess.com` → login Google → carte.
 
 Le site marketing `gaston.geoking.fr` **n’inclut pas** `website/radar-map/` (exclu du workflow Deploy website).
 
-Données prod : si la carte affiche 0 radar, lancer les workflows `france-radars` / `radar-approaches-osm` (et overture) avec **`fixture=false`** vers D1 remote. Les migrations `0003`/`0004` sont appliquées par le job `deploy-api` du workflow Pages.
-
+Données prod : l’API répond (`auth=public`, payload vide tant que l’ingest n’a pas tourné). Si 0 radar, lancer `france-radars` / `radar-approaches-osm` (et overture) avec **`fixture=false`** vers D1 remote. Migrations `0003`/`0004` : job `deploy-api`.
 Auth carte :
 
 | Secret | Rôle |
