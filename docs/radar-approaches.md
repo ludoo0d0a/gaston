@@ -96,22 +96,16 @@ Push sur la branche PR déclenche le workflow **Radar map Pages** (Pages product
 | **Pages** | [gaston-radars](https://dash.cloudflare.com/04efa4000e37d6c1df300af5da041485/pages/view/gaston-radars) |
 | **Team** | `scora.cloudflareaccess.com` (même org que analytics) |
 
-#### Étapes manuelles restantes (token GHA)
+#### Secret GHA dédié
 
-Le token `CLOUDFLARE_API_TOKEN` du repo a **Pages + Workers** mais **pas** Zero Trust Edit ni Zone DNS Edit. À faire une fois :
+Les workflows radar (Pages / Access / DNS / ingest approaches / `france-radars`) utilisent **`CLOUDFLARE_RADAR_API_TOKEN`** (distinct de `CLOUDFLARE_API_TOKEN` marketing). Permissions attendues : Access Apps/Policies Edit, Zone `geoking.fr` DNS Edit, Pages/Workers/D1/R2 Edit.
 
-1. **DNS** — zone `geoking.fr` : CNAME `gaston-radars` → `gaston-radars.pages.dev` (proxied). Sans ça le custom domain reste `pending` / NXDOMAIN.
-2. **Access** — soit élargir le token ([API tokens](https://dash.cloudflare.com/profile/api-tokens) → **Account → Zero Trust → Edit**) puis `./scripts/radar-map/cloudflare_access.sh --yes`, soit UI :
-   - [Applications](https://one.dash.cloudflare.com/04efa4000e37d6c1df300af5da041485/access/applications) → **Add** self-hosted
-   - Domains : `gaston-radars.geoking.fr` **et** `*.gaston-radars.pages.dev`
-   - Policy : même groupe / emails que **analytics.scorawatch.com** (`ludovic.valente@gmail.com`)
-   - IdP : Google déjà configuré (team `scora.cloudflareaccess.com`) — ne pas recréer
-3. Vérifier en navigation privée : redirect → `scora.cloudflareaccess.com` → login Google → carte.
-4. **Données** — tant que `count_radars=0`, lancer ingest `france-radars` + `radar-approaches-osm` (`fixture=false`, remote).
+Push sur la branche PR → workflow **Radar map Pages** : deploy Pages + attach domain + Access (`cloudflare_access.sh --yes`) + Worker/migrations + ingest remote `france-radars` + `radar-approaches-osm` (`fixture=false`). Overture : `workflow_dispatch` avec `ingest_overture=true` (une fois le workflow sur `main`, ou via le job sur cette branche).
 
-Le site marketing `gaston.geoking.fr` **n’inclut pas** `website/radar-map/` (exclu du workflow Deploy website).
+Vérifier en navigation privée : redirect → `scora.cloudflareaccess.com` → login Google → carte (hosts `gaston-radars.geoking.fr` **et** `*.gaston-radars.pages.dev`).
 
-Données prod : l’API répond (`auth=public`, payload vide tant que l’ingest n’a pas tourné). Si 0 radar, lancer `france-radars` / `radar-approaches-osm` (et overture) avec **`fixture=false`** vers D1 remote. Migrations `0003`/`0004` : job `deploy-api`.
+Le site marketing `gaston.geoking.fr` **n’inclut pas** `website/radar-map/` (exclu du workflow Deploy website) et continue d’utiliser `CLOUDFLARE_API_TOKEN`.
+
 Auth carte :
 
 | Secret | Rôle |

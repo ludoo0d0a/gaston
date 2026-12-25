@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Attach gaston-radars.geoking.fr to the Cloudflare Pages project + ensure DNS CNAME.
-# Idempotent. Requires CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID.
+# Idempotent. Prefer CLOUDFLARE_RADAR_API_TOKEN (DNS Edit + Pages); else CLOUDFLARE_API_TOKEN.
 set -euo pipefail
 
 CF_ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID:?CLOUDFLARE_ACCOUNT_ID required}"
-CF_API_TOKEN="${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN required}"
+CF_API_TOKEN="${CLOUDFLARE_RADAR_API_TOKEN:-${CLOUDFLARE_API_TOKEN:-}}"
+if [[ -z "${CF_API_TOKEN}" ]]; then
+  echo "error: CLOUDFLARE_RADAR_API_TOKEN or CLOUDFLARE_API_TOKEN required" >&2
+  exit 1
+fi
 PROJECT="${RADAR_MAP_PAGES_PROJECT:-gaston-radars}"
 DOMAIN="${RADAR_MAP_HOST:-gaston-radars.geoking.fr}"
 ZONE_NAME="${RADAR_MAP_ZONE:-geoking.fr}"

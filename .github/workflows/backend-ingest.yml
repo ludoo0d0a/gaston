@@ -70,7 +70,8 @@ jobs:
       - name: Ingest (manual)
         if: steps.pick.outputs.mode == 'manual'
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # Radar sources use CLOUDFLARE_RADAR_API_TOKEN; other sources keep CLOUDFLARE_API_TOKEN.
+          CLOUDFLARE_API_TOKEN: ${{ contains(inputs.source, 'radar') && secrets.CLOUDFLARE_RADAR_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/ingest/run.mjs --source=${{ steps.pick.outputs.source }} ${{ steps.pick.outputs.flag }}
       - name: Ingest schedule (LU + fuel history)

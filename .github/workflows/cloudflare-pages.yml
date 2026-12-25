@@ -78,13 +78,17 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       (inputs.target == 'radar-map' || inputs.target == 'both')
     runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_RADAR_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Ensure gaston-radars Pages project
         uses: cloudflare/wrangler-action@v3
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          apiToken: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages project create gaston-radars --production-branch=main
         continue-on-error: true
@@ -92,7 +96,7 @@ jobs:
       - name: Deploy radar-map (production)
         uses: cloudflare/wrangler-action@v3
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          apiToken: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: "4.40.0"
           workingDirectory: website/radar-map
@@ -100,19 +104,13 @@ jobs:
 
       - name: Attach custom domain
         if: ${{ inputs.attach_domain }}
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           chmod +x scripts/radar-map/attach_custom_domain.sh
           ./scripts/radar-map/attach_custom_domain.sh
 
       - name: Configure Cloudflare Access
         if: ${{ inputs.configure_access }}
-        continue-on-error: true
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           DASHBOARD_ACCESS_EMAILS: ludovic.valente@gmail.com
         run: |
           chmod +x scripts/radar-map/cloudflare_access.sh
@@ -121,18 +119,29 @@ jobs:
       - name: Probe Access gate / site
         run: |
           set +e
+          fail=0
           for url in \
             "https://gaston-radars.pages.dev/" \
             "https://gaston-radars.geoking.fr/"; do
-            code="$(curl -sS -o /tmp/radar_probe.html -w '%{http_code}' --max-time 20 "$url" || echo 000)"
-            echo "${url} → HTTP ${code}"
+            headers="$(curl -sS -D - -o /dev/null --max-time 20 "$url" || true)"
+            code="$(echo "${headers}" | awk 'BEGIN{c=000} /^HTTP/{c=$2} END{print c}')"
+            loc="$(echo "${headers}" | awk 'BEGIN{IGNORECASE=1} /^location:/{print $2}' | tr -d '\r')"
+            echo "${url} → HTTP ${code} location=${loc}"
             case "${code}" in
-              302|401|403) echo "✓ Access challenge on ${url}" ;;
+              302|301|303|307|308)
+                if echo "${loc}" | grep -qi 'cloudflareaccess\|login'; then
+                  echo "✓ Access challenge on ${url}"
+                else
+                  echo "⚠ Redirect without Access login: ${loc}"; fail=1
+                fi
+                ;;
+              401|403) echo "✓ Access challenge on ${url}" ;;
               000) echo "⚠ ${url} unreachable — DNS/TLS may still be provisioning" ;;
-              200) echo "⚠ HTTP 200 — Access not gating yet (needs Zero Trust Edit on API token, or manual Access app)" ;;
-              *) echo "⚠ Status ${code} for ${url}" ;;
+              200) echo "❌ HTTP 200 — Access not gating"; fail=1 ;;
+              *) echo "⚠ Status ${code} for ${url}"; fail=1 ;;
             esac
           done
+          [[ "${fail}" == "0" ]]
 
   deploy-api:
     if: |
@@ -154,13 +163,13 @@ jobs:
         run: npm ci
       - name: Apply D1 migrations (remote)
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx wrangler d1 migrations apply gaston-pois --remote
       - name: Deploy Worker
         uses: cloudflare/wrangler-action@v3
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          apiToken: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: backend
           wranglerVersion: "4.40.0"

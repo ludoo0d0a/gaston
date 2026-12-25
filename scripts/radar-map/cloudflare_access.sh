@@ -10,7 +10,8 @@
 #   ./scripts/radar-map/cloudflare_access.sh --check
 #   ./scripts/radar-map/cloudflare_access.sh --yes
 #
-# Needs CLOUDFLARE_API_TOKEN (Zero Trust Edit) + CLOUDFLARE_ACCOUNT_ID
+# Needs CLOUDFLARE_RADAR_API_TOKEN (preferred) or CLOUDFLARE_API_TOKEN
+# with Access Apps/Policies Edit + CLOUDFLARE_ACCOUNT_ID
 # in the environment or local.properties.
 set -euo pipefail
 
@@ -44,7 +45,11 @@ warn() { printf '⚠ %s\n' "$*" >&2; }
 fail() { printf '❌ %s\n' "$*" >&2; }
 
 CF_ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID:-$(local_prop CLOUDFLARE_ACCOUNT_ID)}"
-CF_API_TOKEN="${CLOUDFLARE_API_TOKEN:-$(local_prop CLOUDFLARE_API_TOKEN)}"
+# Prefer dedicated radar token (Access + DNS + Pages); fall back to generic API token.
+CF_API_TOKEN="${CLOUDFLARE_RADAR_API_TOKEN:-${CLOUDFLARE_API_TOKEN:-$(local_prop CLOUDFLARE_RADAR_API_TOKEN)}}"
+if [[ -z "${CF_API_TOKEN}" ]]; then
+  CF_API_TOKEN="$(local_prop CLOUDFLARE_API_TOKEN)"
+fi
 CF_PROJECT="${RADAR_MAP_PAGES_PROJECT:-gaston-radars}"
 SITE_HOST="${RADAR_MAP_HOST:-gaston-radars.geoking.fr}"
 SITE_URL="https://${SITE_HOST}"
@@ -220,9 +225,9 @@ main() {
   command -v curl >/dev/null 2>&1 || { fail "curl required"; exit 1; }
 
   if [[ -z "${CF_ACCOUNT_ID}" || -z "${CF_API_TOKEN}" ]]; then
-    fail "CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN required"
+    fail "CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_RADAR_API_TOKEN (or CLOUDFLARE_API_TOKEN) required"
     echo "  Account: 04efa4000e37d6c1df300af5da041485"
-    echo "  Token needs: Account → Zero Trust → Edit (+ Pages Edit for deploy)"
+    echo "  Prefer secret CLOUDFLARE_RADAR_API_TOKEN: Access Apps/Policies Edit + DNS Edit + Pages Edit"
     echo "  Manage apps: https://one.dash.cloudflare.com/${CF_ACCOUNT_ID:-ACCOUNT}/access/applications"
     exit 1
   fi
@@ -284,7 +289,7 @@ main() {
     for host in "${ACCESS_HOSTNAMES[@]}"; do
       if ! app_id="$(ensure_access_app "${host}")"; then
         if [[ "${CF_API_LAST_ERRORS}" == *forbidden* ]]; then
-          fail "CLOUDFLARE_API_TOKEN lacks Account → Zero Trust → Edit"
+          fail "Token lacks Access: Apps and Policies Edit (use CLOUDFLARE_RADAR_API_TOKEN)"
           echo "  Manual (mirror analytics.scorawatch.com):"
           echo "  https://one.dash.cloudflare.com/${CF_ACCOUNT_ID}/access/applications"
           echo "  Add self-hosted for: ${ACCESS_HOSTNAMES[*]}"
