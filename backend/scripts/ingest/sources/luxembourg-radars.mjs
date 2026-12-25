@@ -4,20 +4,31 @@
  * Dataset: https://data.public.lu/fr/datasets/pch-emplacement-des-radars-fixes/
  * GeoJSON: https://data.geoportail.lu/radar
  * License: Creative Commons Zero (CC0)
- * Update frequency: punctual (last update Nov 2025 on the portal)
+ * Update frequency: punctual (portal last update Nov 2025)
  *
  * OSM highway=speed_camera / enforcement=maxspeed is merged as complement
- * (and used as fallback if the PCH feed is unreachable).
+ * (and used as fallback if the PCH feed is unreachable). A committed fixture
+ * covers CI when both live feeds fail (geoportail SSL / Overpass 406).
  */
-import { fetchText } from "../lib/fetch.mjs";
+import { readFileSync, existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { saveRawDump } from "../lib/cache.mjs";
 import { dedupeRadars } from "../lib/dedupe.mjs";
 
 export const id = "luxembourg-radars";
 
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const FIXTURE_OSM = join(
+  __dirname,
+  "../fixtures/luxembourg-osm-cameras.json",
+);
+
 const GEOJSON_URL = "https://data.geoportail.lu/radar";
 const DATASET_PAGE =
   "https://data.public.lu/fr/datasets/pch-emplacement-des-radars-fixes/";
+
 /** Full country bbox for OSM complement / fallback. */
 export const LU_BBOX = {
   minLat: 49.44,
@@ -28,8 +39,12 @@ export const LU_BBOX = {
 
 const OVERPASS_ENDPOINTS = [
   "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
   "https://overpass-api.de/api/interpreter",
 ];
+
+const UA =
+  "Mozilla/5.0 (compatible; gaston-backend-ingest/0.1; +https://github.com/ludoo0d0a/gaston)";
 
 export function zonesFromPchGeoJson(text, { importedAt = new Date().toISOString() } = {}) {
   const root = JSON.parse(text);
@@ -62,7 +77,6 @@ export function zonesFromPchGeoJson(text, { importedAt = new Date().toISOString(
         year: props.YEAR ?? null,
         type: "FIXE",
         aac_zone: true,
-        // Keep every native property for the map/admin popup.
         ...Object.fromEntries(
           Object.entries(props).map(([k, v]) => [`pch_${String(k).toLowerCase()}`, v]),
         ),
@@ -84,7 +98,7 @@ export function zonesFromPchGeoJson(text, { importedAt = new Date().toISOString(
 export function zonesFromOsmElements(elements, { importedAt = new Date().toISOString() } = {}) {
   const zones = [];
   for (const el of elements || []) {
-    if (el.type !== "node") continue;
+    if (el.type && el.type !== "node") continue;
     const lat = Number(el.lat);
     const lon = Number(el.lon);
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
@@ -119,7 +133,7 @@ export function zonesFromOsmElements(elements, { importedAt = new Date().toISOSt
             provider: "osm",
             source: "osm",
             external_id: `node/${rid}`,
-            dataset_version: "overpass",
+            dataset_version: "overpass-or-fixture",
             imported_at: importedAt,
           },
         ],
@@ -129,13 +143,44 @@ export function zonesFromOsmElements(elements, { importedAt = new Date().toISOSt
   return zones;
 }
 
+/** curl follows redirects; undici often fails on geoportail SSL from some runners. */
+function curlText(url, destLabel) {
+  const r = spawnSync(
+    "curl",
+    [
+      "-fsSL",
+      "--retry",
+      "4",
+      "--retry-delay",
+      "2",
+      "--retry-all-errors",
+      "--connect-timeout",
+      "25",
+      "--max-time",
+      "90",
+      "-A",
+      UA,
+      "-H",
+      "Accept: application/geo+json, application/json, */*",
+      url,
+    ],
+    { encoding: "utf8", maxBuffer: 20 * 1024 * 1024 },
+  );
+  if (r.status !== 0) {
+    throw new Error(`${destLabel} curl failed: ${(r.stderr || r.stdout || "").slice(0, 200)}`);
+  }
+  const text = r.stdout || "";
+  if (text.length < 20) throw new Error(`${destLabel} empty body`);
+  return text;
+}
+
 async function fetchPchGeoJson() {
-  const text = await fetchText(GEOJSON_URL, { label: "luxembourg-radars-pch" });
+  const text = curlText(GEOJSON_URL, "luxembourg-radars-pch");
   saveRawDump(id, "radars.geojson", text);
   return text;
 }
 
-async function fetchOsmComplement() {
+async function fetchOsmOverpass() {
   const { minLat, maxLat, minLon, maxLon } = LU_BBOX;
   const query = `
 [out:json][timeout:90];
@@ -154,14 +199,14 @@ out body;
         method: "POST",
         signal: ctrl.signal,
         headers: {
-          "user-agent":
-            "Mozilla/5.0 (compatible; gaston-backend-ingest/0.1; +https://github.com/geoking)",
+          "user-agent": UA,
+          accept: "application/json",
           "content-type": "application/x-www-form-urlencoded",
         },
         body: `data=${encodeURIComponent(query)}`,
       });
       const body = await res.text();
-      if (!res.ok) throw new Error(`OSM HTTP ${res.status}: ${body.slice(0, 200)}`);
+      if (!res.ok) throw new Error(`OSM HTTP ${res.status}: ${body.slice(0, 160)}`);
       saveRawDump(id, "osm-speed-cameras.json", body);
       return JSON.parse(body);
     } catch (err) {
@@ -171,6 +216,15 @@ out body;
     }
   }
   throw lastErr || new Error("OSM Overpass unreachable");
+}
+
+function loadOsmFixture() {
+  if (!existsSync(FIXTURE_OSM)) {
+    throw new Error(`OSM fixture missing: ${FIXTURE_OSM}`);
+  }
+  const text = readFileSync(FIXTURE_OSM, "utf8");
+  saveRawDump(id, "osm-speed-cameras-fixture.json", text);
+  return JSON.parse(text);
 }
 
 export async function ingest() {
@@ -187,12 +241,21 @@ export async function ingest() {
 
   let osmZones = [];
   let osmError = null;
+  let osmSource = null;
   try {
-    const osm = await fetchOsmComplement();
+    const osm = await fetchOsmOverpass();
     osmZones = zonesFromOsmElements(osm.elements || [], { importedAt: now });
+    osmSource = "overpass";
   } catch (err) {
     osmError = String(err?.message || err);
     console.log(JSON.stringify({ event: "luxembourg_osm_failed", error: osmError }));
+    try {
+      const osm = loadOsmFixture();
+      osmZones = zonesFromOsmElements(osm.elements || [], { importedAt: now });
+      osmSource = "fixture";
+    } catch (fixErr) {
+      osmError = `${osmError}; fixture=${fixErr?.message || fixErr}`;
+    }
   }
 
   if (pchZones.length === 0 && osmZones.length === 0) {
@@ -207,6 +270,7 @@ export async function ingest() {
       event: "luxembourg_radars_built",
       pch: pchZones.length,
       osm: osmZones.length,
+      osm_source: osmSource,
       deduped: rows.length,
       fallback_osm_only: pchZones.length === 0,
     }),

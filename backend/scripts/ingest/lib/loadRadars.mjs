@@ -197,6 +197,27 @@ export async function loadLuxembourgRadars({
         error: String(err?.message || err),
       }),
     );
+    try {
+      const { readFileSync } = await import("node:fs");
+      const { join, dirname } = await import("node:path");
+      const { fileURLToPath } = await import("node:url");
+      const fixture = join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../fixtures/luxembourg-osm-cameras.json",
+      );
+      const osm = JSON.parse(readFileSync(fixture, "utf8"));
+      zones = dedupeRadars([
+        ...zones,
+        ...zonesFromOsmElements(osm.elements || []),
+      ]);
+    } catch (fixErr) {
+      console.log(
+        JSON.stringify({
+          event: "load_luxembourg_fixture_failed",
+          error: String(fixErr?.message || fixErr),
+        }),
+      );
+    }
   }
   const radars = [];
   for (const z of zones) {

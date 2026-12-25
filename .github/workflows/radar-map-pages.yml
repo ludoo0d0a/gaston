@@ -262,6 +262,25 @@ jobs:
           if [[ "${approaches}" == "0" ]]; then
             echo "::warning::No approaches in Audun bbox yet — OSM extract may have missed fixture area"
           fi
+          # Direction regression: 51515 approach should be NE (~27°), not SW (~233°).
+          b51515="$(jq -r '.approaches[] | select(.radar_id=="fr_radar_51515") | .approach_bearing_deg' /tmp/radar.json | head -1)"
+          echo "51515_bearing=${b51515}"
+          if [[ -n "${b51515}" && "${b51515}" != "null" ]]; then
+            python3 - <<PY
+          b=float("${b51515}")
+          # Accept ~27±40; reject ~233±40
+          def ang(a,b):
+            d=abs(a-b)%360
+            return min(d,360-d)
+          if ang(b,27)<40:
+            print("✓ 51515 upstream south approach OK")
+          elif ang(b,233)<40:
+            raise SystemExit("51515 still on wrong (north) stub bearing ~233")
+          else:
+            print(f"⚠ unexpected 51515 bearing {b}")
+          PY
+          fi
+
       - name: Upload NDJSON artifacts
         if: always()
         uses: actions/upload-artifact@v4

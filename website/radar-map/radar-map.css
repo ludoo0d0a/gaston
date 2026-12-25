@@ -106,6 +106,27 @@ body {
 .map-nav a:hover {
   color: var(--accent);
 }
+.limited {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin: 0 0 0.5rem;
+}
+.maplibregl-popup-content .pop {
+  font-size: 0.8rem;
+  max-height: 50vh;
+  overflow: auto;
+}
+.maplibregl-popup-content .pop-row {
+  margin: 0.15rem 0;
+}
+.maplibregl-popup-content .pop-row span {
+  color: var(--muted, #666);
+}
+.maplibregl-popup-content .pop-block {
+  margin-top: 0.45rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+}
 
 .layout {
   flex: 1;

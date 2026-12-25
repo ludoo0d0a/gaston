@@ -38,14 +38,26 @@ export default {
       }
       const provider =
         url.searchParams.get("provider") || parsed.source || null;
-      const body = await searchPublicRadarMap(
-        env,
-        parsed.lat,
-        parsed.lon,
-        parsed.radiusKm,
+      const minLat = Number(url.searchParams.get("min_lat"));
+      const maxLat = Number(url.searchParams.get("max_lat"));
+      const minLon = Number(url.searchParams.get("min_lon"));
+      const maxLon = Number(url.searchParams.get("max_lon"));
+      const hasBbox =
+        Number.isFinite(minLat) &&
+        Number.isFinite(maxLat) &&
+        Number.isFinite(minLon) &&
+        Number.isFinite(maxLon);
+      const body = await searchPublicRadarMap(env, {
+        lat: parsed.lat,
+        lon: parsed.lon,
+        radiusKm: parsed.radiusKm,
+        minLat: hasBbox ? minLat : undefined,
+        maxLat: hasBbox ? maxLat : undefined,
+        minLon: hasBbox ? minLon : undefined,
+        maxLon: hasBbox ? maxLon : undefined,
         provider,
-        parsed.limit,
-      );
+        limit: Math.min(200, parsed.limit),
+      });
       return json(body);
     }
 

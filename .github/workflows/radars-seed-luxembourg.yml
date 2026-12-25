@@ -123,3 +123,18 @@ jobs:
           path: backend/.cache/dumps/radar-approaches-osm/
           if-no-files-found: ignore
           retention-days: 14
+      - name: Verify Esch / Audun border API
+        run: |
+          set -e
+          base="https://gaston-api.ludovic-valente.workers.dev"
+          code="$(curl -sS -o /tmp/lu.json -w '%{http_code}' \
+            "${base}/v1/public/radar-map?lat=49.50&lon=5.98&radius_km=20&limit=200")"
+          echo "HTTP ${code}"
+          jq '{radars:(.meta.count_radars), approaches:(.meta.count_approaches), ids:[.radars[].id], countries:[.radars[].country]}' /tmp/lu.json
+          [[ "${code}" == "200" ]]
+          # Expect at least one LU or OSM radar near Esch after seed.
+          lu="$(jq '[.radars[] | select(.id|test("^(lu_|osm_node_)"))] | length' /tmp/lu.json)"
+          echo "lu_or_osm_near_esch=${lu}"
+          if [[ "${lu}" == "0" ]]; then
+            echo "::warning::No LU/OSM radar near Esch yet — check seed artifact counts"
+          fi

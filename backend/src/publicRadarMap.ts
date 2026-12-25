@@ -1,13 +1,19 @@
 /**
  * Read-only radar map payload for the public web front-end.
- * Joins zones (VMA, type) with radar_approaches. Does not use APP_API_KEY.
+ * Joins zones (all props + provenance) with radar_approaches.
+ * Viewport queries use geohash cells; results capped at 200 closest to center.
  */
 import { corridorsForApproaches, type DangerCorridor } from "./dangerCorridor";
-import { bboxAround, haversineKm } from "./geo";
-import { searchRadarRoads, type RadarRoadsResponse } from "./radarRoads";
+import { bboxAround } from "./geo";
+import { cellsForBbox } from "./geohash";
+import {
+  PUBLIC_MAP_RADAR_LIMIT,
+  selectClosestRadars,
+} from "./publicMapSelect";
 import { dangerRadiusMForVma } from "./webMapAuth";
 
 export { dangerRadiusMForVma, requireWebMapAccess } from "./webMapAuth";
+export { PUBLIC_MAP_RADAR_LIMIT, selectClosestRadars } from "./publicMapSelect";
 
 export type PublicRadarMapResponse = {
   radars: Array<{
@@ -18,117 +24,404 @@ export type PublicRadarMapResponse = {
     vma: number | null;
     kind: string | null;
     type: string | null;
-    /** Upstream corridor length (m) from VMA class — mirrors app DangerZoneDistances. */
+    country: string | null;
+    source: string | null;
     danger_radius_m: number;
     bidirectional: boolean;
+    /** Full zone props (data.gouv / PCH fields, provenance, …). */
+    props: Record<string, unknown>;
+    provenance: unknown[];
+    approach_count: number;
   }>;
-  approaches: RadarRoadsResponse["approaches"];
-  /** Road corridors (±35 m) along each approach — preferred over a disc for map display. */
+  approaches: Array<{
+    id: string;
+    radar_id: string;
+    provider: string;
+    provider_feature_id: string;
+    road_class: string | null;
+    name: string | null;
+    ref: string | null;
+    maxspeed: number | null;
+    oneway: number | null;
+    direction: string;
+    approach_bearing_deg: number | null;
+    distance_m: number | null;
+    coordinates: Array<[number, number]>;
+    dataset_version: string | null;
+    attribution: string;
+    updated_at: string;
+    provenance: unknown[];
+  }>;
   danger_corridors: DangerCorridor[];
-  meta: RadarRoadsResponse["meta"] & {
+  meta: {
+    count_radars: number;
+    count_approaches: number;
+    limit: number;
+    limited: boolean;
+    total_candidates: number;
+    query: Record<string, unknown>;
+    attribution: string[];
     auth: "public" | "web_key";
     danger_zone_note: string;
+    note?: string;
   };
 };
 
 type ZoneRow = {
   id: string;
+  source: string;
   kind: string;
+  lat: number;
+  lon: number;
   vma: number | null;
   props_json: string;
+  updated_at: string;
 };
 
-export async function searchPublicRadarMap(
-  env: Env,
-  lat: number,
-  lon: number,
-  radiusKm: number,
-  provider: string | null,
-  limit: number,
-): Promise<PublicRadarMapResponse> {
-  const roads = await searchRadarRoads(
-    env,
-    lat,
-    lon,
-    radiusKm,
-    provider,
-    limit,
-  );
+type ApproachRow = {
+  id: string;
+  radar_id: string;
+  provider: string;
+  provider_feature_id: string;
+  road_class: string | null;
+  name: string | null;
+  ref: string | null;
+  maxspeed: number | null;
+  oneway: number | null;
+  direction: string;
+  approach_bearing_deg: number | null;
+  distance_m: number | null;
+  geom_json: string;
+  radar_lat: number;
+  radar_lon: number;
+  dataset_version: string | null;
+  attribution: string;
+  updated_at: string;
+  provenance_json: string | null;
+};
 
-  const zoneById = await loadZonesNear(env, lat, lon, radiusKm);
+export type RadarMapQuery = {
+  lat: number;
+  lon: number;
+  radiusKm: number;
+  minLat?: number;
+  maxLat?: number;
+  minLon?: number;
+  maxLon?: number;
+  provider: string | null;
+  limit: number;
+};
 
-  const radars = roads.radars.map((r) => {
-    const zone = zoneById.get(r.id);
-    let type: string | null = null;
-    let bidirectional = false;
-    if (zone) {
-      try {
-        const props = JSON.parse(zone.props_json) as Record<string, unknown>;
-        if (typeof props.type === "string") type = props.type;
-        if (props.bidirectional === true || props.bidirectional === "true") {
-          bidirectional = true;
-        }
-      } catch {
-        /* ignore */
-      }
-    }
-    // Infer bidi from approach count when zone props lack the flag
-    const approachCount = roads.approaches.filter(
-      (a) => a.radar_id === r.id,
-    ).length;
-    if (approachCount >= 2) bidirectional = true;
-
-    const vma = zone?.vma ?? null;
-    return {
-      id: r.id,
-      lat: r.lat,
-      lon: r.lon,
-      distance_km: r.distance_km,
-      vma,
-      kind: zone?.kind ?? null,
-      type,
-      danger_radius_m: dangerRadiusMForVma(vma),
-      bidirectional,
-    };
-  });
-
-  const danger_corridors = corridorsForApproaches(roads.approaches);
-
-  return {
-    radars,
-    approaches: roads.approaches,
-    danger_corridors,
-    meta: {
-      ...roads.meta,
-      auth: env.WEB_MAP_API_KEY ? "web_key" : "public",
-      danger_zone_note:
-        "danger zone = road corridor along approaches (length from VMA class); not a disc",
-    },
-  };
+function parseProps(raw: string): Record<string, unknown> {
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return v && typeof v === "object" && !Array.isArray(v)
+      ? (v as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
 }
 
-async function loadZonesNear(
-  env: Env,
+function parseProvenance(raw: string | null | undefined): unknown[] {
+  if (!raw) return [];
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseGeom(json: string): Array<[number, number]> {
+  try {
+    const raw = JSON.parse(json) as unknown;
+    if (!Array.isArray(raw)) return [];
+    const out: Array<[number, number]> = [];
+    for (const c of raw) {
+      if (Array.isArray(c) && c.length >= 2) {
+        const lon = Number(c[0]);
+        const lat = Number(c[1]);
+        if (Number.isFinite(lon) && Number.isFinite(lat)) out.push([lon, lat]);
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function queryBox(q: RadarMapQuery) {
+  if (
+    q.minLat != null &&
+    q.maxLat != null &&
+    q.minLon != null &&
+    q.maxLon != null &&
+    Number.isFinite(q.minLat) &&
+    Number.isFinite(q.maxLat) &&
+    Number.isFinite(q.minLon) &&
+    Number.isFinite(q.maxLon)
+  ) {
+    return {
+      minLat: q.minLat,
+      maxLat: q.maxLat,
+      minLon: q.minLon,
+      maxLon: q.maxLon,
+    };
+  }
+  return bboxAround(q.lat, q.lon, q.radiusKm);
+}
+
+function inBox(
   lat: number,
   lon: number,
-  radiusKm: number,
-): Promise<Map<string, ZoneRow>> {
-  const box = bboxAround(lat, lon, radiusKm);
+  box: { minLat: number; maxLat: number; minLon: number; maxLon: number },
+) {
+  return (
+    lat >= box.minLat &&
+    lat <= box.maxLat &&
+    lon >= box.minLon &&
+    lon <= box.maxLon
+  );
+}
+
+async function loadZonesInBox(
+  env: Env,
+  box: { minLat: number; maxLat: number; minLon: number; maxLon: number },
+): Promise<ZoneRow[]> {
+  const cells = cellsForBbox(
+    box.minLat,
+    box.maxLat,
+    box.minLon,
+    box.maxLon,
+    5,
+  ).slice(0, 80);
+  if (cells.length > 0) {
+    try {
+      const placeholders = cells.map(() => "?").join(", ");
+      const result = await env.DB.prepare(
+        `
+        SELECT id, source, kind, lat, lon, vma, props_json, updated_at
+        FROM zones
+        WHERE cell IN (${placeholders})
+        LIMIT 4000
+      `,
+      )
+        .bind(...cells)
+        .all<ZoneRow>();
+      const rows = (result.results ?? []).filter((r) =>
+        inBox(r.lat, r.lon, box),
+      );
+      if (rows.length > 0) return rows;
+    } catch {
+      /* cell column may be missing on an old DB — fall through */
+    }
+  }
   const result = await env.DB.prepare(
     `
-    SELECT id, kind, vma, props_json, lat, lon
+    SELECT id, source, kind, lat, lon, vma, props_json, updated_at
     FROM zones
     WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?
-    LIMIT 2000
+    LIMIT 4000
   `,
   )
     .bind(box.minLat, box.maxLat, box.minLon, box.maxLon)
-    .all<ZoneRow & { lat: number; lon: number }>();
+    .all<ZoneRow>();
+  return result.results ?? [];
+}
 
-  const map = new Map<string, ZoneRow>();
-  for (const row of result.results ?? []) {
-    if (haversineKm(lat, lon, row.lat, row.lon) > radiusKm) continue;
-    map.set(row.id, row);
+async function loadApproachesInBox(
+  env: Env,
+  box: { minLat: number; maxLat: number; minLon: number; maxLon: number },
+  provider: string | null,
+): Promise<ApproachRow[]> {
+  const cells = cellsForBbox(
+    box.minLat,
+    box.maxLat,
+    box.minLon,
+    box.maxLon,
+    5,
+  ).slice(0, 80);
+  if (cells.length === 0) return [];
+  const placeholders = cells.map(() => "?").join(", ");
+  const params: unknown[] = [...cells];
+  let sql = `
+    SELECT id, radar_id, provider, provider_feature_id, road_class, name, ref,
+           maxspeed, oneway, direction, approach_bearing_deg, distance_m, geom_json,
+           radar_lat, radar_lon, dataset_version, attribution, updated_at,
+           provenance_json
+    FROM radar_approaches
+    WHERE cell IN (${placeholders})
+  `;
+  if (provider) {
+    sql += ` AND provider = ?`;
+    params.push(provider);
   }
-  return map;
+  sql += ` LIMIT 5000`;
+  try {
+    const result = await env.DB.prepare(sql)
+      .bind(...params)
+      .all<ApproachRow>();
+    return (result.results ?? []).filter((r) =>
+      inBox(r.radar_lat, r.radar_lon, box),
+    );
+  } catch {
+    // provenance_json may be absent before migration 0006
+    sql = sql.replace(",\n           provenance_json", "");
+    const result = await env.DB.prepare(sql)
+      .bind(...params)
+      .all<ApproachRow>();
+    return (result.results ?? []).filter((r) =>
+      inBox(r.radar_lat, r.radar_lon, box),
+    );
+  }
+}
+
+export async function searchPublicRadarMap(
+  env: Env,
+  query: RadarMapQuery,
+): Promise<PublicRadarMapResponse> {
+  const box = queryBox(query);
+  const limit = Math.min(
+    PUBLIC_MAP_RADAR_LIMIT,
+    Math.max(1, query.limit || PUBLIC_MAP_RADAR_LIMIT),
+  );
+
+  const [zoneRows, approachRows] = await Promise.all([
+    loadZonesInBox(env, box),
+    loadApproachesInBox(env, box, query.provider),
+  ]);
+
+  const zoneById = new Map(zoneRows.map((z) => [z.id, z]));
+  // Include approach-only radars (legacy rows before zone seed).
+  for (const a of approachRows) {
+    if (!zoneById.has(a.radar_id)) {
+      zoneById.set(a.radar_id, {
+        id: a.radar_id,
+        source: "radar_approaches",
+        kind: "speed_control",
+        lat: a.radar_lat,
+        lon: a.radar_lon,
+        vma: null,
+        props_json: "{}",
+        updated_at: a.updated_at,
+      });
+    }
+  }
+
+  const candidates = [...zoneById.values()];
+  const { selected, limited, total } = selectClosestRadars(
+    candidates,
+    query.lat,
+    query.lon,
+    limit,
+  );
+  const selectedIds = new Set(selected.map((r) => r.id));
+
+  const approachesByRadar = new Map<string, ApproachRow[]>();
+  for (const a of approachRows) {
+    if (!selectedIds.has(a.radar_id)) continue;
+    if (!approachesByRadar.has(a.radar_id)) approachesByRadar.set(a.radar_id, []);
+    approachesByRadar.get(a.radar_id)!.push(a);
+  }
+
+  const attributions = new Set<string>();
+  const approaches: PublicRadarMapResponse["approaches"] = [];
+  for (const a of approachRows) {
+    if (!selectedIds.has(a.radar_id)) continue;
+    const coordinates = parseGeom(a.geom_json);
+    if (coordinates.length < 2) continue;
+    const provenance = parseProvenance(a.provenance_json);
+    approaches.push({
+      id: a.id,
+      radar_id: a.radar_id,
+      provider: a.provider,
+      provider_feature_id: a.provider_feature_id,
+      road_class: a.road_class,
+      name: a.name,
+      ref: a.ref,
+      maxspeed: a.maxspeed,
+      oneway: a.oneway,
+      direction: a.direction,
+      approach_bearing_deg: a.approach_bearing_deg,
+      distance_m: a.distance_m,
+      coordinates,
+      dataset_version: a.dataset_version,
+      attribution: a.attribution,
+      updated_at: a.updated_at,
+      provenance,
+    });
+    if (a.attribution) attributions.add(a.attribution);
+  }
+
+  const radars = selected.map((z) => {
+    const props = parseProps(z.props_json);
+    const provenance = Array.isArray(props.provenance)
+      ? (props.provenance as unknown[])
+      : [];
+    let type = typeof props.type === "string" ? props.type : null;
+    let bidirectional =
+      props.bidirectional === true || props.bidirectional === "true";
+    const approachCount = (approachesByRadar.get(z.id) || []).length;
+    if (approachCount >= 2) bidirectional = true;
+    const country =
+      typeof props.country === "string"
+        ? props.country
+        : String(z.id).startsWith("lu_")
+          ? "LU"
+          : String(z.id).startsWith("fr_")
+            ? "FR"
+            : null;
+    return {
+      id: z.id,
+      lat: z.lat,
+      lon: z.lon,
+      distance_km: z.distance_km,
+      vma: z.vma,
+      kind: z.kind,
+      type,
+      country,
+      source: z.source,
+      danger_radius_m: dangerRadiusMForVma(z.vma),
+      bidirectional,
+      props,
+      provenance,
+      approach_count: approachCount,
+    };
+  });
+
+  const danger_corridors = corridorsForApproaches(approaches);
+
+  return {
+    radars,
+    approaches,
+    danger_corridors,
+    meta: {
+      count_radars: radars.length,
+      count_approaches: approaches.length,
+      limit,
+      limited,
+      total_candidates: total,
+      query: {
+        lat: query.lat,
+        lon: query.lon,
+        radius_km: query.radiusKm,
+        min_lat: box.minLat,
+        max_lat: box.maxLat,
+        min_lon: box.minLon,
+        max_lon: box.maxLon,
+        provider: query.provider,
+        limit,
+      },
+      attribution: [...attributions],
+      auth: env.WEB_MAP_API_KEY ? "web_key" : "public",
+      danger_zone_note:
+        "danger zone = road corridor along approaches (length from VMA class); not a disc",
+      note: limited
+        ? `Résultats limités à ${limit} radars les plus proches du centre — zoomez pour tout voir`
+        : radars.length === 0
+          ? "empty — run Radars seed France / Luxembourg + radar-approaches-*"
+          : undefined,
+    },
+  };
 }
