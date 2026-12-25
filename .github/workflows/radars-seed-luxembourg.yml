@@ -16,6 +16,11 @@ on:
         options:
           - remote
           - local
+      reset:
+        description: "Remise à zéro (DELETE source rows puis INSERT) — sinon upsert"
+        required: false
+        default: false
+        type: boolean
   workflow_call:
     inputs:
       target:
@@ -23,6 +28,11 @@ on:
         required: false
         type: string
         default: "remote"
+      reset:
+        description: "Full replace instead of upsert"
+        required: false
+        type: boolean
+        default: false
   push:
     branches: [main, cursor/radar-road-geometry-api-7005]
     paths:
@@ -62,7 +72,7 @@ jobs:
             fi
           fi
           npx wrangler d1 migrations apply gaston-pois --remote
-      - name: Seed luxembourg-radars (PCH + OSM complement, upsert)
+      - name: Seed luxembourg-radars (PCH + OSM complement)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -71,7 +81,11 @@ jobs:
           if [ "${{ github.event_name }}" != "push" ] && [ "${{ inputs.target }}" = "local" ]; then
             FLAG=--local
           fi
-          node scripts/ingest/run.mjs --source=luxembourg-radars $FLAG
+          EXTRA=""
+          if [ "${{ github.event_name }}" != "push" ] && [ "${{ inputs.reset }}" = "true" ]; then
+            EXTRA=--replace
+          fi
+          node scripts/ingest/run.mjs --source=luxembourg-radars $FLAG $EXTRA
       - name: Upload GeoJSON dump
         if: always()
         uses: actions/upload-artifact@v4

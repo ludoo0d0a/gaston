@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Gaston — Admin radars</title>
   <meta name="robots" content="noindex">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/radar-map.css">
 </head>
 <body class="admin-page">
@@ -14,64 +17,128 @@
       <span class="sep">/</span>
       <a href="/">Carte</a>
       <span class="sep">/</span>
-      <strong>Admin données</strong>
+      <strong>Admin</strong>
     </div>
   </header>
-  <main class="admin-main">
-    <h1>Imports radars</h1>
-    <p class="status" id="status">
-      Même Access que la carte. Les écritures exigent en plus l’identité
-      ludovic.valente@gmail.com.
-      Seeds : <strong>Radars seed France</strong> et
-      <strong>Radars seed Luxembourg</strong> — pas Backend ingest.
-    </p>
-    <form id="job" class="admin-form">
-      <label>Jeu / pays
-        <select name="provider">
-          <option value="france-radars">Radars France (data.gouv)</option>
-          <option value="luxembourg-radars">Radars Luxembourg (PCH)</option>
-          <option value="osm">Approches OSM</option>
-          <option value="overture">Approches Overture</option>
-        </select>
-      </label>
-      <label>Cible D1
-        <select name="target">
-          <option value="remote">remote</option>
-          <option value="local">local</option>
-        </select>
-      </label>
-      <label>Région (approches)
-        <select name="region">
-          <option value="lorraine">lorraine</option>
-          <option value="luxembourg">luxembourg</option>
-          <option value="alsace">alsace</option>
-          <option value="pays-de-la-loire">pays-de-la-loire</option>
-        </select>
-      </label>
-      <button type="submit">Lancer l’import</button>
-    </form>
-    <div class="admin-links">
-      <a href="/?lat=49.12&amp;lon=6.18">Lorraine (vue large)</a>
-      <a href="/?lat=49.50&amp;lon=5.98&amp;radius=20">Esch / frontière</a>
+
+  <main class="admin-shell">
+    <header class="admin-hero">
+      <h1>Données radars</h1>
+      <p>
+        Deux actions simples. Les sources officielles, la déduplication et la
+        provenance sont gérées automatiquement.
+      </p>
+    </header>
+
+    <section class="admin-status" id="statusCard" aria-live="polite">
+      <h2>État actuel</h2>
+      <p class="admin-status-line" id="statusLine">Chargement des compteurs…</p>
+      <ul class="admin-stats" id="stats"></ul>
+      <p class="admin-muted">
+        <a id="actionsLink" href="https://github.com/ludoo0d0a/gaston/actions" target="_blank" rel="noopener">GitHub Actions</a>
+        · écritures réservées à ludovic.valente@gmail.com
+      </p>
+    </section>
+
+    <section class="admin-card">
+      <h2>Pays</h2>
+      <div class="admin-chips" role="radiogroup" aria-label="Pays">
+        <label class="chip"><input type="radio" name="country" value="FR" checked> France</label>
+        <label class="chip"><input type="radio" name="country" value="LU"> Luxembourg</label>
+        <label class="chip"><input type="radio" name="country" value="all"> Les deux</label>
+      </div>
+      <p class="admin-help" id="countryHelp">
+        France → data.gouv. Luxembourg → PCH (data.public.lu, CC0) + OSM en complément.
+      </p>
+    </section>
+
+    <section class="admin-card">
+      <h2>1. Recharger les radars</h2>
+      <p class="admin-help">
+        Importe la liste officielle dans D1. Par défaut : mise à jour (upsert).
+      </p>
+      <fieldset class="admin-mode">
+        <legend>Mode</legend>
+        <label class="mode">
+          <input type="radio" name="reloadMode" value="update" checked>
+          <span>
+            <strong>Sans remise à zéro</strong>
+            <small>Mise à jour — conserve et fusionne (recommandé)</small>
+          </span>
+        </label>
+        <label class="mode">
+          <input type="radio" name="reloadMode" value="reset">
+          <span>
+            <strong>Avec remise à zéro</strong>
+            <small>Efface puis réécrit les radars de ce pays</small>
+          </span>
+        </label>
+      </fieldset>
+      <button type="button" class="btn-primary" id="btnReload">Recharger les radars</button>
+    </section>
+
+    <section class="admin-card">
+      <h2>2. Recalculer les zones de danger</h2>
+      <p class="admin-help">
+        Recalcule les approches route et corridors amont (OSM) pour les radars
+        déjà chargés. France → Lorraine ; Luxembourg → europe/luxembourg.
+      </p>
+      <button type="button" class="btn-primary" id="btnCorridors">Recalculer les zones de danger</button>
+    </section>
+
+    <details class="admin-advanced">
+      <summary>Options avancées</summary>
+      <div class="admin-advanced-body">
+        <label>Cible D1
+          <select id="advTarget">
+            <option value="remote" selected>remote (production)</option>
+            <option value="local">local</option>
+          </select>
+        </label>
+        <label>Région approches (si un seul pays)
+          <select id="advRegion">
+            <option value="">auto (selon le pays)</option>
+            <option value="lorraine">lorraine</option>
+            <option value="luxembourg">luxembourg</option>
+            <option value="alsace">alsace</option>
+            <option value="pays-de-la-loire">pays-de-la-loire</option>
+          </select>
+        </label>
+        <label class="check">
+          <input type="checkbox" id="advOverture">
+          Aussi lancer Overture (en plus d’OSM)
+        </label>
+      </div>
+    </details>
+
+    <section class="admin-card admin-result" id="resultCard" hidden>
+      <h2>Dernière action</h2>
+      <p id="resultState" class="admin-result-state"></p>
+      <ul id="resultJobs" class="admin-job-list"></ul>
+      <pre id="resultRaw" class="admin-out" hidden></pre>
+    </section>
+
+    <nav class="admin-links">
+      <a href="/">Carte Lorraine</a>
       <a href="/?lat=49.45&amp;lon=5.955&amp;radius=8">Audun</a>
-      <a href="/?lat=49.61&amp;lon=6.13&amp;radius=12">Lux-ville</a>
-    </div>
-    <pre id="out" class="admin-out"></pre>
+      <a href="/?lat=49.50&amp;lon=5.98&amp;radius=20">Esch</a>
+    </nav>
   </main>
-  <script type="module">
-    const out = document.getElementById("out");
-    document.getElementById("job").addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      const fd = new FormData(ev.target);
-      const body = Object.fromEntries(fd.entries());
-      out.textContent = "Envoi…";
-      const res = await fetch("/api/admin", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      out.textContent = await res.text();
-    });
-  </script>
+
+  <dialog id="confirmReset" class="admin-dialog">
+    <form method="dialog">
+      <h3>Remise à zéro ?</h3>
+      <p>
+        Les radars du pays choisi seront <strong>effacés puis réécrits</strong>
+        dans D1. Continuer ?
+      </p>
+      <div class="admin-dialog-actions">
+        <button value="cancel" class="btn-ghost">Annuler</button>
+        <button value="ok" class="btn-danger">Oui, remettre à zéro</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/admin.js"></script>
 </body>
 </html>
