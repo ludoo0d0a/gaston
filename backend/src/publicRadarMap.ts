@@ -189,16 +189,18 @@ async function loadZonesInBox(
   env: Env,
   box: { minLat: number; maxLat: number; minLon: number; maxLon: number },
 ): Promise<ZoneRow[]> {
-  const cells = cellsForBbox(
+  const allCells = cellsForBbox(
     box.minLat,
     box.maxLat,
     box.minLon,
     box.maxLon,
     5,
-  ).slice(0, 80);
-  if (cells.length > 0) {
+  );
+  // Large viewports (>80 cells) would miss radars if we only IN-list a slice —
+  // fall back to the indexed lat/lon range (still bounded by LIMIT).
+  if (allCells.length > 0 && allCells.length <= 80) {
     try {
-      const placeholders = cells.map(() => "?").join(", ");
+      const placeholders = allCells.map(() => "?").join(", ");
       const result = await env.DB.prepare(
         `
         SELECT id, source, kind, lat, lon, vma, props_json, updated_at
@@ -207,7 +209,7 @@ async function loadZonesInBox(
         LIMIT 4000
       `,
       )
-        .bind(...cells)
+        .bind(...allCells)
         .all<ZoneRow>();
       const rows = (result.results ?? []).filter((r) =>
         inBox(r.lat, r.lon, box),

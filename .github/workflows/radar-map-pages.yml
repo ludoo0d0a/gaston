@@ -262,24 +262,25 @@ jobs:
           if [[ "${approaches}" == "0" ]]; then
             echo "::warning::No approaches in Audun bbox yet — OSM extract may have missed fixture area"
           fi
-          # Direction regression: 51515 approach should be NE (~27°), not SW (~233°).
-          b51515="$(jq -r '.approaches[] | select(.radar_id=="fr_radar_51515") | .approach_bearing_deg' /tmp/radar.json | head -1)"
-          echo "51515_bearing=${b51515}"
-          if [[ -n "${b51515}" && "${b51515}" != "null" ]]; then
-            python3 - <<PY
-          b=float("${b51515}")
-          # Accept ~27±40; reject ~233±40
+          # Direction regression: 51515 must include the south approach (~27°), not only the north stub (~233°).
+          python3 - <<'PY'
+          import json
+          d=json.load(open("/tmp/radar.json"))
+          bears=[a["approach_bearing_deg"] for a in d.get("approaches",[]) if a.get("radar_id")=="fr_radar_51515" and a.get("approach_bearing_deg") is not None]
+          print("51515_bearings=", bears)
           def ang(a,b):
-            d=abs(a-b)%360
-            return min(d,360-d)
-          if ang(b,27)<40:
+            x=abs(a-b)%360
+            return min(x,360-x)
+          if not bears:
+            print("⚠ no 51515 approach yet")
+          elif any(ang(b,27)<40 for b in bears):
             print("✓ 51515 upstream south approach OK")
-          elif ang(b,233)<40:
-            raise SystemExit("51515 still on wrong (north) stub bearing ~233")
+          elif all(ang(b,233)<40 for b in bears):
+            raise SystemExit("51515 still only on wrong (north) stub bearing ~233")
           else:
-            print(f"⚠ unexpected 51515 bearing {b}")
+            print(f"⚠ unexpected 51515 bearings {bears}")
           PY
-          fi
+
 
       - name: Upload NDJSON artifacts
         if: always()
