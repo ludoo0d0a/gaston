@@ -1,0 +1,23 @@
+{
+  "name": "workspace",
+  "version": "1.0.0",
+  "description": "**Gaston** is a **Kotlin Multiplatform (KMP)** app for **Android** and **Android Auto** that helps every driver find the right stop at the right price.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ludoo0d0a/gaston.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/ludoo0d0a/gaston/issues"
+  },
+  "homepage": "https://github.com/ludoo0d0a/gaston#readme"
+}

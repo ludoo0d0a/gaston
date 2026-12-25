@@ -25,7 +25,8 @@ import {
 } from "./geoMath.mjs";
 
 const GEOFABRIK_BASE = "https://download.geofabrik.de";
-const DRIVABLE = new Set([
+/** Carriageways only — never footway/cycleway/path (those caused LU block loops). */
+export const DRIVABLE = new Set([
   "motorway",
   "motorway_link",
   "trunk",
@@ -42,8 +43,44 @@ const DRIVABLE = new Set([
   "service",
 ]);
 
+/** osmium tags-filter expression: only drivable highway values. */
+export const OSMIUM_DRIVABLE_FILTER = `w/highway=${[...DRIVABLE].join(",")}`;
+
+const CLASS_RANK = {
+  motorway: 0,
+  motorway_link: 1,
+  trunk: 2,
+  trunk_link: 3,
+  primary: 4,
+  primary_link: 5,
+  secondary: 6,
+  secondary_link: 7,
+  tertiary: 8,
+  tertiary_link: 9,
+  unclassified: 10,
+  residential: 11,
+  living_street: 12,
+  service: 13,
+};
+
 export function geofabrikUrl(relativePath) {
   return `${GEOFABRIK_BASE}/${relativePath}`;
+}
+
+export function normalizeRoadName(name) {
+  if (!name) return null;
+  return String(name)
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/** Snap score: prefer closer, then higher road class (lower rank). */
+export function snapScore(distM, highway) {
+  const rank = CLASS_RANK[highway] ?? 20;
+  return distM + rank * 2.5;
 }
 
 export function parseOsmWays(xmlText) {
@@ -74,12 +111,19 @@ export function parseOsmWays(xmlText) {
 }
 
 /**
- * Chain ways that share endpoint nodes, starting from the closest to the radar.
- * Prefers same ref when available.
+ * Chain ways that share endpoint nodes, starting from the seed under the radar.
+ *
+ * Continuity (strict, until owner picks a richer policy):
+ * - seed has ref  → only ways with the same ref
+ * - else seed has name → only ways with the same name
+ * - else → no chaining (seed way only) — avoids urban block loops
+ *
+ * Does NOT follow unnamed/unref'd side streets when the seed has a ref/name.
  */
 export function chainWaysFromSeed(ways, seed, { maxWays = 40 } = {}) {
   const byEnd = new Map();
   for (const w of ways) {
+    if (!DRIVABLE.has(w.tags?.highway)) continue;
     const a = w.nds[0];
     const b = w.nds[w.nds.length - 1];
     if (!byEnd.has(a)) byEnd.set(a, []);
@@ -89,6 +133,7 @@ export function chainWaysFromSeed(ways, seed, { maxWays = 40 } = {}) {
   }
 
   const seedRef = normalizeRef(seed.tags.ref);
+  const seedName = normalizeRoadName(seed.tags.name || seed.tags["name:fr"]);
   const used = new Set([seed.id]);
   let nds = [...seed.nds];
   let coords = seed.coords.map((c) => [...c]);
@@ -96,9 +141,17 @@ export function chainWaysFromSeed(ways, seed, { maxWays = 40 } = {}) {
 
   const canUse = (w) => {
     if (used.has(w.id)) return false;
-    if (!seedRef) return true;
-    const r = normalizeRef(w.tags.ref);
-    return !r || r === seedRef;
+    if (!DRIVABLE.has(w.tags?.highway)) return false;
+    if (seedRef) {
+      return normalizeRef(w.tags.ref) === seedRef;
+    }
+    if (seedName) {
+      return (
+        normalizeRoadName(w.tags.name || w.tags["name:fr"]) === seedName
+      );
+    }
+    // No ref/name on seed: do not invent continuity across junctions.
+    return false;
   };
 
   const tipBearing = (forward) => {
@@ -215,19 +268,24 @@ export function matchWaysToRadars(ways, radars, { provider, datasetVersion, feat
   const now = new Date().toISOString();
   const out = [];
   const SNAP_M = 80;
+  const drivables = ways.filter((w) => DRIVABLE.has(w.tags?.highway));
 
   for (const radar of radars) {
     const candidates = [];
-    for (const way of ways) {
+    for (const way of drivables) {
       const dist = minDistToPolylineM(way.coords, radar.lat, radar.lon);
       if (dist > SNAP_M) continue;
-      candidates.push({ way, dist });
+      candidates.push({
+        way,
+        dist,
+        score: snapScore(dist, way.tags.highway),
+      });
     }
-    candidates.sort((a, b) => a.dist - b.dist);
+    candidates.sort((a, b) => a.score - b.score || a.dist - b.dist);
     if (candidates.length === 0) continue;
 
     const seed = candidates[0].way;
-    const chain = chainWaysFromSeed(ways, seed);
+    const chain = chainWaysFromSeed(drivables, seed);
     const roadClass = chain.tags.highway || chain.tags.class || null;
     const maxM = defaultUpstreamMeters(roadClass);
     const legs = splitApproachesAtRadar(chain.coords, radar.lat, radar.lon, maxM);
@@ -311,7 +369,7 @@ export function pbfToHighwayGeoJson(pbfPath, outPath, { bbox = null } = {}) {
   const filter = runOsmium([
     "tags-filter",
     pbfPath,
-    "w/highway",
+    OSMIUM_DRIVABLE_FILTER,
     "-o",
     highwaysPbf,
     "--overwrite",
@@ -391,6 +449,8 @@ export function waysFromHighwayGeoJson(geojsonText) {
   for (const f of fc.features || []) {
     if (!f.geometry || f.geometry.type !== "LineString") continue;
     const props = f.properties || {};
+    const highway = props.highway;
+    if (!DRIVABLE.has(highway)) continue;
     const id = String(props.id || props["@id"] || props.osm_id || ways.length);
     const coords = f.geometry.coordinates;
     if (!Array.isArray(coords) || coords.length < 2) continue;
@@ -402,7 +462,7 @@ export function waysFromHighwayGeoJson(geojsonText) {
     ways.push({
       id: id.replace(/^way\//, ""),
       tags: {
-        highway: props.highway,
+        highway,
         name: props.name,
         ref: props.ref,
         maxspeed: props.maxspeed,

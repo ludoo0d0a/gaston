@@ -57,11 +57,12 @@ on:
         default: ""
         type: string
   # workflow_dispatch only works once this file is on the default branch.
-  # Until then, touch this trigger path on the PR branch to run full France.
+  # Until then, touch these trigger paths on the PR branch.
   push:
     branches: [cursor/radar-road-geometry-api-7005]
     paths:
       - ".github/triggers/run-france-approaches"
+      - ".github/triggers/run-luxembourg-approaches"
   schedule:
     # Weekly Sunday 04:00 UTC — Lorraine only (low write volume).
     - cron: "0 4 * * 0"
@@ -86,8 +87,18 @@ jobs:
             exit 0
           fi
           if [ "${{ github.event_name }}" = "push" ]; then
-            # Trigger file .github/triggers/run-france-approaches → full FR matrix
-            echo "regions=${FRANCE}" >> "$GITHUB_OUTPUT"
+            # Which trigger file(s) changed?
+            if git rev-parse HEAD^ >/dev/null 2>&1; then
+              CHANGED=$(git diff --name-only HEAD^ HEAD || true)
+            else
+              CHANGED=$(git show --name-only --pretty='' HEAD || true)
+            fi
+            if echo "$CHANGED" | grep -q 'run-luxembourg-approaches'; then
+              echo 'regions=["luxembourg"]' >> "$GITHUB_OUTPUT"
+            else
+              # Default push trigger: full FR matrix
+              echo "regions=${FRANCE}" >> "$GITHUB_OUTPUT"
+            fi
             echo "target=remote" >> "$GITHUB_OUTPUT"
             echo "fixture=false" >> "$GITHUB_OUTPUT"
             echo "limit=" >> "$GITHUB_OUTPUT"

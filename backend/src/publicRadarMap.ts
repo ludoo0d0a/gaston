@@ -398,8 +398,16 @@ export async function searchPublicRadarMap(
     let type = typeof props.type === "string" ? props.type : null;
     let bidirectional =
       props.bidirectional === true || props.bidirectional === "true";
-    const approachCount = (approachesByRadar.get(z.id) || []).length;
+    const radarApproaches = approachesByRadar.get(z.id) || [];
+    const approachCount = radarApproaches.length;
     if (approachCount >= 2) bidirectional = true;
+    // Prefer zone VMA; if missing, take maxspeed from snapped road approaches.
+    const roadMaxspeeds = radarApproaches
+      .map((a) => a.maxspeed)
+      .filter((v): v is number => v != null && Number.isFinite(v));
+    const vmaFromRoad =
+      roadMaxspeeds.length > 0 ? Math.max(...roadMaxspeeds) : null;
+    const vma = z.vma ?? vmaFromRoad;
     const country =
       typeof props.country === "string"
         ? props.country
@@ -413,12 +421,12 @@ export async function searchPublicRadarMap(
       lat: z.lat,
       lon: z.lon,
       distance_km: z.distance_km,
-      vma: z.vma,
+      vma,
       kind: z.kind,
       type,
       country,
       source: z.source,
-      danger_radius_m: dangerRadiusMForVma(z.vma),
+      danger_radius_m: dangerRadiusMForVma(vma),
       bidirectional,
       props,
       provenance,

@@ -27,6 +27,98 @@ describe("OSM extract", () => {
     assert.equal(a.attribution.includes("OpenStreetMap"), true);
   });
 
+  it("ignores footways and does not chain unnamed ways across a T-junction", () => {
+    // Repro of LU Lux-ville osm_node_8536558559: nearest geometry was a footway
+    // loop; without continuity rules the walk filled the whole block.
+    const radar = {
+      id: "osm_node_8536558559",
+      lat: 49.61379,
+      lon: 6.12054,
+      bidirectional: true,
+    };
+    const geojson = JSON.stringify({
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          properties: { id: "way/foot", highway: "footway", name: "Trottoir" },
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [6.1205, 49.6137],
+              [6.1206, 49.6138],
+              [6.1207, 49.6139],
+            ],
+          },
+        },
+        {
+          type: "Feature",
+          properties: {
+            id: "way/blvd-a",
+            highway: "primary",
+            name: "Boulevard Joseph II",
+            maxspeed: "50",
+          },
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [6.1195, 49.61379],
+              [6.12054, 49.61379],
+              [6.1215, 49.61379],
+            ],
+          },
+        },
+        {
+          type: "Feature",
+          properties: {
+            id: "way/blvd-b",
+            highway: "primary",
+            name: "Boulevard Joseph II",
+            maxspeed: "50",
+          },
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [6.1215, 49.61379],
+              [6.1225, 49.61379],
+            ],
+          },
+        },
+        {
+          type: "Feature",
+          properties: {
+            id: "way/side",
+            highway: "residential",
+            name: "Allée Scheffer",
+          },
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [6.12054, 49.61379],
+              [6.12054, 49.6145],
+              [6.1215, 49.6145],
+              [6.1215, 49.61379],
+            ],
+          },
+        },
+      ],
+    });
+    const approaches = extractApproachesFromHighwayGeoJson(geojson, [radar], {
+      datasetVersion: "test",
+    });
+    assert.ok(approaches.length >= 1);
+    for (const a of approaches) {
+      assert.equal(a.road_class, "primary");
+      assert.notEqual(a.road_class, "footway");
+      assert.equal(a.name, "Boulevard Joseph II");
+      assert.equal(a.maxspeed, 50);
+      // Must not follow the residential loop (side street).
+      for (const [lon, lat] of a.coordinates) {
+        assert.ok(lat < 49.6142, `leaked off boulevard: ${lon},${lat}`);
+      }
+    }
+  });
+
   it("chains GeoJSON ways that only share an endpoint coordinate (Audun 51515)", () => {
     // North stub alone is bearing ~233° (wrong side). Shared endpoint must
     // pull the long south leg: travel ~27° (NE), far point south of the radar.
