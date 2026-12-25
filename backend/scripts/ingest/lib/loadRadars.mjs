@@ -4,6 +4,7 @@
 import { fetchJson, fetchText } from "./fetch.mjs";
 import { saveRawDump } from "./cache.mjs";
 import { dedupeRadars } from "./dedupe.mjs";
+import { loadRadarZonesForGeocode } from "./d1Query.mjs";
 import {
   zonesFromPchGeoJson,
   zonesFromOsmElements,
@@ -265,17 +266,69 @@ export async function loadLuxembourgRadars({
   return radars;
 }
 
+function radarFromZone(z) {
+  const props = z.props || {};
+  return {
+    id: z.id,
+    lat: z.lat,
+    lon: z.lon,
+    vma: z.vma,
+    type: props.type || props.type_de_radar || "FIXE",
+    country: props.country || null,
+    bidirectional:
+      props.bidirectional === true ||
+      Boolean(props.dir && props.dir_opposite),
+    direction: props.direction || props.dir || null,
+  };
+}
+
+/** Prefer seeded D1 zones (stable ids + addresses) when the table is populated. */
+export function loadRadarsFromD1({ bbox = null, limit = null, local = false } = {}) {
+  try {
+    const zones = loadRadarZonesForGeocode({ local, country: "all" });
+    const out = [];
+    for (const z of zones) {
+      if (bbox && !inBbox(z.lat, z.lon, bbox)) continue;
+      out.push(radarFromZone(z));
+      if (limit != null && Number.isFinite(limit) && out.length >= limit) break;
+    }
+    return out;
+  } catch (err) {
+    console.log(
+      JSON.stringify({
+        event: "load_radars_d1_failed",
+        error: String(err?.message || err),
+      }),
+    );
+    return [];
+  }
+}
+
 /**
  * Radars for approach extraction in a named region.
- * Always includes France CSV in the bbox (border FR near LU) and Luxembourg
- * PCH when the bbox overlaps LU.
+ * Uses D1 zones when present so PCH/Overpass outages cannot drop seeded radars.
+ * Falls back to live France CSV + Luxembourg PCH/OSM.
  */
 export async function loadRadarsForRegion({
   bbox,
   limit = null,
   dumpId = "radar-approaches",
   includeLuxembourg = true,
+  local = false,
 } = {}) {
+  const fromD1 = loadRadarsFromD1({ bbox, limit: null, local });
+  if (fromD1.length > 0) {
+    console.log(
+      JSON.stringify({
+        event: "radars_from_d1",
+        count: fromD1.length,
+        local,
+      }),
+    );
+    if (limit != null && Number.isFinite(limit)) return fromD1.slice(0, limit);
+    return fromD1;
+  }
+
   const fr = await loadFranceRadars({ bbox, limit: null, dumpId });
   let lu = [];
   if (includeLuxembourg) {
@@ -292,7 +345,9 @@ export async function loadRadarsForRegion({
   // Dedupe FR↔LU↔OSM-shaped zone objects then map back to approach radar shape.
   const asZones = [...fr, ...lu].map((r) => ({
     id: r.id,
-    source: String(r.id).startsWith("lu_") ? "luxembourg-radars" : "france-radars",
+    source: String(r.id).startsWith("lu_") || String(r.id).startsWith("osm_node_")
+      ? "luxembourg-radars"
+      : "france-radars",
     kind: "speed_control",
     lat: r.lat,
     lon: r.lon,
@@ -306,16 +361,7 @@ export async function loadRadarsForRegion({
     },
   }));
   const merged = dedupeRadars(asZones);
-  const out = merged.map((z) => ({
-    id: z.id,
-    lat: z.lat,
-    lon: z.lon,
-    vma: z.vma,
-    type: z.props?.type || "FIXE",
-    country: z.props?.country || null,
-    bidirectional: z.props?.bidirectional === true,
-    direction: z.props?.direction || null,
-  }));
+  const out = merged.map((z) => radarFromZone(z));
   if (limit != null && Number.isFinite(limit)) return out.slice(0, limit);
   return out;
 }

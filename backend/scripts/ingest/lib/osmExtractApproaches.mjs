@@ -457,6 +457,7 @@ export function selectApproachLegs(legs, {
   bidirectional = false,
   directionBearing = null,
   enforcement = null,
+  radar = null,
 } = {}) {
   if (!legs?.length) return [];
   if (enforcement && (enforcement.fromWayIds?.length || enforcement.toWayIds?.length)) {
@@ -475,8 +476,8 @@ export function selectApproachLegs(legs, {
     );
     return [ranked[0]];
   }
-  // F1: single leg — best snap / longest.
-  return [pickPrimaryLeg(legs)];
+  // F1: single leg — best snap (tip closest to radar), then longest.
+  return [pickPrimaryLeg(legs, radar)];
 }
 
 export function matchWaysToRadars(
@@ -541,6 +542,7 @@ export function matchWaysToRadars(
       bidirectional: radar.bidirectional === true,
       directionBearing,
       enforcement,
+      radar,
     });
 
     const maxspeed = parseMaxspeed(chain.tags.maxspeed);
@@ -578,10 +580,17 @@ export function matchWaysToRadars(
   return out;
 }
 
-function pickPrimaryLeg(legs) {
+function pickPrimaryLeg(legs, radar = null) {
   if (legs.length === 1) return legs[0];
-  // Prefer the longer inbound approach (more useful corridor).
-  return [...legs].sort((a, b) => b.distance_m - a.distance_m)[0];
+  const tipDist = (leg) => {
+    if (!radar || !leg?.coordinates?.length) return 0;
+    const tip = leg.coordinates[leg.coordinates.length - 1];
+    return haversineM(tip[1], tip[0], radar.lat, radar.lon);
+  };
+  // Best snap first, then longer corridor.
+  return [...legs].sort(
+    (a, b) => tipDist(a) - tipDist(b) || b.distance_m - a.distance_m,
+  )[0];
 }
 
 function parseMaxspeed(raw) {
@@ -728,6 +737,57 @@ export function extractApproachesFromHighwayGeoJson(
   });
 }
 
+/** Export type=enforcement relations (+ referenced nodes/ways) as OSM XML for G2. */
+export function pbfToEnforcementXml(pbfPath, outPath, { bbox = null } = {}) {
+  const filtered = outPath + ".pbf";
+  const filter = runOsmium([
+    "tags-filter",
+    pbfPath,
+    "r/type=enforcement",
+    "-o",
+    filtered,
+    "--overwrite",
+  ]);
+  if (filter.status !== 0) {
+    return { ok: false, error: filter.stderr || filter.stdout || "enforcement tags-filter failed" };
+  }
+  let exportInput = filtered;
+  if (
+    bbox &&
+    Number.isFinite(bbox.minLon) &&
+    Number.isFinite(bbox.minLat) &&
+    Number.isFinite(bbox.maxLon) &&
+    Number.isFinite(bbox.maxLat)
+  ) {
+    const clipped = outPath + ".bbox.pbf";
+    const extract = runOsmium([
+      "extract",
+      "-b",
+      `${bbox.minLon},${bbox.minLat},${bbox.maxLon},${bbox.maxLat}`,
+      filtered,
+      "-o",
+      clipped,
+      "--overwrite",
+      "--strategy",
+      "complete_ways",
+    ]);
+    if (extract.status === 0) exportInput = clipped;
+  }
+  const exportRes = runOsmium([
+    "cat",
+    exportInput,
+    "-o",
+    outPath,
+    "--overwrite",
+    "-f",
+    "osm",
+  ]);
+  if (exportRes.status !== 0) {
+    return { ok: false, error: exportRes.stderr || exportRes.stdout || "enforcement cat failed" };
+  }
+  return { ok: true };
+}
+
 export function extractApproachesFromPbf(pbfPath, radars, { datasetVersion = null } = {}) {
   if (!pbfPath || !existsSync(pbfPath)) return [];
   const work = join(tmpdir(), `gaston-osm-${Date.now()}`);
@@ -749,10 +809,25 @@ export function extractApproachesFromPbf(pbfPath, radars, { datasetVersion = nul
   }
   const text = readFileSync(geojsonPath, "utf8");
   const ways = waysFromHighwayGeoJson(text);
+
+  let enforcements = [];
+  let nodes = null;
+  const enfXml = join(work, "enforcement.osm");
+  const enf = pbfToEnforcementXml(pbfPath, enfXml, { bbox });
+  if (enf.ok && existsSync(enfXml)) {
+    const xml = readFileSync(enfXml, "utf8");
+    enforcements = parseOsmEnforcementRelations(xml);
+    nodes = parseOsmNodes(xml);
+  } else if (!enf.ok) {
+    console.warn(JSON.stringify({ event: "enforcement_extract_skip", error: enf.error }));
+  }
+
   return matchWaysToRadars(ways, radars, {
     provider: PROVIDERS.OSM,
     datasetVersion: datasetVersion || new Date().toISOString().slice(0, 10),
     featureIdOf: (chain) => `way/${chain.wayIds[0]}+${chain.wayIds.length}`,
+    enforcements,
+    nodes,
   });
 }
 

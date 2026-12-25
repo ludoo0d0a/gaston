@@ -361,6 +361,31 @@ describe("F3+F1: direction / single leg (no false double sens)", () => {
     assert.equal(selected[0].distance_m, 800);
   });
 
+  it("F1 prefers best snap (tip closer to radar) over a longer wrong-side leg", () => {
+    const radar = { lat: 49.457781, lon: 5.961199 };
+    const legs = [
+      {
+        bearing_deg: 163,
+        distance_m: 1216,
+        coordinates: [
+          [5.9579, 49.4663],
+          [5.9617, 49.4585],
+        ],
+      },
+      {
+        bearing_deg: 41,
+        distance_m: 1158,
+        coordinates: [
+          [5.9517, 49.4505],
+          [5.9617576, 49.4580331],
+        ],
+      },
+    ];
+    const selected = selectApproachLegs(legs, { bidirectional: false, radar });
+    assert.equal(selected.length, 1);
+    assert.equal(selected[0].bearing_deg, 41);
+  });
+
   it("keeps two legs when radar.bidirectional is true", () => {
     const legs = [
       { bearing_deg: 10, distance_m: 800, coordinates: [[0, 0], [1, 1]] },

@@ -34,12 +34,14 @@ function downloadPbf(url, dest) {
     [
       "-fsSL",
       "--retry",
-      "5",
+      "12",
       "--retry-delay",
-      "2",
+      "8",
       "--retry-all-errors",
       "--connect-timeout",
-      "30",
+      "45",
+      "--max-time",
+      "600",
       "-o",
       dest,
       url,
@@ -72,11 +74,13 @@ export async function ingest(options = {}) {
         : null;
   const fixture = options.fixture || process.env.OSM_FIXTURE === "1";
 
+  const local = !process.argv.includes("--remote");
   const radars = await loadRadarsForRegion({
     bbox: region,
     limit: Number.isFinite(limit) ? limit : null,
     dumpId: id,
     includeLuxembourg: true,
+    local,
   });
   console.log(
     JSON.stringify({
