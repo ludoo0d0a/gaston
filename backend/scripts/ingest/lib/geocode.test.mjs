@@ -123,4 +123,39 @@ describe("geocode helpers", () => {
     assert.equal(out[1].props.address.city, "Nancy");
     assert.ok(hasAddress(out[1].props));
   });
+
+  it("FR falls back to Nominatim when BAN returns no feature (mocked)", async () => {
+    let calls = 0;
+    const fetchImpl = async (url) => {
+      calls += 1;
+      const href = String(url);
+      if (href.includes("data.geopf.fr")) {
+        return { ok: true, json: async () => ({ features: [] }) };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          osm_type: "way",
+          osm_id: 42,
+          display_name: "N 151, Neuvy-Pailloux, Indre, France",
+          address: {
+            road: "N 151",
+            village: "Neuvy-Pailloux",
+            county: "Indre",
+            postcode: "36100",
+          },
+        }),
+      };
+    };
+    const { filled, failed, zones: out } = await geocodeZones(
+      [{ id: "fr_radar_4219", lat: 46.9, lon: 1.88, props: { country: "FR" } }],
+      { fetchImpl, force: false },
+    );
+    assert.equal(filled, 1);
+    assert.equal(failed, 0);
+    assert.equal(calls, 2);
+    assert.equal(out[0].props.address.provider, "nominatim");
+    assert.equal(out[0].props.address.street, "N 151");
+    assert.equal(out[0].props.address.city, "Neuvy-Pailloux");
+  });
 });

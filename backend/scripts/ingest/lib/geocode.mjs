@@ -157,12 +157,18 @@ export function geocodeProviderFor(zone) {
   return "geopf-ban";
 }
 
+/**
+ * FR prefers BAN; when BAN has no nearby address (common on rural/autoroute
+ * mid-spans), fall back to Nominatim so street/commune still get filled.
+ */
 export async function reverseGeocodeZone(zone, { fetchImpl = fetch } = {}) {
   const provider = geocodeProviderFor(zone);
   if (provider === "nominatim") {
     return reverseGeocodeNominatim(zone.lat, zone.lon, { fetchImpl });
   }
-  return reverseGeocodeBan(zone.lat, zone.lon, { fetchImpl });
+  const ban = await reverseGeocodeBan(zone.lat, zone.lon, { fetchImpl });
+  if (ban) return ban;
+  return reverseGeocodeNominatim(zone.lat, zone.lon, { fetchImpl });
 }
 
 /** Sequential geocode with polite pacing. */
@@ -183,8 +189,7 @@ export async function geocodeZones(zones, {
       out.push(zone);
       continue;
     }
-    const provider = geocodeProviderFor(zone);
-    const delayMs = provider === "nominatim" ? 1100 : 25; // ~40/s BAN, 1/s Nominatim
+    const preferred = geocodeProviderFor(zone);
     try {
       const address = await reverseGeocodeZone(zone, { fetchImpl });
       if (address) {
@@ -194,6 +199,10 @@ export async function geocodeZones(zones, {
       } else {
         failed += 1;
       }
+      // Nominatim policy: 1 req/s (LU primary, or FR BAN miss fallback).
+      const usedNominatim =
+        preferred === "nominatim" || address?.provider === "nominatim" || !address;
+      await sleep(usedNominatim ? 1100 : 25);
     } catch (err) {
       failed += 1;
       console.warn(
@@ -203,10 +212,10 @@ export async function geocodeZones(zones, {
           error: String(err?.message || err),
         }),
       );
+      await sleep(preferred === "nominatim" ? 1100 : 25);
     }
     out.push({ ...zone, props });
     if (onProgress) onProgress({ filled, skipped, failed, id: zone.id });
-    await sleep(delayMs);
   }
   return { zones: out, filled, skipped, failed, filledIds };
 }
