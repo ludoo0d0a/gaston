@@ -22,6 +22,8 @@ import {
   splitApproachesAtRadar,
   bearingDeltaDeg,
   bearingDeg,
+  polylineLengthM,
+  haversineM,
 } from "./geoMath.mjs";
 
 const GEOFABRIK_BASE = "https://download.geofabrik.de";
@@ -62,6 +64,14 @@ const CLASS_RANK = {
   living_street: 12,
   service: 13,
 };
+
+/** C1: if ≥2 candidates score within this gap, stop (ambiguous fork). */
+export const EQUAL_SCORE_EPS = 8;
+/** Max turn (degrees) to accept a continuation. */
+export const MAX_TURN_DEG = 60;
+/** C3: prefer non-*_link / non-service. */
+export const LINK_SCORE_PENALTY = 25;
+export const SERVICE_SCORE_PENALTY = 40;
 
 export function geofabrikUrl(relativePath) {
   return `${GEOFABRIK_BASE}/${relativePath}`;
@@ -110,20 +120,88 @@ export function parseOsmWays(xmlText) {
   return ways;
 }
 
+/** G2: parse type=enforcement relations (device / from / to). */
+export function parseOsmEnforcementRelations(xmlText) {
+  const out = [];
+  const blocks = xmlText.split(/<relation\s+/).slice(1);
+  for (const block of blocks) {
+    const idMatch = /^id="(\d+)"/.exec(block);
+    if (!idMatch) continue;
+    const tags = {};
+    for (const tm of block.matchAll(/<tag\s+k="([^"]+)"\s+v="([^"]+)"/g)) {
+      tags[tm[1]] = tm[2];
+    }
+    if (tags.type !== "enforcement") continue;
+    const members = [];
+    for (const mm of block.matchAll(
+      /<member\s+type="([^"]+)"\s+ref="(\d+)"\s+role="([^"]+)"/g,
+    )) {
+      members.push({ type: mm[1], ref: mm[2], role: mm[3] });
+    }
+    const device = members.find((m) => m.role === "device");
+    const from = members.filter((m) => m.role === "from").map((m) => m.ref);
+    const to = members.filter((m) => m.role === "to").map((m) => m.ref);
+    out.push({
+      id: idMatch[1],
+      tags,
+      device,
+      fromWayIds: from,
+      toWayIds: to,
+    });
+  }
+  return out;
+}
+
+export function isRoundabout(tags) {
+  return String(tags?.junction || "").toLowerCase() === "roundabout";
+}
+
+export function isLinkHighway(highway) {
+  return String(highway || "").endsWith("_link");
+}
+
+export function isServiceHighway(highway) {
+  return String(highway || "") === "service";
+}
+
+function normalizeRef(ref) {
+  if (!ref) return null;
+  return String(ref).replace(/\s+/g, "").toUpperCase();
+}
+
+function wayName(tags) {
+  return normalizeRoadName(tags?.name || tags?.["name:fr"]);
+}
+
+/**
+ * Continuity score extras (C3): prefer non-link / non-service.
+ */
+export function continuationScoreExtras(highway) {
+  let p = 0;
+  if (isLinkHighway(highway)) p += LINK_SCORE_PENALTY;
+  if (isServiceHighway(highway)) p += SERVICE_SCORE_PENALTY;
+  return p;
+}
+
 /**
  * Chain ways that share endpoint nodes, starting from the seed under the radar.
  *
- * Continuity (strict, until owner picks a richer policy):
- * - seed has ref  → only ways with the same ref
- * - else seed has name → only ways with the same name
- * - else → no chaining (seed way only) — avoids urban block loops
- *
- * Does NOT follow unnamed/unref'd side streets when the seed has a ref/name.
+ * Owner policy:
+ * - A2: no name/ref → same highway class + smallest turn (+ C1 + safeguards)
+ * - B1: always stop at a name change
+ * - C1+C3: stop on ambiguous equal-score forks; prefer non-link / non-service
+ * - D1: never enter junction=roundabout
+ * - E1: stay on snapped carriageway (no class change, no revisit, turn limit)
+ * Safeguards: never revisit way/node; max corridor length by road class; stop at class change.
  */
-export function chainWaysFromSeed(ways, seed, { maxWays = 40 } = {}) {
+export function chainWaysFromSeed(ways, seed, {
+  maxWays = 40,
+  maxLengthM = null,
+} = {}) {
   const byEnd = new Map();
   for (const w of ways) {
     if (!DRIVABLE.has(w.tags?.highway)) continue;
+    if (isRoundabout(w.tags)) continue;
     const a = w.nds[0];
     const b = w.nds[w.nds.length - 1];
     if (!byEnd.has(a)) byEnd.set(a, []);
@@ -133,25 +211,44 @@ export function chainWaysFromSeed(ways, seed, { maxWays = 40 } = {}) {
   }
 
   const seedRef = normalizeRef(seed.tags.ref);
-  const seedName = normalizeRoadName(seed.tags.name || seed.tags["name:fr"]);
-  const used = new Set([seed.id]);
+  const seedName = wayName(seed.tags);
+  const seedClass = seed.tags.highway;
+  const lengthCap =
+    maxLengthM != null && Number.isFinite(maxLengthM)
+      ? maxLengthM
+      : defaultUpstreamMeters(seedClass) * 2;
+
+  const usedWays = new Set([seed.id]);
+  const usedNodes = new Set(seed.nds);
   let nds = [...seed.nds];
   let coords = seed.coords.map((c) => [...c]);
   const wayIds = [seed.id];
+  let forwardTipName = seedName;
+  let backwardTipName = seedName;
 
-  const canUse = (w) => {
-    if (used.has(w.id)) return false;
+  /** Continuity gate for a candidate way given the tip way's identity. */
+  const canUse = (w, tipName) => {
+    if (usedWays.has(w.id)) return false;
     if (!DRIVABLE.has(w.tags?.highway)) return false;
+    if (isRoundabout(w.tags)) return false; // D1
+    // Never revisit an interior node already on the corridor.
+    for (let i = 1; i < w.nds.length - 1; i++) {
+      if (usedNodes.has(w.nds[i])) return false;
+    }
+    // E1 / A2: stop at class change.
+    if (w.tags.highway !== seedClass) return false;
+    // Ref continuity when seed has a ref.
     if (seedRef) {
-      return normalizeRef(w.tags.ref) === seedRef;
+      const wr = normalizeRef(w.tags.ref);
+      if (wr && wr !== seedRef) return false;
     }
-    if (seedName) {
-      return (
-        normalizeRoadName(w.tags.name || w.tags["name:fr"]) === seedName
-      );
-    }
-    // No ref/name on seed: do not invent continuity across junctions.
-    return false;
+    // B1: always stop at a name change.
+    const wn = wayName(w.tags);
+    if (tipName && wn && tipName !== wn) return false;
+    if (seedName && wn && seedName !== wn) return false;
+    if (seedName && !wn) return false; // left the named road
+    if (seedName && wn !== seedName) return false;
+    return true;
   };
 
   const tipBearing = (forward) => {
@@ -167,7 +264,6 @@ export function chainWaysFromSeed(ways, seed, { maxWays = 40 } = {}) {
   };
 
   const appendOrientation = (w, at, forward) => {
-    // Returns coords to append (excluding shared tip) and the outbound bearing of first step.
     let addCoords;
     if (forward) {
       addCoords =
@@ -179,7 +275,6 @@ export function chainWaysFromSeed(ways, seed, { maxWays = 40 } = {}) {
         at === "end"
           ? w.coords.slice(0, -1)
           : [...w.coords].reverse().slice(0, -1);
-      // When growing backward we prepend; first step is from current start toward new first.
     }
     if (addCoords.length === 0) return null;
     return addCoords;
@@ -189,9 +284,18 @@ export function chainWaysFromSeed(ways, seed, { maxWays = 40 } = {}) {
     let changed = true;
     while (changed && wayIds.length < maxWays) {
       changed = false;
+      if (polylineLengthM(coords) >= lengthCap) return;
       const tip = forward ? nds[nds.length - 1] : nds[0];
       const incoming = tipBearing(forward);
-      const candidates = (byEnd.get(tip) || []).filter((c) => canUse(c.w));
+      const tipName = forward ? forwardTipName : backwardTipName;
+      const candidates = (byEnd.get(tip) || []).filter((c) => {
+        if (!canUse(c.w, tipName)) return false;
+        // Other endpoint of candidate must not already be visited (loop guard).
+        const other =
+          c.at === "start" ? c.w.nds[c.w.nds.length - 1] : c.w.nds[0];
+        if (usedNodes.has(other)) return false;
+        return true;
+      });
       if (candidates.length === 0) return;
 
       const scored = [];
@@ -200,23 +304,34 @@ export function chainWaysFromSeed(ways, seed, { maxWays = 40 } = {}) {
         if (!add || add.length === 0) continue;
         const tipCoord = forward ? coords[coords.length - 1] : coords[0];
         const nextCoord = forward ? add[0] : add[add.length - 1];
-        const outB = bearingDeg(tipCoord[0], tipCoord[1], nextCoord[0], nextCoord[1]);
-        const turn =
-          incoming == null ? 0 : bearingDeltaDeg(incoming, outB);
-        // Reject U-turns / dual-carriageway flips.
-        if (turn > 60) continue;
-        const classPenalty = c.w.tags.highway === seed.tags.highway ? 0 : 10;
-        const onewayPenalty =
-          seed.tags.oneway || c.w.tags.oneway ? 0 : c.w.tags.oneway ? 5 : 0;
-        scored.push({ c, turn, score: turn + classPenalty + onewayPenalty, add });
+        const outB = bearingDeg(
+          tipCoord[0],
+          tipCoord[1],
+          nextCoord[0],
+          nextCoord[1],
+        );
+        const turn = incoming == null ? 0 : bearingDeltaDeg(incoming, outB);
+        if (turn > MAX_TURN_DEG) continue; // E1 dual-carriageway / U-turn
+        const score = turn + continuationScoreExtras(c.w.tags.highway);
+        scored.push({ c, turn, score, add });
       }
       if (scored.length === 0) return;
-      scored.sort((a, b) => a.score - b.score);
+      scored.sort((a, b) => a.score - b.score || a.turn - b.turn);
+      // C1: ambiguous fork → stop.
+      if (
+        scored.length >= 2 &&
+        Math.abs(scored[1].score - scored[0].score) <= EQUAL_SCORE_EPS
+      ) {
+        return;
+      }
       const best = scored[0];
       const { w, at } = best.c;
-      used.add(w.id);
+      usedWays.add(w.id);
+      for (const n of w.nds) usedNodes.add(n);
       wayIds.push(w.id);
+      const wn = wayName(w.tags);
       if (forward) {
+        forwardTipName = wn || tipName;
         if (at === "start") {
           nds = nds.concat(w.nds.slice(1));
           coords = coords.concat(w.coords.slice(1).map((c) => [...c]));
@@ -226,17 +341,21 @@ export function chainWaysFromSeed(ways, seed, { maxWays = 40 } = {}) {
             [...w.coords].reverse().slice(1).map((c) => [...c]),
           );
         }
-      } else if (at === "end") {
-        nds = w.nds.slice(0, -1).concat(nds);
-        coords = w.coords.slice(0, -1).map((c) => [...c]).concat(coords);
       } else {
-        nds = [...w.nds].reverse().slice(0, -1).concat(nds);
-        coords = [...w.coords]
-          .reverse()
-          .slice(0, -1)
-          .map((c) => [...c])
-          .concat(coords);
+        backwardTipName = wn || tipName;
+        if (at === "end") {
+          nds = w.nds.slice(0, -1).concat(nds);
+          coords = w.coords.slice(0, -1).map((c) => [...c]).concat(coords);
+        } else {
+          nds = [...w.nds].reverse().slice(0, -1).concat(nds);
+          coords = [...w.coords]
+            .reverse()
+            .slice(0, -1)
+            .map((c) => [...c])
+            .concat(coords);
+        }
       }
+      if (polylineLengthM(coords) > lengthCap) return;
       changed = true;
     }
   };
@@ -246,40 +365,156 @@ export function chainWaysFromSeed(ways, seed, { maxWays = 40 } = {}) {
   return { coords, wayIds, tags: seed.tags };
 }
 
-function normalizeRef(ref) {
-  if (!ref) return null;
-  return String(ref).replace(/\s+/g, "").toUpperCase();
-}
-
 /**
  * Parse OSM XML and extract approaches for radars.
- * @param {Array<{id,lat,lon,bidirectional?:boolean}>} radars
+ * @param {Array<{id,lat,lon,bidirectional?:boolean,direction?:string|null}>} radars
  */
 export function extractApproachesFromOsmXml(xmlText, radars, { datasetVersion = null } = {}) {
   const ways = parseOsmWays(xmlText);
+  const enforcements = parseOsmEnforcementRelations(xmlText);
+  const nodes = parseOsmNodes(xmlText);
   return matchWaysToRadars(ways, radars, {
     provider: PROVIDERS.OSM,
     datasetVersion,
     featureIdOf: (chain) => `way/${chain.wayIds[0]}+${chain.wayIds.length}`,
+    enforcements,
+    nodes,
   });
 }
 
-export function matchWaysToRadars(ways, radars, { provider, datasetVersion, featureIdOf }) {
+/** Node id → [lon, lat] for enforcement device matching. */
+export function parseOsmNodes(xmlText) {
+  const nodes = new Map();
+  const nodeRe = /<node\s+id="(\d+)"[^>]*lat="([^"]+)"[^>]*lon="([^"]+)"/g;
+  let m;
+  while ((m = nodeRe.exec(xmlText))) {
+    nodes.set(m[1], [Number(m[3]), Number(m[2])]);
+  }
+  return nodes;
+}
+
+/**
+ * G2: find enforcement relation whose device is near the radar (or on snap way).
+ */
+export function findEnforcementForRadar(radar, enforcements, nodes, wayById, snapM = 40) {
+  if (!enforcements?.length) return null;
+  let best = null;
+  let bestDist = Infinity;
+  for (const rel of enforcements) {
+    let dist = Infinity;
+    if (rel.device?.type === "node" && nodes?.has(rel.device.ref)) {
+      const [lon, lat] = nodes.get(rel.device.ref);
+      dist = haversineM(lat, lon, radar.lat, radar.lon);
+    } else if (rel.device?.type === "way" && wayById?.has(rel.device.ref)) {
+      dist = minDistToPolylineM(
+        wayById.get(rel.device.ref).coords,
+        radar.lat,
+        radar.lon,
+      );
+    }
+    if (dist <= snapM && dist < bestDist) {
+      bestDist = dist;
+      best = rel;
+    }
+  }
+  return best;
+}
+
+/**
+ * F3: parse OSM direction tag (degrees or cardinal) into a preferred inbound bearing.
+ * @returns {number|null}
+ */
+export function parseOsmDirectionBearing(raw) {
+  if (raw == null || raw === "") return null;
+  const s = String(raw).trim().toLowerCase();
+  const asNum = Number.parseFloat(s);
+  if (Number.isFinite(asNum)) return ((asNum % 360) + 360) % 360;
+  const card = {
+    n: 0,
+    north: 0,
+    ne: 45,
+    e: 90,
+    east: 90,
+    se: 135,
+    s: 180,
+    south: 180,
+    sw: 225,
+    w: 270,
+    west: 270,
+    nw: 315,
+  };
+  if (s in card) return card[s];
+  return null;
+}
+
+/**
+ * F3+F1 / G2: decide which inbound legs to keep.
+ * - Enforcement from/to → dual legs when both sides known, else the known side
+ * - Explicit radar.bidirectional / OSM direction → dual or single matching bearing
+ * - Else → single best leg (longest) — no false double-sens
+ */
+export function selectApproachLegs(legs, {
+  bidirectional = false,
+  directionBearing = null,
+  enforcement = null,
+} = {}) {
+  if (!legs?.length) return [];
+  if (enforcement && (enforcement.fromWayIds?.length || enforcement.toWayIds?.length)) {
+    // G2: both from and to ⇒ two legs; one side ⇒ single (still use geometry split).
+    if (enforcement.fromWayIds?.length && enforcement.toWayIds?.length && legs.length >= 2) {
+      return legs;
+    }
+  }
+  if (bidirectional === true && legs.length >= 2) return legs;
+  if (directionBearing != null && Number.isFinite(directionBearing) && legs.length >= 2) {
+    // Prefer the leg whose travel bearing is closest to the enforced direction.
+    const ranked = [...legs].sort(
+      (a, b) =>
+        bearingDeltaDeg(a.bearing_deg, directionBearing) -
+        bearingDeltaDeg(b.bearing_deg, directionBearing),
+    );
+    return [ranked[0]];
+  }
+  // F1: single leg — best snap / longest.
+  return [pickPrimaryLeg(legs)];
+}
+
+export function matchWaysToRadars(
+  ways,
+  radars,
+  { provider, datasetVersion, featureIdOf, enforcements = [], nodes = null } = {},
+) {
   const now = new Date().toISOString();
   const out = [];
   const SNAP_M = 80;
-  const drivables = ways.filter((w) => DRIVABLE.has(w.tags?.highway));
+  const drivables = ways.filter(
+    (w) => DRIVABLE.has(w.tags?.highway) && !isRoundabout(w.tags),
+  );
+  const wayById = new Map(drivables.map((w) => [w.id, w]));
 
   for (const radar of radars) {
+    const enforcement = findEnforcementForRadar(
+      radar,
+      enforcements,
+      nodes,
+      wayById,
+    );
+
     const candidates = [];
     for (const way of drivables) {
       const dist = minDistToPolylineM(way.coords, radar.lat, radar.lon);
       if (dist > SNAP_M) continue;
-      candidates.push({
-        way,
-        dist,
-        score: snapScore(dist, way.tags.highway),
-      });
+      let score = snapScore(dist, way.tags.highway);
+      // G2: prefer enforcement from/to/device ways as seed.
+      if (enforcement) {
+        const ids = new Set([
+          ...(enforcement.fromWayIds || []),
+          ...(enforcement.toWayIds || []),
+          enforcement.device?.type === "way" ? enforcement.device.ref : null,
+        ]);
+        if (ids.has(way.id)) score -= 50;
+      }
+      candidates.push({ way, dist, score });
     }
     candidates.sort((a, b) => a.score - b.score || a.dist - b.dist);
     if (candidates.length === 0) continue;
@@ -297,13 +532,16 @@ export function matchWaysToRadars(ways, radars, { provider, datasetVersion, feat
     else if (onewayTag === "-1") oneway = -1;
     else if (onewayTag === "no" || onewayTag === "0") oneway = 0;
 
-    const bidirectional =
-      radar.bidirectional === true ||
-      (radar.bidirectional !== false && oneway !== 1 && oneway !== -1 && legs.length >= 2);
+    const directionBearing =
+      parseOsmDirectionBearing(radar.direction) ??
+      parseOsmDirectionBearing(chain.tags.direction) ??
+      parseOsmDirectionBearing(enforcement?.tags?.direction);
 
-    const selected = bidirectional
-      ? legs
-      : [pickPrimaryLeg(legs, radar)];
+    const selected = selectApproachLegs(legs, {
+      bidirectional: radar.bidirectional === true,
+      directionBearing,
+      enforcement,
+    });
 
     const maxspeed = parseMaxspeed(chain.tags.maxspeed);
     const featureId = featureIdOf(chain);
@@ -340,7 +578,7 @@ export function matchWaysToRadars(ways, radars, { provider, datasetVersion, feat
   return out;
 }
 
-function pickPrimaryLeg(legs, radar) {
+function pickPrimaryLeg(legs) {
   if (legs.length === 1) return legs[0];
   // Prefer the longer inbound approach (more useful corridor).
   return [...legs].sort((a, b) => b.distance_m - a.distance_m)[0];
@@ -467,6 +705,8 @@ export function waysFromHighwayGeoJson(geojsonText) {
         ref: props.ref,
         maxspeed: props.maxspeed,
         oneway: props.oneway,
+        junction: props.junction,
+        direction: props.direction,
       },
       coords,
       nds,

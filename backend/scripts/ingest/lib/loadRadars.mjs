@@ -258,6 +258,7 @@ export async function loadLuxembourgRadars({
       type: z.props?.type || "FIXE",
       country: z.props?.country || "LU",
       bidirectional: Boolean(z.props?.dir && z.props?.dir_opposite),
+      direction: z.props?.direction || z.props?.dir || null,
     });
     if (limit != null && radars.length >= limit) break;
   }
@@ -297,7 +298,12 @@ export async function loadRadarsForRegion({
     lon: r.lon,
     vma: r.vma,
     updated_at: new Date().toISOString(),
-    props: { country: r.country, type: r.type },
+    props: {
+      country: r.country,
+      type: r.type,
+      bidirectional: r.bidirectional === true,
+      direction: r.direction || null,
+    },
   }));
   const merged = dedupeRadars(asZones);
   const out = merged.map((z) => ({
@@ -307,6 +313,8 @@ export async function loadRadarsForRegion({
     vma: z.vma,
     type: z.props?.type || "FIXE",
     country: z.props?.country || null,
+    bidirectional: z.props?.bidirectional === true,
+    direction: z.props?.direction || null,
   }));
   if (limit != null && Number.isFinite(limit)) return out.slice(0, limit);
   return out;
