@@ -49,14 +49,44 @@ France entière (~5 Go) : hors scope runner GitHub standard — préférer régi
 
 ## Carte web (MapLibre)
 
-Front-end statique : [`website/radar-map/`](../website/radar-map/) — radars, VMA/type, zone de danger, approches amont (longueur + cap). **Ne pas** y mettre `APP_API_KEY`.
+Front-end : [`website/radar-map/`](../website/radar-map/) — radars, VMA/type, zone de danger, approches amont (longueur + cap). **Ne pas** y mettre `APP_API_KEY`.
+
+### Production
+
+| | |
+|---|---|
+| **URL** | [https://gaston-radars.geoking.fr](https://gaston-radars.geoking.fr) |
+| **Pages project** | `gaston-radars` (Direct Upload) |
+| **Access** | Cloudflare Zero Trust — même org / allowlist que [analytics.scorawatch.com](https://analytics.scorawatch.com) (`ludovic.valente@gmail.com`) |
+| **API** | Same-origin proxy `GET /api/radar-map` → Worker `/v1/public/radar-map` |
+| **Deploy** | [Radar map Pages](../.github/workflows/radar-map-pages.yml) (`workflow_dispatch`, pas besoin de merge) |
+
+```bash
+# Access (réutilise la policy/groupe analytics si lisible via API)
+./scripts/radar-map/cloudflare_access.sh --check
+./scripts/radar-map/cloudflare_access.sh --yes
+
+# Domaine Pages
+./scripts/radar-map/attach_custom_domain.sh
+
+# CI depuis la branche PR
+gh workflow run "Radar map Pages" --ref cursor/radar-road-geometry-api-7005 \
+  -f deploy_api=true -f configure_access=true -f attach_domain=true
+```
+
+Manage Access: [Zero Trust → Applications](https://one.dash.cloudflare.com/04efa4000e37d6c1df300af5da041485/access/applications)  
+Team: `scora.cloudflareaccess.com` (compte `04efa4000e37d6c1df300af5da041485`).
+
+Le site marketing `gaston.geoking.fr` **n’inclut pas** `website/radar-map/` (exclu du workflow Deploy website).
+
+Données prod : si la carte affiche 0 radar, lancer les workflows `france-radars` / `radar-approaches-osm` (et overture) avec **`fixture=false`** vers D1 remote. Les migrations `0003`/`0004` sont appliquées par le job `deploy-api` du workflow Pages.
 
 Auth carte :
 
 | Secret | Rôle |
 |--------|------|
 | `APP_API_KEY` | App mobile / outils — **jamais** dans le front public |
-| `WEB_MAP_API_KEY` | Optionnel. Si défini, `GET /v1/public/radar-map` exige `Authorization: Bearer …` ou `?key=` ; si absent, accès lecture ouvert (dev local) |
+| `WEB_MAP_API_KEY` | Optionnel. Si défini, `GET /v1/public/radar-map` exige `Authorization: Bearer …` ou `?key=` ; si absent, accès lecture ouvert (dev local). Sur Pages, le proxy peut injecter la clé via secret Pages `WEB_MAP_API_KEY`. |
 
 ```bash
 # Terminal 1 — API

@@ -21,7 +21,7 @@
     </div>
     <form class="controls" id="controls">
       <label>API
-        <input name="apiBase" type="url" value="http://127.0.0.1:8787" spellcheck="false">
+        <input name="apiBase" type="text" value="" placeholder="(proxy /api)" spellcheck="false" title="Vide = proxy same-origin /api/radar-map · local: http://127.0.0.1:8787">
       </label>
       <label>Clé web <span class="hint">(optionnelle)</span>
         <input name="webKey" type="password" placeholder="WEB_MAP_API_KEY" autocomplete="off">
@@ -50,7 +50,7 @@
     <div id="map" role="application" aria-label="Carte des radars"></div>
     <aside class="panel" id="panel">
       <h1>Radars</h1>
-      <p class="status" id="status">Prêt — lancez Charger (Worker local requis).</p>
+      <p class="status" id="status">Prêt — Charger (prod: proxy /api · local: Worker :8787).</p>
       <ul id="radarList"></ul>
       <p class="attr" id="attribution"></p>
     </aside>

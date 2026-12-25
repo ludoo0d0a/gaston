@@ -145,6 +145,20 @@ function formValues() {
   };
 }
 
+/** Build radar-map request URL (same-origin proxy or Worker base). */
+function radarMapUrl(apiBase, { lat, lon, radius, provider }) {
+  const empty = !apiBase || apiBase === "/api";
+  const url = empty
+    ? new URL("/api/radar-map", window.location.origin)
+    : new URL(`${apiBase.replace(/\/$/, "")}/v1/public/radar-map`);
+  url.searchParams.set("lat", String(lat));
+  url.searchParams.set("lon", String(lon));
+  url.searchParams.set("radius_km", String(radius));
+  url.searchParams.set("limit", "200");
+  if (provider) url.searchParams.set("provider", provider);
+  return url;
+}
+
 async function loadMap(ev) {
   ev?.preventDefault();
   const { apiBase, webKey, lat, lon, radius, provider } = formValues();
@@ -153,19 +167,14 @@ async function loadMap(ev) {
     return;
   }
   setStatus("Chargement…");
-  const url = new URL(`${apiBase}/v1/public/radar-map`);
-  url.searchParams.set("lat", String(lat));
-  url.searchParams.set("lon", String(lon));
-  url.searchParams.set("radius_km", String(radius));
-  url.searchParams.set("limit", "200");
-  if (provider) url.searchParams.set("provider", provider);
+  const url = radarMapUrl(apiBase, { lat, lon, radius, provider });
 
   const headers = {};
   if (webKey) headers.Authorization = `Bearer ${webKey}`;
 
   let data;
   try {
-    const res = await fetch(url, { headers });
+    const res = await fetch(url, { headers, credentials: "same-origin" });
     const text = await res.text();
     data = JSON.parse(text);
     if (!res.ok) {
@@ -183,9 +192,14 @@ async function loadMap(ev) {
   lastData = data;
   renderData(data);
   map.flyTo({ center: [lon, lat], zoom: radius <= 5 ? 13.5 : 12 });
-  setStatus(
-    `${data.meta?.count_radars ?? 0} radar(s), ${data.meta?.count_approaches ?? 0} approche(s) — auth=${data.meta?.auth ?? "?"}`,
-  );
+  const nR = data.meta?.count_radars ?? 0;
+  const nA = data.meta?.count_approaches ?? 0;
+  let msg = `${nR} radar(s), ${nA} approche(s) — auth=${data.meta?.auth ?? "?"}`;
+  if (nR === 0) {
+    msg +=
+      " — base vide (lancer ingest france-radars / radar-approaches-* avec fixture=false)";
+  }
+  setStatus(msg);
   ATTR.textContent = (data.meta?.attribution || []).join(" · ");
 }
 
@@ -328,3 +342,17 @@ if (params.has("lat")) FORM.lat.value = params.get("lat");
 if (params.has("lon")) FORM.lon.value = params.get("lon");
 if (params.has("radius_km")) FORM.radius.value = params.get("radius_km");
 if (params.has("api")) FORM.apiBase.value = params.get("api");
+
+// Local file / http.server → Worker on :8787. Production Pages → same-origin /api proxy.
+const isLocalHost =
+  location.hostname === "localhost" ||
+  location.hostname === "127.0.0.1" ||
+  location.protocol === "file:";
+if (!params.has("api") && isLocalHost) {
+  FORM.apiBase.value = "http://127.0.0.1:8787";
+}
+
+// Auto-load when opened with coords (or always on hosted site).
+if (params.has("lat") || !isLocalHost) {
+  void loadMap();
+}
