@@ -38,11 +38,19 @@ export default {
       }
       const provider =
         url.searchParams.get("provider") || parsed.source || null;
-      const minLat = Number(url.searchParams.get("min_lat"));
-      const maxLat = Number(url.searchParams.get("max_lat"));
-      const minLon = Number(url.searchParams.get("min_lon"));
-      const maxLon = Number(url.searchParams.get("max_lon"));
+      const minLatRaw = url.searchParams.get("min_lat");
+      const maxLatRaw = url.searchParams.get("max_lat");
+      const minLonRaw = url.searchParams.get("min_lon");
+      const maxLonRaw = url.searchParams.get("max_lon");
+      const minLat = minLatRaw == null ? NaN : Number(minLatRaw);
+      const maxLat = maxLatRaw == null ? NaN : Number(maxLatRaw);
+      const minLon = minLonRaw == null ? NaN : Number(minLonRaw);
+      const maxLon = maxLonRaw == null ? NaN : Number(maxLonRaw);
       const hasBbox =
+        minLatRaw != null &&
+        maxLatRaw != null &&
+        minLonRaw != null &&
+        maxLonRaw != null &&
         Number.isFinite(minLat) &&
         Number.isFinite(maxLat) &&
         Number.isFinite(minLon) &&
