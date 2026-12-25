@@ -125,15 +125,21 @@ function runWranglerSqlFile(file, local) {
     file,
     "--yes",
   ];
-  const result = spawnSync("npx", args, {
-    cwd: BACKEND_ROOT,
-    encoding: "utf8",
-    maxBuffer: 20 * 1024 * 1024,
-  });
-  if (result.status !== 0) {
-    const err = (result.stderr || result.stdout || "").slice(0, 2000);
-    throw new Error(`wrangler d1 execute failed (${file}): ${err}`);
+  let lastErr = "";
+  for (let attempt = 1; attempt <= 6; attempt++) {
+    const result = spawnSync("npx", args, {
+      cwd: BACKEND_ROOT,
+      encoding: "utf8",
+      maxBuffer: 20 * 1024 * 1024,
+    });
+    if (result.status === 0) return;
+    lastErr = (result.stderr || result.stdout || "").slice(0, 2000);
+    const busy = /long-running import|Cannot start another import/i.test(lastErr);
+    if (!busy || attempt === 6) break;
+    const waitMs = attempt * 15000;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
   }
+  throw new Error(`wrangler d1 execute failed (${file}): ${lastErr}`);
 }
 
 /** Build SQL-ready cell map for a pois row. */

@@ -32,6 +32,7 @@ function downloadPbf(url, dest) {
   const r = spawnSync(
     "curl",
     [
+      "-4",
       "-fsSL",
       "--retry",
       "12",

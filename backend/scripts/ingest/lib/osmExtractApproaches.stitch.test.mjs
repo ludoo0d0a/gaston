@@ -361,6 +361,48 @@ describe("F3+F1: direction / single leg (no false double sens)", () => {
     assert.equal(selected[0].distance_m, 800);
   });
 
+  it("F1 prefers the leg with the radar on the right when snaps match (Audun 51515)", () => {
+    const radar = { lat: 49.457781, lon: 5.961199 };
+    const legs = [
+      {
+        bearing_deg: 163.5,
+        distance_m: 1216,
+        coordinates: [
+          [5.9579855, 49.4662842],
+          [5.962081, 49.458161],
+          [5.9617576, 49.4580331],
+        ],
+      },
+      {
+        bearing_deg: 40.9,
+        distance_m: 1158,
+        coordinates: [
+          [5.9517212, 49.450507],
+          [5.9589015, 49.4569853],
+          [5.9617576, 49.4580331],
+        ],
+      },
+    ];
+    const selected = selectApproachLegs(legs, { bidirectional: false, radar });
+    assert.equal(selected.length, 1);
+    assert.equal(selected[0].bearing_deg, 40.9);
+  });
+
+  it("E1 oneway keeps the legal inbound even when enforcement has from+to", () => {
+    const legs = [
+      { bearing_deg: 210, distance_m: 223, coordinates: [[6.16, 49.13], [6.1618, 49.1273]] },
+      { bearing_deg: 36, distance_m: 3943, coordinates: [[6.15, 49.10], [6.1618, 49.1273]] },
+    ];
+    const selected = selectApproachLegs(legs, {
+      oneway: 1,
+      directionBearing: 36,
+      enforcement: { fromWayIds: ["1"], toWayIds: ["2"] },
+      radar: { lat: 49.12731, lon: 6.1618 },
+    });
+    assert.equal(selected.length, 1);
+    assert.equal(selected[0].bearing_deg, 36);
+  });
+
   it("F1 prefers best snap (tip closer to radar) over a longer wrong-side leg", () => {
     const radar = { lat: 49.457781, lon: 5.961199 };
     const legs = [

@@ -421,6 +421,34 @@ export function findEnforcementForRadar(radar, enforcements, nodes, wayById, sna
 }
 
 /**
+ * Travel bearing of the polyline segment nearest the radar.
+ * `reverse` is for oneway=-1 (traffic opposite to node order).
+ */
+export function polylineTravelBearingAt(coords, lat, lon, reverse = false) {
+  if (!coords || coords.length < 2) return null;
+  let best = Infinity;
+  let brg = null;
+  for (let i = 1; i < coords.length; i++) {
+    const a = coords[i - 1];
+    const b = coords[i];
+    const midLat = (a[1] + b[1]) / 2;
+    const midLon = (a[0] + b[0]) / 2;
+    const dist = Math.min(
+      haversineM(lat, lon, a[1], a[0]),
+      haversineM(lat, lon, b[1], b[0]),
+      haversineM(lat, lon, midLat, midLon),
+    );
+    if (dist < best) {
+      best = dist;
+      brg = reverse
+        ? bearingDeg(b[0], b[1], a[0], a[1])
+        : bearingDeg(a[0], a[1], b[0], b[1]);
+    }
+  }
+  return brg;
+}
+
+/**
  * F3: parse OSM direction tag (degrees or cardinal) into a preferred inbound bearing.
  * @returns {number|null}
  */
@@ -458,8 +486,21 @@ export function selectApproachLegs(legs, {
   directionBearing = null,
   enforcement = null,
   radar = null,
+  oneway = null,
 } = {}) {
   if (!legs?.length) return [];
+  // E1 + F3: a one-way carriageway has a single legal inbound direction.
+  if (oneway === 1 || oneway === -1) {
+    if (directionBearing != null && Number.isFinite(directionBearing) && legs.length >= 2) {
+      const ranked = [...legs].sort(
+        (a, b) =>
+          bearingDeltaDeg(a.bearing_deg, directionBearing) -
+          bearingDeltaDeg(b.bearing_deg, directionBearing),
+      );
+      return [ranked[0]];
+    }
+    return [pickPrimaryLeg(legs, radar)];
+  }
   if (enforcement && (enforcement.fromWayIds?.length || enforcement.toWayIds?.length)) {
     // G2: both from and to ⇒ two legs; one side ⇒ single (still use geometry split).
     if (enforcement.fromWayIds?.length && enforcement.toWayIds?.length && legs.length >= 2) {
@@ -476,7 +517,7 @@ export function selectApproachLegs(legs, {
     );
     return [ranked[0]];
   }
-  // F1: single leg — best snap (tip closest to radar), then longest.
+  // F1: single leg — best snap, then radar on the right (FR/LU), then longest.
   return [pickPrimaryLeg(legs, radar)];
 }
 
@@ -536,13 +577,22 @@ export function matchWaysToRadars(
     const directionBearing =
       parseOsmDirectionBearing(radar.direction) ??
       parseOsmDirectionBearing(chain.tags.direction) ??
-      parseOsmDirectionBearing(enforcement?.tags?.direction);
+      parseOsmDirectionBearing(enforcement?.tags?.direction) ??
+      (oneway === 1 || oneway === -1
+        ? polylineTravelBearingAt(
+            chain.coords,
+            radar.lat,
+            radar.lon,
+            oneway === -1,
+          )
+        : null);
 
     const selected = selectApproachLegs(legs, {
       bidirectional: radar.bidirectional === true,
       directionBearing,
       enforcement,
       radar,
+      oneway,
     });
 
     const maxspeed = parseMaxspeed(chain.tags.maxspeed);
@@ -580,6 +630,38 @@ export function matchWaysToRadars(
   return out;
 }
 
+/** Point ~`meters` before the tip, so heading uses the local tangent. */
+function pointBeforeTip(coords, meters = 30) {
+  const tip = coords[coords.length - 1];
+  let remaining = meters;
+  for (let i = coords.length - 1; i > 0; i--) {
+    const a = coords[i];
+    const b = coords[i - 1];
+    const d = haversineM(a[1], a[0], b[1], b[0]);
+    if (d >= remaining && d > 0) {
+      const t = remaining / d;
+      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    }
+    remaining -= d;
+  }
+  return coords[0];
+}
+
+/** Cross product: negative ⇒ radar is on the right of travel toward the tip. */
+export function radarRightScore(leg, radar) {
+  const c = leg?.coordinates;
+  if (!radar || !c || c.length < 2) return 0;
+  const a = pointBeforeTip(c, 30);
+  const b = c[c.length - 1];
+  const mx = 111320 * Math.cos((radar.lat * Math.PI) / 180);
+  const my = 111320;
+  const vx = (b[0] - a[0]) * mx;
+  const vy = (b[1] - a[1]) * my;
+  const wx = (radar.lon - b[0]) * mx;
+  const wy = (radar.lat - b[1]) * my;
+  return vx * wy - vy * wx;
+}
+
 function pickPrimaryLeg(legs, radar = null) {
   if (legs.length === 1) return legs[0];
   const tipDist = (leg) => {
@@ -587,10 +669,14 @@ function pickPrimaryLeg(legs, radar = null) {
     const tip = leg.coordinates[leg.coordinates.length - 1];
     return haversineM(tip[1], tip[0], radar.lat, radar.lon);
   };
-  // Best snap first, then longer corridor.
-  return [...legs].sort(
-    (a, b) => tipDist(a) - tipDist(b) || b.distance_m - a.distance_m,
-  )[0];
+  // Best snap, then radar on the right-hand side (FR/LU), then longer corridor.
+  return [...legs].sort((a, b) => {
+    const snap = tipDist(a) - tipDist(b);
+    if (Math.abs(snap) > 5) return snap;
+    const right = radarRightScore(a, radar) - radarRightScore(b, radar);
+    if (Math.abs(right) > 20) return right;
+    return b.distance_m - a.distance_m;
+  })[0];
 }
 
 function parseMaxspeed(raw) {

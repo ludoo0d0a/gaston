@@ -68,6 +68,15 @@ describe("Audun-le-Tiche real fixtures", () => {
     assert.ok(pathChordRatio(a.coordinates) > 1.005);
     assert.ok(a.coordinates.length >= 4);
     assert.ok(maxTurnDeg(a.coordinates) < 45, "no U-turn artifacts");
+    // Entrée de ville: traffic comes from the south (Aumetz), radar on the right.
+    assert.ok(
+      bearingDeltaDeg(a.approach_bearing_deg, 40) < 50,
+      `expected south approach, got bearing ${a.approach_bearing_deg}`,
+    );
+    assert.ok(
+      a.coordinates[0][1] < r.lat,
+      `upstream end should be south of the radar, lat=${a.coordinates[0][1]}`,
+    );
   });
 
   it("A30-curve radar 51514: two opposite approaches following the curve", () => {
