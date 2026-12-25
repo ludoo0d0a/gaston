@@ -79,16 +79,18 @@ Push sur la branche PR déclenche le workflow **Radar map Pages** (Pages product
 | **Pages** | [gaston-radars](https://dash.cloudflare.com/04efa4000e37d6c1df300af5da041485/pages/view/gaston-radars) |
 | **Team** | `scora.cloudflareaccess.com` (même org que analytics) |
 
-#### Access — étapes manuelles (si le token GHA n’a pas Zero Trust Edit)
+#### Étapes manuelles restantes (token GHA)
 
-Le token `CLOUDFLARE_API_TOKEN` du repo a Pages + Workers mais renvoie `auth.forbidden` sur Access. À faire une fois :
+Le token `CLOUDFLARE_API_TOKEN` du repo a **Pages + Workers** mais **pas** Zero Trust Edit ni Zone DNS Edit. À faire une fois :
 
-1. Option A — élargir le token : [API tokens](https://dash.cloudflare.com/profile/api-tokens) → **Account → Zero Trust → Edit**, puis `./scripts/radar-map/cloudflare_access.sh --yes`.
-2. Option B — UI : [Applications](https://one.dash.cloudflare.com/04efa4000e37d6c1df300af5da041485/access/applications) → **Add** self-hosted :
+1. **DNS** — zone `geoking.fr` : CNAME `gaston-radars` → `gaston-radars.pages.dev` (proxied). Sans ça le custom domain reste `pending` / NXDOMAIN.
+2. **Access** — soit élargir le token ([API tokens](https://dash.cloudflare.com/profile/api-tokens) → **Account → Zero Trust → Edit**) puis `./scripts/radar-map/cloudflare_access.sh --yes`, soit UI :
+   - [Applications](https://one.dash.cloudflare.com/04efa4000e37d6c1df300af5da041485/access/applications) → **Add** self-hosted
    - Domains : `gaston-radars.geoking.fr` **et** `*.gaston-radars.pages.dev`
-   - Policy : même groupe / emails que l’app **analytics.scorawatch.com** (au minimum `ludovic.valente@gmail.com`)
-   - IdP : Google (déjà configuré pour analytics — ne pas recréer)
+   - Policy : même groupe / emails que **analytics.scorawatch.com** (`ludovic.valente@gmail.com`)
+   - IdP : Google déjà configuré (team `scora.cloudflareaccess.com`) — ne pas recréer
 3. Vérifier en navigation privée : redirect → `scora.cloudflareaccess.com` → login Google → carte.
+4. **Données** — tant que `count_radars=0`, lancer ingest `france-radars` + `radar-approaches-osm` (`fixture=false`, remote).
 
 Le site marketing `gaston.geoking.fr` **n’inclut pas** `website/radar-map/` (exclu du workflow Deploy website).
 
