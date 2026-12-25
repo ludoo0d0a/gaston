@@ -7,11 +7,10 @@
  *   OSM_FIXTURE=1    skip PBF download; use embedded XML
  *   OSM_PBF_PATH=... use an existing local PBF
  */
-import { createWriteStream, existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { pipeline } from "node:stream/promises";
-import { Readable } from "node:stream";
 import { loadFranceRadars, REGIONS } from "../lib/loadRadars.mjs";
 import {
   extractApproachesFromOsmXml,
@@ -27,11 +26,34 @@ const BACKEND_ROOT = join(__dirname, "../../..");
 
 export const id = "radar-approaches-osm";
 
-async function downloadPbf(url, dest) {
+/** Download PBF via curl (follows redirects; undici fetch often fails on Geofabrik). */
+function downloadPbf(url, dest) {
   mkdirSync(dirname(dest), { recursive: true });
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`download failed ${res.status} ${url}`);
-  await pipeline(Readable.fromWeb(res.body), createWriteStream(dest));
+  const r = spawnSync(
+    "curl",
+    [
+      "-fsSL",
+      "--retry",
+      "5",
+      "--retry-delay",
+      "2",
+      "--retry-all-errors",
+      "--connect-timeout",
+      "30",
+      "-o",
+      dest,
+      url,
+    ],
+    { stdio: ["ignore", "inherit", "inherit"] },
+  );
+  if (r.error) throw r.error;
+  if (r.status !== 0) {
+    throw new Error(`curl download failed status=${r.status} ${url}`);
+  }
+  const size = statSync(dest).size;
+  if (size < 1_000_000) {
+    throw new Error(`downloaded PBF too small (${size} bytes) — ${url}`);
+  }
   return dest;
 }
 
@@ -87,8 +109,14 @@ export async function ingest(options = {}) {
     if (!existsSync(pbfPath)) {
       const url = geofabrikUrl(region.geofabrik);
       console.log(JSON.stringify({ event: "pbf_download_start", url }));
-      await downloadPbf(url, pbfPath);
-      console.log(JSON.stringify({ event: "pbf_download_done", path: pbfPath }));
+      downloadPbf(url, pbfPath);
+      console.log(
+        JSON.stringify({
+          event: "pbf_download_done",
+          path: pbfPath,
+          bytes: statSync(pbfPath).size,
+        }),
+      );
     }
     approaches = extractApproachesFromPbf(pbfPath, radars, { datasetVersion });
   }

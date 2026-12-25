@@ -56,7 +56,12 @@ SITE_URL="https://${SITE_HOST}"
 # Analytics reference app (same account / Zero Trust org).
 ANALYTICS_HOST="${ANALYTICS_ACCESS_HOST:-analytics.scorawatch.com}"
 
-ACCESS_HOSTNAMES=("${SITE_HOST}" "*.${CF_PROJECT}.pages.dev")
+# Apex pages.dev is NOT covered by the *.project.pages.dev wildcard — protect both.
+ACCESS_HOSTNAMES=(
+  "${SITE_HOST}"
+  "${CF_PROJECT}.pages.dev"
+  "*.${CF_PROJECT}.pages.dev"
+)
 
 CF_API_LAST_ERRORS=""
 

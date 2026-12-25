@@ -16,21 +16,22 @@ export const REGIONS = {
     maxLat: 49.65,
     minLon: 5.0,
     maxLon: 7.25,
-    geofabrik: "europe/france/lorraine-latest.osm.pbf",
+    // Geofabrik nested path (old …/lorraine-latest.osm.pbf redirects / can break fetch).
+    geofabrik: "europe/france/lorraine/lorraine-latest.osm.pbf",
   },
   alsace: {
     minLat: 47.4,
     maxLat: 49.1,
     minLon: 6.8,
     maxLon: 8.3,
-    geofabrik: "europe/france/alsace-latest.osm.pbf",
+    geofabrik: "europe/france/alsace/alsace-latest.osm.pbf",
   },
   "pays-de-la-loire": {
     minLat: 46.2,
     maxLat: 48.6,
     minLon: -2.6,
     maxLon: 1.0,
-    geofabrik: "europe/france/pays-de-la-loire-latest.osm.pbf",
+    geofabrik: "europe/france/pays-de-la-loire/pays-de-la-loire-latest.osm.pbf",
   },
 };
 
