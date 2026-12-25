@@ -31,6 +31,7 @@ export const ATTRIBUTION = Object.freeze({
  * @property {number|null} maxspeed
  * @property {number|null} oneway  1 = oneway, 0 = bidirectional, -1 = reverse
  * @property {string} direction  toward_radar | away | both
+ * @property {number|null} approach_bearing_deg  inbound bearing (0=north)
  * @property {number|null} distance_m
  * @property {Array<[number, number]>} coordinates  [lon, lat] toward radar
  * @property {number} radar_lat
@@ -70,8 +71,18 @@ export function normalizeRoadClass(raw) {
   return map[t] ?? t;
 }
 
-export function approachId({ provider, radarId, featureId, direction = "toward_radar" }) {
-  return `${provider}:${radarId}:${featureId}:${direction}`;
+export function approachId({
+  provider,
+  radarId,
+  featureId,
+  direction = "toward_radar",
+  bearingDeg = null,
+}) {
+  const bearingPart =
+    bearingDeg != null && Number.isFinite(Number(bearingDeg))
+      ? `:b${Math.round(Number(bearingDeg))}`
+      : "";
+  return `${provider}:${radarId}:${featureId}:${direction}${bearingPart}`;
 }
 
 /**
@@ -98,6 +109,9 @@ export function buildApproach(input) {
     throw new Error("radar_lat/lon required");
   }
   const direction = input.direction || "toward_radar";
+  const approachBearingDeg = Number.isFinite(Number(input.approach_bearing_deg))
+    ? Number(input.approach_bearing_deg)
+    : null;
   const attribution =
     input.attribution || ATTRIBUTION[provider] || `© ${provider}`;
   const updatedAt = input.updated_at || new Date().toISOString();
@@ -108,6 +122,7 @@ export function buildApproach(input) {
       radarId,
       featureId,
       direction,
+      bearingDeg: approachBearingDeg,
     });
 
   return {
@@ -126,6 +141,7 @@ export function buildApproach(input) {
         ? null
         : Number(input.oneway),
     direction,
+    approach_bearing_deg: approachBearingDeg,
     distance_m: Number.isFinite(Number(input.distance_m))
       ? Number(input.distance_m)
       : null,
@@ -151,6 +167,7 @@ export function approachToSqlRow(approach) {
     maxspeed: approach.maxspeed,
     oneway: approach.oneway,
     direction: approach.direction,
+    approach_bearing_deg: approach.approach_bearing_deg,
     distance_m: approach.distance_m,
     geom_json: JSON.stringify(approach.coordinates),
     cell,
@@ -173,6 +190,7 @@ export const APPROACH_COLUMNS = [
   "maxspeed",
   "oneway",
   "direction",
+  "approach_bearing_deg",
   "distance_m",
   "geom_json",
   "cell",

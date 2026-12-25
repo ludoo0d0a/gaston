@@ -35,6 +35,11 @@ describe("Overture extract", () => {
     assert.ok(approaches.length >= 1);
     assert.equal(approaches[0].provider, "overture");
     assert.equal(approaches[0].maxspeed, 50);
+    // Non-oneway sample → two inbound legs (or at least one toward radar)
+    for (const a of approaches) {
+      assert.equal(a.direction, "toward_radar");
+      assert.ok(a.coordinates.length >= 2);
+    }
   });
 });
 

@@ -2,6 +2,8 @@ import { jsonError, requireApiKey } from "./auth";
 import { fuelForecast, fuelHistory } from "./fuel";
 import { parseSearchParams } from "./geo";
 import { searchPois } from "./pois";
+import { searchPublicRadarMap } from "./publicRadarMap";
+import { requireWebMapAccess } from "./webMapAuth";
 import { searchRadarRoads } from "./radarRoads";
 import { estimateTollFromEnv } from "./toll";
 import { searchZones } from "./zones";
@@ -24,6 +26,27 @@ export default {
         service: "gaston-api",
         phase: "we-fuel-toll-radar-roads",
       });
+    }
+
+    // Public read-only map API — never accepts APP_API_KEY; optional WEB_MAP_API_KEY.
+    if (request.method === "GET" && url.pathname === "/v1/public/radar-map") {
+      const webAuth = requireWebMapAccess(request, env);
+      if (webAuth) return withCors(webAuth);
+      const parsed = parseSearchParams(url);
+      if ("error" in parsed) {
+        return withCors(jsonError(400, "bad_request", parsed.error));
+      }
+      const provider =
+        url.searchParams.get("provider") || parsed.source || null;
+      const body = await searchPublicRadarMap(
+        env,
+        parsed.lat,
+        parsed.lon,
+        parsed.radiusKm,
+        provider,
+        parsed.limit,
+      );
+      return json(body);
     }
 
     const authError = requireApiKey(request, env);

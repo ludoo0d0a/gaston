@@ -24,6 +24,7 @@
     "ingest:open-toll-data": "node scripts/ingest/run.mjs --source=open-toll-data --local",
     "ingest:radar-approaches-osm": "OSM_FIXTURE=1 node scripts/ingest/run.mjs --source=radar-approaches-osm --local",
     "ingest:radar-approaches-overture": "OVERTURE_FIXTURE=1 node scripts/ingest/run.mjs --source=radar-approaches-overture --local",
+    "seed:audun": "node scripts/ingest/seed-audun-demo.mjs --local",
     "check": "tsc --noEmit",
     "test": "node --experimental-strip-types --test scripts/ingest/lib/*.test.mjs src/*.test.ts"
   },

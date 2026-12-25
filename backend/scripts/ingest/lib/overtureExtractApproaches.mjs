@@ -76,8 +76,10 @@ export function waysFromOvertureJson(rows) {
     }
     let oneway = null;
     // Overture uses connectors / access; treat unknown as bidirectional.
+    const coords = geom.coordinates;
+    const id = String(row.id);
     ways.push({
-      id: String(row.id),
+      id,
       tags: {
         highway: normalizeRoadClass(row.class) || row.class || "unclassified",
         name,
@@ -85,7 +87,8 @@ export function waysFromOvertureJson(rows) {
         oneway: oneway == null ? undefined : String(oneway),
         class: row.class,
       },
-      coords: geom.coordinates,
+      coords,
+      nds: coords.map((_, i) => `${id}:${i}`),
     });
   }
   return ways;
@@ -138,7 +141,7 @@ export function extractApproachesFromOvertureRows(rows, radars, { datasetVersion
   return matchWaysToRadars(ways, radars, {
     provider: PROVIDERS.OVERTURE,
     datasetVersion: datasetVersion || DEFAULT_OVERTURE_RELEASE,
-    featureIdOf: (w) => w.id,
+    featureIdOf: (chain) => chain.wayIds[0] || "segment",
   });
 }
 

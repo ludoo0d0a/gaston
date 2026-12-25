@@ -74,6 +74,7 @@ data class RadarRoadsApproach(
     val maxspeed: Int? = null,
     val oneway: Int? = null,
     val direction: String = "toward_radar",
+    @SerialName("approach_bearing_deg") val approachBearingDeg: Double? = null,
     @SerialName("distance_m") val distanceM: Double? = null,
     /** GeoJSON order: [lon, lat]. */
     val coordinates: List<List<Double>> = emptyList(),

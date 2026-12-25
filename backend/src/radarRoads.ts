@@ -15,6 +15,7 @@ export type RadarApproachRow = {
   maxspeed: number | null;
   oneway: number | null;
   direction: string;
+  approach_bearing_deg: number | null;
   distance_m: number | null;
   geom_json: string;
   cell: string;
@@ -43,6 +44,7 @@ export type RadarRoadsResponse = {
     maxspeed: number | null;
     oneway: number | null;
     direction: string;
+    approach_bearing_deg: number | null;
     distance_m: number | null;
     /** [lon, lat] ordered toward the radar */
     coordinates: Array<[number, number]>;
@@ -113,7 +115,7 @@ export async function searchRadarRoads(
   const params: unknown[] = [...cellList];
   let sql = `
     SELECT id, radar_id, provider, provider_feature_id, road_class, name, ref,
-           maxspeed, oneway, direction, distance_m, geom_json, cell,
+           maxspeed, oneway, direction, approach_bearing_deg, distance_m, geom_json, cell,
            radar_lat, radar_lon, dataset_version, attribution, updated_at
     FROM radar_approaches
     WHERE cell IN (${placeholders})
@@ -161,6 +163,7 @@ export async function searchRadarRoads(
       maxspeed: row.maxspeed,
       oneway: row.oneway,
       direction: row.direction,
+      approach_bearing_deg: row.approach_bearing_deg,
       distance_m: row.distance_m,
       coordinates,
       dataset_version: row.dataset_version,
