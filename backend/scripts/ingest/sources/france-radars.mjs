@@ -86,6 +86,7 @@ export async function ingest() {
       vma: Number.isFinite(vma) ? vma : null,
       updated_at: now,
       props: {
+        country: "FR",
         // Every CSV column except coordinates (those are lat/lon columns).
         ...Object.fromEntries(
           keys.map((key, idx) => [key, parts[idx] ?? ""]).filter(([key]) => {

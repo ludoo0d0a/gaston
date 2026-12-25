@@ -15,6 +15,7 @@ on:
           - lorraine
           - alsace
           - pays-de-la-loire
+          - luxembourg
       target:
         description: "D1 target"
         required: true

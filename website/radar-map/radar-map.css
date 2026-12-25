@@ -92,6 +92,20 @@ body {
   font-size: 0.82rem;
   color: var(--accent);
 }
+.map-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  align-items: center;
+  font-size: 0.82rem;
+}
+.map-nav a {
+  color: var(--muted);
+  text-decoration: none;
+}
+.map-nav a:hover {
+  color: var(--accent);
+}
 
 .layout {
   flex: 1;

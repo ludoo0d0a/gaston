@@ -2,7 +2,7 @@
  * Ingest upstream road approaches from OSM (Geofabrik regional extract or fixture).
  *
  * Env / CLI via parent:
- *   RADAR_REGION=lorraine|alsace|pays-de-la-loire  (default lorraine)
+ *   RADAR_REGION=lorraine|alsace|pays-de-la-loire|luxembourg  (default lorraine)
  *   RADAR_LIMIT=50   optional cap for smoke runs
  *   OSM_FIXTURE=1    skip PBF download; use embedded XML
  *   OSM_PBF_PATH=... use an existing local PBF
@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadFranceRadars, REGIONS } from "../lib/loadRadars.mjs";
+import { loadRadarsForRegion, REGIONS } from "../lib/loadRadars.mjs";
 import {
   extractApproachesFromOsmXml,
   extractApproachesFromPbf,
@@ -72,10 +72,11 @@ export async function ingest(options = {}) {
         : null;
   const fixture = options.fixture || process.env.OSM_FIXTURE === "1";
 
-  const radars = await loadFranceRadars({
+  const radars = await loadRadarsForRegion({
     bbox: region,
     limit: Number.isFinite(limit) ? limit : null,
     dumpId: id,
+    includeLuxembourg: true,
   });
   console.log(
     JSON.stringify({

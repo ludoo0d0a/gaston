@@ -21,14 +21,16 @@
     <h1>Imports radars</h1>
     <p class="status" id="status">
       Même Access que la carte. Les écritures exigent en plus l’identité
-      ludovic.valente@gmail.com. Le seed data.gouv est le workflow
-      <strong>Radars seed France</strong> (<code>radars-seed-france.yml</code>),
+      ludovic.valente@gmail.com.
+      Seeds officiels : <strong>Radars seed France</strong> (data.gouv) et
+      <strong>Radars seed Luxembourg</strong> (PCH / data.public.lu, CC0) —
       pas Backend ingest.
     </p>
     <form id="job">
-      <label>Jeu
+      <label>Jeu / pays
         <select name="provider">
           <option value="france-radars">Radars France (data.gouv)</option>
+          <option value="luxembourg-radars">Radars Luxembourg (PCH)</option>
           <option value="osm">Approches OSM</option>
           <option value="overture">Approches Overture</option>
         </select>
@@ -42,12 +44,17 @@
       <label>Région (approches)
         <select name="region">
           <option value="lorraine">lorraine</option>
+          <option value="luxembourg">luxembourg</option>
           <option value="alsace">alsace</option>
           <option value="pays-de-la-loire">pays-de-la-loire</option>
         </select>
       </label>
       <button type="submit">Lancer l’import</button>
     </form>
+    <p class="hint">
+      Carte : <a href="/?lat=49.50&amp;lon=5.98&amp;radius=20">Esch-sur-Alzette / frontière</a>
+      · <a href="/?lat=49.61&amp;lon=6.13&amp;radius=12">Luxembourg-ville</a>
+    </p>
     <pre id="out" class="meta"></pre>
   </main>
   <script type="module">

@@ -1,6 +1,6 @@
 /**
  * Dispatch radar ingest workflows. Access email gate (writes).
- * france-radars → Radars seed France (radars-seed-france.yml) only.
+ * france-radars → Radars seed France; luxembourg-radars → Radars seed Luxembourg.
  *
  * Pages secret (optional): GITHUB_DISPATCH_TOKEN with actions:write.
  * Without it the response names the exact gh command.
@@ -12,6 +12,11 @@ const JOBS = {
   "france-radars": {
     file: "radars-seed-france.yml",
     name: "Radars seed France",
+    inputs: (body) => ({ target: body.target === "local" ? "local" : "remote" }),
+  },
+  "luxembourg-radars": {
+    file: "radars-seed-luxembourg.yml",
+    name: "Radars seed Luxembourg",
     inputs: (body) => ({ target: body.target === "local" ? "local" : "remote" }),
   },
   osm: {
@@ -77,7 +82,7 @@ export async function onRequestPost(context) {
         name: job.name,
         hint: ghHint(job, inputs),
         message:
-          "Secret Pages GITHUB_DISPATCH_TOKEN absent. Le seed France se lance aussi au push de la branche (fichier radars-seed-france.yml).",
+          "Secret Pages GITHUB_DISPATCH_TOKEN absent. Les seeds France / Luxembourg se lancent aussi au push de la branche (radars-seed-*.yml).",
       },
       { status: 409 },
     );

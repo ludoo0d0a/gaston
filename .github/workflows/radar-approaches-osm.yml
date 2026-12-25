@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       region:
-        description: "Geofabrik FR region"
+        description: "Geofabrik region (FR régions or Luxembourg)"
         required: true
         default: "lorraine"
         type: choice
@@ -17,6 +17,7 @@ on:
           - lorraine
           - alsace
           - pays-de-la-loire
+          - luxembourg
       target:
         description: "D1 target"
         required: true

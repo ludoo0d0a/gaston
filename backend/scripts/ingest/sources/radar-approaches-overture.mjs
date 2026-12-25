@@ -2,12 +2,12 @@
  * Ingest upstream road approaches from Overture Maps (DuckDB + GeoParquet bbox).
  *
  * Env:
- *   RADAR_REGION=lorraine|alsace|pays-de-la-loire
+ *   RADAR_REGION=lorraine|alsace|pays-de-la-loire|luxembourg
  *   RADAR_LIMIT=50
  *   OVERTURE_FIXTURE=1   offline sample rows (no DuckDB/S3)
  *   OVERTURE_RELEASE=2026-12-16.0
  */
-import { loadFranceRadars, REGIONS } from "../lib/loadRadars.mjs";
+import { loadRadarsForRegion, REGIONS } from "../lib/loadRadars.mjs";
 import { extractApproachesForRadars, DEFAULT_OVERTURE_RELEASE } from "../lib/overtureExtractApproaches.mjs";
 import { persistApproaches, estimateStorageBytes } from "../lib/writeApproaches.mjs";
 import { PROVIDERS } from "../lib/radarApproachSchema.mjs";
@@ -31,10 +31,11 @@ export async function ingest(options = {}) {
   const release =
     options.release || process.env.OVERTURE_RELEASE || DEFAULT_OVERTURE_RELEASE;
 
-  const radars = await loadFranceRadars({
+  const radars = await loadRadarsForRegion({
     bbox: region,
     limit: Number.isFinite(limit) ? limit : null,
     dumpId: id,
+    includeLuxembourg: true,
   });
   console.log(
     JSON.stringify({

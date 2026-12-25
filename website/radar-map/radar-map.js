@@ -197,7 +197,7 @@ async function loadMap(ev) {
   let msg = `${nR} radar(s), ${nA} approche(s) — auth=${data.meta?.auth ?? "?"}`;
   if (nR === 0) {
     msg +=
-      " — base vide (workflow Radars seed France + radar-approaches-*, fixture=false)";
+      " — base vide (Radars seed France / Luxembourg + radar-approaches-*, fixture=false)";
   }
   setStatus(msg);
   ATTR.textContent = (data.meta?.attribution || []).join(" · ");
@@ -299,8 +299,15 @@ function renderData(data) {
       : approaches[0]?.approach_bearing_deg != null
         ? `cap ${Math.round(approaches[0].approach_bearing_deg)}°`
         : "sens n/d";
+    const country =
+      r.country ||
+      (String(r.id).startsWith("lu_")
+        ? "LU"
+        : String(r.id).startsWith("fr_")
+          ? "FR"
+          : "");
     li.innerHTML = `
-      <div class="id">${escapeHtml(r.id)}</div>
+      <div class="id">${escapeHtml(r.id)}${country ? ` · ${country}` : ""}</div>
       <div class="title">VMA ${r.vma ?? "?"} · ${escapeHtml(r.type || r.kind || "radar")}</div>
       <div class="meta">${r.lat.toFixed(5)}, ${r.lon.toFixed(5)} · corridor ${r.danger_radius_m} m · ${dirLabel}</div>
       <div class="approaches">${approaches

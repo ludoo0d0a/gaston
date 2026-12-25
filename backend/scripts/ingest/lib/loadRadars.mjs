@@ -1,13 +1,20 @@
 /**
- * Load French fixed radars (data.gouv CSV) and optionally filter by bbox / sample size.
+ * Load fixed radars for approach extraction (France CSV + Luxembourg PCH/OSM).
  */
 import { fetchJson, fetchText } from "./fetch.mjs";
 import { saveRawDump } from "./cache.mjs";
+import { dedupeRadars } from "./dedupe.mjs";
+import {
+  zonesFromPchGeoJson,
+  zonesFromOsmElements,
+  LU_BBOX,
+} from "../sources/luxembourg-radars.mjs";
 
 const DATASET_API =
   "https://www.data.gouv.fr/api/1/datasets/liste-des-radars-fixes-en-france/";
 const FALLBACK_CSV =
   "https://static.data.gouv.fr/resources/liste-des-radars-fixes-en-france/20251230-134204/jeu-de-donnees-liste-des-radars-fixes-en-france-12-2025.csv";
+const LU_GEOJSON_URL = "https://data.geoportail.lu/radar";
 
 /** Named sample regions small enough for GHA (Geofabrik extracts). */
 export const REGIONS = {
@@ -32,6 +39,10 @@ export const REGIONS = {
     minLon: -2.6,
     maxLon: 1.0,
     geofabrik: "europe/france/pays-de-la-loire/pays-de-la-loire-latest.osm.pbf",
+  },
+  luxembourg: {
+    ...LU_BBOX,
+    geofabrik: "europe/luxembourg/luxembourg-latest.osm.pbf",
   },
 };
 
@@ -104,8 +115,150 @@ export async function loadFranceRadars({ bbox = null, limit = null, dumpId = "ra
       lon,
       vma: Number.isFinite(vma) ? vma : null,
       type: parts[typeIdx] || "FIXE",
+      country: "FR",
     });
     if (limit != null && radars.length >= limit) break;
   }
   return radars;
+}
+
+function inBbox(lat, lon, bbox) {
+  if (!bbox) return true;
+  return (
+    lat >= bbox.minLat &&
+    lat <= bbox.maxLat &&
+    lon >= bbox.minLon &&
+    lon <= bbox.maxLon
+  );
+}
+
+async function fetchLuOsmNodes() {
+  const { minLat, maxLat, minLon, maxLon } = LU_BBOX;
+  const query = `
+[out:json][timeout:90];
+(
+  node["highway"="speed_camera"](${minLat},${minLon},${maxLat},${maxLon});
+  node["enforcement"="maxspeed"](${minLat},${minLon},${maxLat},${maxLon});
+);
+out body;
+`.trim();
+  const endpoint = "https://maps.mail.ru/osm/tools/overpass/api/interpreter";
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 100_000);
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      signal: ctrl.signal,
+      headers: {
+        "user-agent":
+          "Mozilla/5.0 (compatible; gaston-backend-ingest/0.1; +https://github.com/geoking)",
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: `data=${encodeURIComponent(query)}`,
+    });
+    const body = await res.text();
+    if (!res.ok) throw new Error(`OSM HTTP ${res.status}`);
+    return JSON.parse(body);
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/** PCH GeoJSON with OSM speed_camera complement / fallback. */
+export async function loadLuxembourgRadars({
+  bbox = null,
+  limit = null,
+  dumpId = "radar-approaches",
+} = {}) {
+  let zones = [];
+  try {
+    const text = await fetchText(LU_GEOJSON_URL, { label: "luxembourg-radars-pch" });
+    saveRawDump(dumpId, "luxembourg-radars.geojson", text);
+    zones = zonesFromPchGeoJson(text);
+  } catch (err) {
+    console.log(
+      JSON.stringify({
+        event: "load_luxembourg_pch_failed",
+        error: String(err?.message || err),
+      }),
+    );
+  }
+  try {
+    const osm = await fetchLuOsmNodes();
+    saveRawDump(dumpId, "luxembourg-osm-cameras.json", JSON.stringify(osm));
+    zones = dedupeRadars([
+      ...zones,
+      ...zonesFromOsmElements(osm.elements || []),
+    ]);
+  } catch (err) {
+    console.log(
+      JSON.stringify({
+        event: "load_luxembourg_osm_failed",
+        error: String(err?.message || err),
+      }),
+    );
+  }
+  const radars = [];
+  for (const z of zones) {
+    if (!inBbox(z.lat, z.lon, bbox)) continue;
+    radars.push({
+      id: z.id,
+      lat: z.lat,
+      lon: z.lon,
+      vma: z.vma,
+      type: z.props?.type || "FIXE",
+      country: z.props?.country || "LU",
+      bidirectional: Boolean(z.props?.dir && z.props?.dir_opposite),
+    });
+    if (limit != null && radars.length >= limit) break;
+  }
+  return radars;
+}
+
+/**
+ * Radars for approach extraction in a named region.
+ * Always includes France CSV in the bbox (border FR near LU) and Luxembourg
+ * PCH when the bbox overlaps LU.
+ */
+export async function loadRadarsForRegion({
+  bbox,
+  limit = null,
+  dumpId = "radar-approaches",
+  includeLuxembourg = true,
+} = {}) {
+  const fr = await loadFranceRadars({ bbox, limit: null, dumpId });
+  let lu = [];
+  if (includeLuxembourg) {
+    const overlapsLu =
+      !bbox ||
+      (bbox.maxLat >= LU_BBOX.minLat &&
+        bbox.minLat <= LU_BBOX.maxLat &&
+        bbox.maxLon >= LU_BBOX.minLon &&
+        bbox.minLon <= LU_BBOX.maxLon);
+    if (overlapsLu) {
+      lu = await loadLuxembourgRadars({ bbox, limit: null, dumpId });
+    }
+  }
+  // Dedupe FR↔LU↔OSM-shaped zone objects then map back to approach radar shape.
+  const asZones = [...fr, ...lu].map((r) => ({
+    id: r.id,
+    source: String(r.id).startsWith("lu_") ? "luxembourg-radars" : "france-radars",
+    kind: "speed_control",
+    lat: r.lat,
+    lon: r.lon,
+    vma: r.vma,
+    updated_at: new Date().toISOString(),
+    props: { country: r.country, type: r.type },
+  }));
+  const merged = dedupeRadars(asZones);
+  const out = merged.map((z) => ({
+    id: z.id,
+    lat: z.lat,
+    lon: z.lon,
+    vma: z.vma,
+    type: z.props?.type || "FIXE",
+    country: z.props?.country || null,
+  }));
+  if (limit != null && Number.isFinite(limit)) return out.slice(0, limit);
+  return out;
 }

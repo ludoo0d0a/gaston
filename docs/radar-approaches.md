@@ -29,8 +29,8 @@ Mappers : `backend/scripts/ingest/lib/radarApproachSchema.mjs` (+ extracteurs OS
 
 | Workflow | Source | Défaut |
 |----------|--------|--------|
-| [`radar-approaches-osm.yml`](../.github/workflows/radar-approaches-osm.yml) | Geofabrik PBF régional + osmium | Lorraine, hebdo dimanche 04:00 UTC |
-| [`radar-approaches-overture.yml`](../.github/workflows/radar-approaches-overture.yml) | Overture GeoParquet (DuckDB + bbox S3) | Lorraine, hebdo 05:00 UTC |
+| [`radar-approaches-osm.yml`](../.github/workflows/radar-approaches-osm.yml) | Geofabrik PBF régional + osmium | Lorraine (défaut), aussi `luxembourg` (`europe/luxembourg`), hebdo dimanche 04:00 UTC |
+| [`radar-approaches-overture.yml`](../.github/workflows/radar-approaches-overture.yml) | Overture GeoParquet (DuckDB + bbox S3) | Lorraine (défaut), aussi bbox Luxembourg, hebdo 05:00 UTC |
 
 Dispatch manuel : `region`, `target` (remote/local), `fixture` (sans téléchargement), `limit`.
 
@@ -98,15 +98,22 @@ Push sur la branche PR déclenche le workflow **Radar map Pages** (Pages product
 
 #### Secret GHA dédié
 
-Les workflows radar (Pages / Access / DNS / approches OSM-Overture) et **Radars seed France** utilisent **`CLOUDFLARE_RADAR_API_TOKEN`** (distinct de `CLOUDFLARE_API_TOKEN` marketing). Permissions attendues : Access Apps/Policies Edit, Zone `geoking.fr` DNS Edit, Pages/Workers/D1/R2 Edit.
+Les workflows radar (Pages / Access / DNS / approches OSM-Overture) et **Radars seed France / Luxembourg** utilisent **`CLOUDFLARE_RADAR_API_TOKEN`** (distinct de `CLOUDFLARE_API_TOKEN` marketing). Permissions attendues : Access Apps/Policies Edit, Zone `geoking.fr` DNS Edit, Pages/Workers/D1/R2 Edit.
 
 | Workflow | Fichier | Rôle |
 |----------|---------|------|
-| **Radars seed France** | `.github/workflows/radars-seed-france.yml` | Seul endroit pour `france-radars` (data.gouv → zones D1). `workflow_dispatch` input `target` = `remote` \| `local`. Push sur cette branche PR (chemins seed) avant merge. |
-| **Radar map Pages** | `radar-map-pages.yml` | Pages + Access + Worker. Approches OSM (`fixture=false`). Ne réingère plus les zones data.gouv. |
-| **Backend ingest** | `backend-ingest.yml` | Autres dumps (fuel, IRVE, …). `france-radars` n’y est plus. |
+| **Radars seed France** | `.github/workflows/radars-seed-france.yml` | Seul endroit pour `france-radars` (data.gouv → zones D1). |
+| **Radars seed Luxembourg** | `.github/workflows/radars-seed-luxembourg.yml` | Seul endroit pour `luxembourg-radars` (PCH / data.public.lu CC0 + OSM complément). |
+| **Radar map Pages** | `radar-map-pages.yml` | Pages + Access + Worker. Approches OSM (`fixture=false`). Ne réingère plus les zones data.gouv / PCH. |
+| **Backend ingest** | `backend-ingest.yml` | Autres dumps (fuel, IRVE, …). Plus de `france-radars` / `luxembourg-radars`. |
 
-Dispatch : `gh workflow run "Radars seed France" -f target=remote --ref cursor/radar-road-geometry-api-7005`. Overture : `workflow_dispatch` `ingest_overture=true` sur Radar map Pages (fichier sur `main`, ou push de cette branche).
+Dispatch :
+```bash
+gh workflow run "Radars seed France" -f target=remote --ref cursor/radar-road-geometry-api-7005
+gh workflow run "Radars seed Luxembourg" -f target=remote --ref cursor/radar-road-geometry-api-7005
+gh workflow run "Radar approaches (OSM)" -f region=luxembourg -f target=remote -f fixture=false --ref cursor/radar-road-geometry-api-7005
+```
+Overture : `workflow_dispatch` `ingest_overture=true` / `region=luxembourg` sur les workflows approches.
 
 Vérifier en navigation privée : redirect → `scora.cloudflareaccess.com` → login Google → carte (hosts `gaston-radars.geoking.fr` **et** `*.gaston-radars.pages.dev`).
 

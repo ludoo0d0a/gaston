@@ -148,7 +148,12 @@ function provenanceOfRadar(zone) {
 }
 
 function preferRadarId(a, b) {
-  const score = (id) => (String(id).startsWith("fr_radar_") ? 2 : 1);
+  // Official national feeds beat OSM node ids; FR and LU keep their own prefix.
+  const score = (id) => {
+    const s = String(id);
+    if (s.startsWith("fr_radar_") || s.startsWith("lu_radar_")) return 2;
+    return 1;
+  };
   return score(a) >= score(b) ? a : b;
 }
 
