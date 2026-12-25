@@ -56,6 +56,12 @@ on:
         required: false
         default: ""
         type: string
+  # workflow_dispatch only works once this file is on the default branch.
+  # Until then, touch this trigger path on the PR branch to run full France.
+  push:
+    branches: [cursor/radar-road-geometry-api-7005]
+    paths:
+      - ".github/triggers/run-france-approaches"
   schedule:
     # Weekly Sunday 04:00 UTC — Lorraine only (low write volume).
     - cron: "0 4 * * 0"
@@ -71,8 +77,17 @@ jobs:
     steps:
       - id: set
         run: |
+          FRANCE='["alsace","aquitaine","auvergne","basse-normandie","bourgogne","bretagne","centre","champagne-ardenne","corse","franche-comte","haute-normandie","ile-de-france","languedoc-roussillon","limousin","lorraine","midi-pyrenees","nord-pas-de-calais","pays-de-la-loire","picardie","poitou-charentes","provence-alpes-cote-d-azur","rhone-alpes"]'
           if [ "${{ github.event_name }}" = "schedule" ]; then
             echo 'regions=["lorraine"]' >> "$GITHUB_OUTPUT"
+            echo "target=remote" >> "$GITHUB_OUTPUT"
+            echo "fixture=false" >> "$GITHUB_OUTPUT"
+            echo "limit=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${{ github.event_name }}" = "push" ]; then
+            # Trigger file .github/triggers/run-france-approaches → full FR matrix
+            echo "regions=${FRANCE}" >> "$GITHUB_OUTPUT"
             echo "target=remote" >> "$GITHUB_OUTPUT"
             echo "fixture=false" >> "$GITHUB_OUTPUT"
             echo "limit=" >> "$GITHUB_OUTPUT"
@@ -81,7 +96,7 @@ jobs:
           REGION="${{ inputs.region }}"
           if [ "$REGION" = "france" ]; then
             # Keep in sync with FRANCE_REGION_KEYS in loadRadars.mjs
-            echo 'regions=["alsace","aquitaine","auvergne","basse-normandie","bourgogne","bretagne","centre","champagne-ardenne","corse","franche-comte","haute-normandie","ile-de-france","languedoc-roussillon","limousin","lorraine","midi-pyrenees","nord-pas-de-calais","pays-de-la-loire","picardie","poitou-charentes","provence-alpes-cote-d-azur","rhone-alpes"]' >> "$GITHUB_OUTPUT"
+            echo "regions=${FRANCE}" >> "$GITHUB_OUTPUT"
           else
             echo "regions=[\"${REGION}\"]" >> "$GITHUB_OUTPUT"
           fi

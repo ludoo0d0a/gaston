@@ -1,0 +1,6 @@
+# Touch / rewrite this file on cursor/radar-road-geometry-api-7005 to run
+# Radar approaches (OSM) for all French Geofabrik régions → remote D1.
+# Same outcome as admin « Recalculer les zones de danger » with Pays=France
+# once radar-approaches-osm.yml is on the default branch (workflow_dispatch).
+#
+# Triggered: 2026-12-25T19:10Z — full France OSM approaches (direction/stitch fix)
