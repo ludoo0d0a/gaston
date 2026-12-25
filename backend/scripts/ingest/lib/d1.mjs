@@ -33,8 +33,9 @@ export function replaceSourceRows({
   local = true,
   batchSize = 40,
   mode = "upsert",
+  sourceColumn = "source",
 }) {
-  if (table !== "pois" && table !== "zones") {
+  if (table !== "pois" && table !== "zones" && table !== "radar_approaches") {
     throw new Error(`unsupported table ${table}`);
   }
   mkdirSync(CACHE_SQL, { recursive: true });
@@ -43,7 +44,7 @@ export function replaceSourceRows({
   let deleteWrites = 0;
 
   if (mode === "replace") {
-    const deleteSql = `DELETE FROM ${table} WHERE source = ${sqlString(source)};`;
+    const deleteSql = `DELETE FROM ${table} WHERE ${sourceColumn} = ${sqlString(source)};`;
     const deleteFile = join(CACHE_SQL, `${source}_delete_${stamp}.sql`);
     writeFileSync(deleteFile, deleteSql, "utf8");
     files.push(deleteFile);
@@ -175,5 +176,49 @@ export const ZONE_COLUMNS = [
   "radius_m",
   "vma",
   "props_json",
+  "updated_at",
+];
+
+export function approachSqlCells(row) {
+  return {
+    id: sqlString(row.id),
+    radar_id: sqlString(row.radar_id),
+    provider: sqlString(row.provider),
+    provider_feature_id: sqlString(row.provider_feature_id),
+    road_class: sqlString(row.road_class),
+    name: sqlString(row.name),
+    ref: sqlString(row.ref),
+    maxspeed: sqlNum(row.maxspeed),
+    oneway: sqlNum(row.oneway),
+    direction: sqlString(row.direction),
+    distance_m: sqlNum(row.distance_m),
+    geom_json: sqlString(row.geom_json),
+    cell: sqlString(row.cell),
+    radar_lat: sqlNum(row.radar_lat),
+    radar_lon: sqlNum(row.radar_lon),
+    dataset_version: sqlString(row.dataset_version),
+    attribution: sqlString(row.attribution),
+    updated_at: sqlString(row.updated_at),
+  };
+}
+
+export const APPROACH_SQL_COLUMNS = [
+  "id",
+  "radar_id",
+  "provider",
+  "provider_feature_id",
+  "road_class",
+  "name",
+  "ref",
+  "maxspeed",
+  "oneway",
+  "direction",
+  "distance_m",
+  "geom_json",
+  "cell",
+  "radar_lat",
+  "radar_lon",
+  "dataset_version",
+  "attribution",
   "updated_at",
 ];

@@ -7,7 +7,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Represents a drivable road polyline retrieved from vector data (e.g. OpenStreetMap ways).
+ * Represents a drivable road polyline retrieved from vector data
+ * (Overpass OSM ways, or Gaston backend radar approaches).
  */
 data class RoadPolyline(
     val id: Long,
@@ -15,6 +16,19 @@ data class RoadPolyline(
     val name: String?,
     /** List of (lat, lon) coordinates along the road polyline. */
     val points: List<Pair<Double, Double>>,
+    /** Posted speed limit (km/h) when known. */
+    val maxspeed: Int? = null,
+    /** true = oneway, false = bidirectional, null = unknown. */
+    val oneway: Boolean? = null,
+    /**
+     * Driving sense relative to a radar when from the backend:
+     * `toward_radar`, `away`, or `both`. Null for generic Overpass roads.
+     */
+    val direction: String? = null,
+    /** Data provider id (`osm`, `overture`, …) when from Gaston API. */
+    val provider: String? = null,
+    /** Road ref (e.g. D400) when known. */
+    val ref: String? = null,
 )
 
 /**

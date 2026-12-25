@@ -320,8 +320,26 @@ val mapModule = module {
     single { OverpassClient(get()) }
     single { fr.geoking.gaston.road.RoadGeometryRepository(get()) }
     single {
+        fr.geoking.gaston.api.radars.GastonRadarRoadsApiClient(
+            client = get(),
+            baseUrl = BuildConfig.GASTON_API_BASE_URL,
+            apiKey = BuildConfig.GASTON_API_KEY,
+        )
+    }
+    single {
+        fr.geoking.gaston.road.BackendRoadGeometrySource(
+            apiClient = get(),
+        )
+    }
+    single<fr.geoking.gaston.road.RoadGeometrySource>(named("compositeRoadGeometry")) {
+        fr.geoking.gaston.road.CompositeRoadGeometrySource(
+            primary = get<fr.geoking.gaston.road.BackendRoadGeometrySource>(),
+            fallback = get<fr.geoking.gaston.road.RoadGeometryRepository>(),
+        )
+    }
+    single {
         fr.geoking.gaston.road.RoomRoadGeometryRepository(
-            delegate = get(),
+            delegate = get(named("compositeRoadGeometry")),
             roadCacheDao = get<fr.geoking.gaston.persistence.AppDatabase>().roadCacheDao()
         )
     }

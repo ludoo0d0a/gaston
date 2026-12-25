@@ -1,0 +1,93 @@
+# Extract upstream road approaches from OSM (Geofabrik regional PBF) → D1 + R2.
+# Default region: Lorraine (~165 MB) — fits GitHub-hosted runners.
+# Full France (~5 GB) is intentionally out of default scope; use a self-hosted
+# runner + RADAR_REGION override / streaming pyosmium if needed later.
+
+name: Radar approaches (OSM)
+
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: "Geofabrik FR region"
+        required: true
+        default: "lorraine"
+        type: choice
+        options:
+          - lorraine
+          - alsace
+          - pays-de-la-loire
+      target:
+        description: "D1 target"
+        required: true
+        default: "remote"
+        type: choice
+        options:
+          - remote
+          - local
+      fixture:
+        description: "Use embedded OSM XML fixture (no PBF download)"
+        required: false
+        default: false
+        type: boolean
+      limit:
+        description: "Optional radar cap (empty = all in region)"
+        required: false
+        default: ""
+        type: string
+  schedule:
+    # Weekly Sunday 04:00 UTC — low write volume (~few thousand rows).
+    - cron: "0 4 * * 0"
+
+jobs:
+  ingest-osm:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install Node deps
+        run: npm ci
+      - name: Install osmium-tool
+        if: ${{ github.event_name == 'schedule' || inputs.fixture == false }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osmium-tool
+          osmium --version
+      - name: Apply D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.target }}" = "remote" ]; then
+            npx wrangler d1 migrations apply gaston-pois --remote
+          else
+            npx wrangler d1 migrations apply gaston-pois --local
+          fi
+      - name: Ingest OSM approaches
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RADAR_REGION: ${{ github.event_name == 'schedule' && 'lorraine' || inputs.region }}
+          RADAR_LIMIT: ${{ github.event_name == 'schedule' && '' || inputs.limit }}
+          OSM_FIXTURE: ${{ github.event_name == 'workflow_dispatch' && inputs.fixture == true && '1' || '0' }}
+        run: |
+          FLAG=--remote
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.target }}" = "local" ]; then
+            FLAG=--local
+          fi
+          node scripts/ingest/run.mjs --source=radar-approaches-osm $FLAG
+      - name: Upload NDJSON artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: radar-approaches-osm-ndjson
+          path: backend/.cache/dumps/radar-approaches-osm/
+          if-no-files-found: ignore
+          retention-days: 14

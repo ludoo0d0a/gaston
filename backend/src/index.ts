@@ -2,6 +2,7 @@ import { jsonError, requireApiKey } from "./auth";
 import { fuelForecast, fuelHistory } from "./fuel";
 import { parseSearchParams } from "./geo";
 import { searchPois } from "./pois";
+import { searchRadarRoads } from "./radarRoads";
 import { estimateTollFromEnv } from "./toll";
 import { searchZones } from "./zones";
 
@@ -18,7 +19,11 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ ok: true, service: "gaston-api", phase: "we-fuel-toll" });
+      return json({
+        ok: true,
+        service: "gaston-api",
+        phase: "we-fuel-toll-radar-roads",
+      });
     }
 
     const authError = requireApiKey(request, env);
@@ -56,6 +61,24 @@ export default {
         parsed.limit,
       );
       return geoJson(body);
+    }
+
+    if (request.method === "GET" && url.pathname === "/v1/radar-roads") {
+      const parsed = parseSearchParams(url);
+      if ("error" in parsed) {
+        return withCors(jsonError(400, "bad_request", parsed.error));
+      }
+      const provider =
+        url.searchParams.get("provider") || parsed.source || null;
+      const body = await searchRadarRoads(
+        env,
+        parsed.lat,
+        parsed.lon,
+        parsed.radiusKm,
+        provider,
+        parsed.limit,
+      );
+      return json(body);
     }
 
     if (request.method === "GET" && url.pathname === "/v1/fuel/history") {

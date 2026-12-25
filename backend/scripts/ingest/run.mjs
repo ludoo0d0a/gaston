@@ -41,6 +41,9 @@ const SOURCES = {
   dotnl: () => import("./sources/dotnl.mjs"),
   "fuel-history": () => import("./sources/fuel-history.mjs"),
   "open-toll-data": () => import("./sources/open-toll-data.mjs"),
+  "radar-approaches-osm": () => import("./sources/radar-approaches-osm.mjs"),
+  "radar-approaches-overture": () =>
+    import("./sources/radar-approaches-overture.mjs"),
 };
 
 function parseArgs(argv) {
@@ -196,6 +199,18 @@ async function runOne(sourceId, { local, replace, force }) {
       mode,
     });
     console.log(JSON.stringify({ event: "ingest_done", source: sourceId, ...written }));
+  } else if (result.table === "radar_approaches") {
+    // Prefer replace-per-provider so stale geometries are dropped (row counts stay small).
+    const approachMode = replace ? "replace" : "replace";
+    if (typeof mod.writeResult === "function") {
+      const written = await mod.writeResult(result, {
+        local,
+        replace: approachMode === "replace",
+      });
+      console.log(JSON.stringify({ event: "ingest_done", source: sourceId, ...written }));
+    } else {
+      throw new Error(`radar_approaches source ${sourceId} missing writeResult()`);
+    }
   } else {
     throw new Error(`Unknown table ${result.table}`);
   }

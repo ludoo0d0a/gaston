@@ -23,6 +23,8 @@ on:
           - mimit
           - merged-irve
           - open-toll-data
+          - radar-approaches-osm
+          - radar-approaches-overture
       target:
         description: "D1 target"
         required: true
