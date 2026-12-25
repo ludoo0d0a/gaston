@@ -37,6 +37,14 @@ on:
         required: false
         type: boolean
         default: false
+  # Push on this PR branch (workflow_dispatch needs the file on default branch).
+  push:
+    branches: [main, cursor/radar-road-geometry-api-7005]
+    paths:
+      - ".github/workflows/radars-geocode.yml"
+      - "backend/scripts/ingest/sources/radar-geocode.mjs"
+      - "backend/scripts/ingest/lib/geocode.mjs"
+      - "backend/scripts/ingest/lib/radarCategory.mjs"
 
 permissions:
   contents: read
@@ -70,11 +78,15 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          GEOCODE_COUNTRY: ${{ inputs.country || 'all' }}
+          GEOCODE_COUNTRY: ${{ inputs.country || 'FR' }}
           GEOCODE_FORCE: ${{ inputs.force == true && '1' || '0' }}
         run: |
           FLAG=--remote
           if [ "${{ inputs.target || 'remote' }}" = "local" ]; then
             FLAG=--local
+          fi
+          # Push runs default to FR (BAN miss retry); dispatch/call can override.
+          if [ -z "${{ inputs.country }}" ] && [ "${{ github.event_name }}" = "push" ]; then
+            export GEOCODE_COUNTRY=FR
           fi
           node scripts/ingest/run.mjs --source=radar-geocode $FLAG
