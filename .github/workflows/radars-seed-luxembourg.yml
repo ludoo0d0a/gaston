@@ -80,3 +80,46 @@ jobs:
           path: backend/.cache/dumps/luxembourg-radars/
           if-no-files-found: ignore
           retention-days: 14
+
+  # Geofabrik europe/luxembourg is small enough for the same push; approaches
+  # need the zones above (and FR border radars) so this job runs after seed.
+  approaches-osm:
+    needs: seed
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install Node deps
+        run: npm ci
+      - name: Install osmium-tool
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osmium-tool
+          osmium --version
+      - name: OSM approaches (luxembourg)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RADAR_REGION: luxembourg
+          OSM_FIXTURE: "0"
+        run: |
+          FLAG=--remote
+          if [ "${{ github.event_name }}" != "push" ] && [ "${{ inputs.target }}" = "local" ]; then
+            FLAG=--local
+          fi
+          node scripts/ingest/run.mjs --source=radar-approaches-osm $FLAG
+      - name: Upload approaches dump
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: radar-approaches-osm-luxembourg
+          path: backend/.cache/dumps/radar-approaches-osm/
+          if-no-files-found: ignore
+          retention-days: 14
