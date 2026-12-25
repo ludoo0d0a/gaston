@@ -47,9 +47,26 @@ RADAR_REGION=lorraine npm run ingest -- --source=radar-approaches-osm --local
 
 France entière (~5 Go) : hors scope runner GitHub standard — préférer régions ou runner self-hosted + streaming pyosmium.
 
+## Zone de danger = corridor route (pas un disque)
+
+La zone d’alerte suit la **géométrie d’approche** (polyligne amont vers le radar), tampon ±35 m (±40 m pour le matching GPS) :
+
+| Cas | Comportement |
+|-----|----------------|
+| Sur l’approche, cap vers le radar | Alerte |
+| Route parallèle / croisement / dessus-dessous | Pas d’alerte (distance à la polyligne) |
+| Sens opposé (radar uni, ex. 51515) | Pas d’alerte |
+| Double sens (ex. 51514) | Les deux approches alertent |
+| Virage / bruit GPS / cap ±12° | Toujours alerte si dans le corridor |
+| Tourne avant le radar (cap ~90° hors axe) | Pas d’alerte |
+
+Implémentation app : `DangerZone.approachPaths` + `DangerZoneEvaluator.matchesAnyApproachPath` ; enrichissement via backend `/v1/radar-roads` (`direction=toward_radar`) puis Overpass. Carte web : `danger_corridors` (pas de disque si approches présentes).
+
+**Caveat :** si le sens d’enforcement est inconnu (`monitoredBearingDegrees` null) et qu’une seule approche existe, le matching route suffit ; sans approches (API / Overpass vides) fallback secteur / cercle AFFTAC historique.
+
 ## Carte web (MapLibre)
 
-Front-end : [`website/radar-map/`](../website/radar-map/) — radars, VMA/type, zone de danger, approches amont (longueur + cap). **Ne pas** y mettre `APP_API_KEY`.
+Front-end : [`website/radar-map/`](../website/radar-map/) — radars, VMA/type, **corridor** amont (pas un disque), approches (longueur + cap). **Ne pas** y mettre `APP_API_KEY`.
 
 ### Production
 

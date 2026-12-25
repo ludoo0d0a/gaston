@@ -2,6 +2,7 @@
  * Read-only radar map payload for the public web front-end.
  * Joins zones (VMA, type) with radar_approaches. Does not use APP_API_KEY.
  */
+import { corridorsForApproaches, type DangerCorridor } from "./dangerCorridor";
 import { bboxAround, haversineKm } from "./geo";
 import { searchRadarRoads, type RadarRoadsResponse } from "./radarRoads";
 import { dangerRadiusMForVma } from "./webMapAuth";
@@ -17,11 +18,13 @@ export type PublicRadarMapResponse = {
     vma: number | null;
     kind: string | null;
     type: string | null;
-    /** Danger-zone radius (m) from VMA class — mirrors app DangerZoneDistances. */
+    /** Upstream corridor length (m) from VMA class — mirrors app DangerZoneDistances. */
     danger_radius_m: number;
     bidirectional: boolean;
   }>;
   approaches: RadarRoadsResponse["approaches"];
+  /** Road corridors (±35 m) along each approach — preferred over a disc for map display. */
+  danger_corridors: DangerCorridor[];
   meta: RadarRoadsResponse["meta"] & {
     auth: "public" | "web_key";
     danger_zone_note: string;
@@ -89,14 +92,17 @@ export async function searchPublicRadarMap(
     };
   });
 
+  const danger_corridors = corridorsForApproaches(roads.approaches);
+
   return {
     radars,
     approaches: roads.approaches,
+    danger_corridors,
     meta: {
       ...roads.meta,
       auth: env.WEB_MAP_API_KEY ? "web_key" : "public",
       danger_zone_note:
-        "danger_radius_m mirrors app ExtraUrban/Motorway/Urban corridor lengths from VMA",
+        "danger zone = road corridor along approaches (length from VMA class); not a disc",
     },
   };
 }

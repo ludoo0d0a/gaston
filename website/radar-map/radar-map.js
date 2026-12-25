@@ -208,6 +208,23 @@ function renderData(data) {
   const dangerFeatures = [];
   const approachFeatures = [];
 
+  const corridors = data.danger_corridors || [];
+  const radarsWithCorridor = new Set(corridors.map((c) => c.radar_id));
+
+  for (const c of corridors) {
+    if (!c.coordinates || c.coordinates.length < 4) continue;
+    dangerFeatures.push({
+      type: "Feature",
+      geometry: { type: "Polygon", coordinates: [c.coordinates] },
+      properties: {
+        id: c.radar_id,
+        approach_id: c.approach_id,
+        kind: "corridor",
+        half_width_m: c.half_width_m,
+      },
+    });
+  }
+
   for (const r of data.radars || []) {
     radarFeatures.push({
       type: "Feature",
@@ -220,14 +237,21 @@ function renderData(data) {
         danger_radius_m: r.danger_radius_m,
       },
     });
-    dangerFeatures.push({
-      type: "Feature",
-      geometry: {
-        type: "Polygon",
-        coordinates: [circlePolygon(r.lon, r.lat, r.danger_radius_m || 300)],
-      },
-      properties: { id: r.id, radius_m: r.danger_radius_m },
-    });
+    // Fallback disc only when no approach corridor exists for this radar.
+    if (!radarsWithCorridor.has(r.id)) {
+      dangerFeatures.push({
+        type: "Feature",
+        geometry: {
+          type: "Polygon",
+          coordinates: [circlePolygon(r.lon, r.lat, r.danger_radius_m || 300)],
+        },
+        properties: {
+          id: r.id,
+          radius_m: r.danger_radius_m,
+          kind: "disc_fallback",
+        },
+      });
+    }
   }
 
   const byRadar = new Map();
@@ -278,7 +302,7 @@ function renderData(data) {
     li.innerHTML = `
       <div class="id">${escapeHtml(r.id)}</div>
       <div class="title">VMA ${r.vma ?? "?"} · ${escapeHtml(r.type || r.kind || "radar")}</div>
-      <div class="meta">${r.lat.toFixed(5)}, ${r.lon.toFixed(5)} · zone ${r.danger_radius_m} m · ${dirLabel}</div>
+      <div class="meta">${r.lat.toFixed(5)}, ${r.lon.toFixed(5)} · corridor ${r.danger_radius_m} m · ${dirLabel}</div>
       <div class="approaches">${approaches
         .map(
           (a, i) =>
@@ -319,7 +343,7 @@ function focusRadar(id) {
     .setHTML(
       `<strong>${escapeHtml(r.id)}</strong>` +
         `<div>VMA ${r.vma ?? "?"} · type ${escapeHtml(r.type || "?")}</div>` +
-        `<div>Zone danger ${r.danger_radius_m} m` +
+        `<div>Corridor amont ${r.danger_radius_m} m` +
         (r.bidirectional ? " · double sens" : "") +
         `</div>${lines}`,
     )

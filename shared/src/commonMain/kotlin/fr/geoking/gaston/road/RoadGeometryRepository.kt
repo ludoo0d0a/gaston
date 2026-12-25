@@ -29,6 +29,10 @@ data class RoadPolyline(
     val provider: String? = null,
     /** Road ref (e.g. D400) when known. */
     val ref: String? = null,
+    /** Radar zone id when this polyline is a backend approach for that radar. */
+    val radarId: String? = null,
+    /** Approach bearing (deg) when from backend (`approach_bearing_deg`). */
+    val approachBearingDeg: Double? = null,
 )
 
 /**

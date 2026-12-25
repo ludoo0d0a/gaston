@@ -133,7 +133,11 @@ class DangerZoneRepository(
                 ?: return@withLock null
             cachedZones = cachedZones.map {
                 if (it.id == target.id) {
-                    it.copy(corridorRings = emptyList(), corridorIsSynthetic = false)
+                    it.copy(
+                        corridorRings = emptyList(),
+                        corridorIsSynthetic = false,
+                        approachPaths = emptyList(),
+                    )
                 } else {
                     it
                 }
@@ -203,16 +207,34 @@ class DangerZoneRepository(
 
         for (zone in pending) {
             val polylines = polylinesByClass[zone.roadClass].orEmpty()
-            val fromRoads = RadarRoadCorridorCalculator.corridorRings(
-                tipLat = zone.centerLatitude,
-                tipLon = zone.centerLongitude,
-                radiusMeters = zone.radiusMeters,
-                monitoredBearingDegrees = zone.monitoredBearingDegrees,
-                bidirectional = zone.monitoredBidirectional,
-                roads = polylines,
-                allowSynthetic = false,
-            )
-            val synthetic = fromRoads.isEmpty()
+            // Prefer backend approach centerlines for this radar (road corridor, not a disc).
+            val backendApproaches = polylines.filter {
+                it.direction == "toward_radar" &&
+                    it.points.size >= 2 &&
+                    (it.radarId == zone.id || tipNearZone(it, zone))
+            }
+            val approachPaths = if (backendApproaches.isNotEmpty()) {
+                backendApproaches.map { it.points }
+            } else {
+                emptyList()
+            }
+            val fromApproaches = if (approachPaths.isNotEmpty()) {
+                RadarRoadCorridorCalculator.corridorRingsFromApproachPaths(approachPaths)
+            } else {
+                emptyList()
+            }
+            val fromRoads = fromApproaches.ifEmpty {
+                RadarRoadCorridorCalculator.corridorRings(
+                    tipLat = zone.centerLatitude,
+                    tipLon = zone.centerLongitude,
+                    radiusMeters = zone.radiusMeters,
+                    monitoredBearingDegrees = zone.monitoredBearingDegrees,
+                    bidirectional = zone.monitoredBidirectional,
+                    roads = polylines,
+                    allowSynthetic = false,
+                )
+            }
+            val synthetic = fromApproaches.isEmpty() && fromRoads.isEmpty()
             val rings = fromRoads.ifEmpty {
                 RadarRoadCorridorCalculator.syntheticCorridorRings(
                     tipLat = zone.centerLatitude,
@@ -223,18 +245,45 @@ class DangerZoneRepository(
                 )
             }
             if (rings.isEmpty()) continue
+            // When backend approaches exist, also adopt bearing / bidi from them if unknown.
+            val enrichedZone = zone
+                .withRoadCorridor(rings, synthetic = synthetic, paths = approachPaths)
+                .let { z ->
+                    if (z.monitoredBearingDegrees != null || backendApproaches.isEmpty()) z
+                    else {
+                        val bearings = backendApproaches.mapNotNull { it.approachBearingDeg }
+                        when {
+                            bearings.size >= 2 -> z.copy(
+                                monitoredBearingDegrees = bearings[0],
+                                monitoredBidirectional = true,
+                                directionConfidence = DirectionConfidence.High,
+                            )
+                            bearings.size == 1 -> z.copy(
+                                monitoredBearingDegrees = bearings[0],
+                                monitoredBidirectional = false,
+                                directionConfidence = DirectionConfidence.High,
+                            )
+                            else -> z
+                        }
+                    }
+                }
             stateLock.withLock {
                 cachedZones = cachedZones.map {
-                    if (it.id == zone.id) it.withRoadCorridor(rings, synthetic = synthetic) else it
+                    if (it.id == zone.id) enrichedZone else it
                 }
-                // Only freeze enrichment once OSM road geometry is attached.
+                // Freeze once real road geometry (backend or OSM) is attached.
                 if (!synthetic) corridorAttemptedIds.add(zone.id)
             }
             corridorLog.i {
                 "zone ${zone.id}: rings=${rings.size} roads=${polylines.size} " +
-                    "class=${zone.roadClass} synthetic=$synthetic"
+                    "approaches=${approachPaths.size} class=${zone.roadClass} synthetic=$synthetic"
             }
         }
+    }
+
+    private fun tipNearZone(road: RoadPolyline, zone: DangerZone): Boolean {
+        val tip = road.points.lastOrNull() ?: return false
+        return haversineKm(tip.first, tip.second, zone.centerLatitude, zone.centerLongitude) * 1000.0 <= 120.0
     }
 
     private suspend fun collectRecords(

@@ -76,6 +76,8 @@ class BackendRoadGeometrySource(
                 direction = direction,
                 provider = provider,
                 ref = ref,
+                radarId = radarId,
+                approachBearingDeg = approachBearingDeg,
             )
         }
 
