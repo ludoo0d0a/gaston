@@ -79,6 +79,20 @@ body {
 }
 .controls button:hover { filter: brightness(1.05); }
 
+.dev-settings {
+  font-size: 0.85rem;
+}
+.dev-settings summary {
+  cursor: pointer;
+  color: var(--muted);
+  margin-bottom: 0.35rem;
+}
+.admin-link {
+  align-self: center;
+  font-size: 0.82rem;
+  color: var(--accent);
+}
+
 .layout {
   flex: 1;
   display: grid;

@@ -98,9 +98,15 @@ Push sur la branche PR déclenche le workflow **Radar map Pages** (Pages product
 
 #### Secret GHA dédié
 
-Les workflows radar (Pages / Access / DNS / ingest approaches / `france-radars`) utilisent **`CLOUDFLARE_RADAR_API_TOKEN`** (distinct de `CLOUDFLARE_API_TOKEN` marketing). Permissions attendues : Access Apps/Policies Edit, Zone `geoking.fr` DNS Edit, Pages/Workers/D1/R2 Edit.
+Les workflows radar (Pages / Access / DNS / approches OSM-Overture) et **Radars seed France** utilisent **`CLOUDFLARE_RADAR_API_TOKEN`** (distinct de `CLOUDFLARE_API_TOKEN` marketing). Permissions attendues : Access Apps/Policies Edit, Zone `geoking.fr` DNS Edit, Pages/Workers/D1/R2 Edit.
 
-Push sur la branche PR → workflow **Radar map Pages** : deploy Pages + attach domain + Access (`cloudflare_access.sh --yes`) + Worker/migrations + ingest remote `france-radars` + `radar-approaches-osm` (`fixture=false`). Overture : `workflow_dispatch` avec `ingest_overture=true` (une fois le workflow sur `main`, ou via le job sur cette branche).
+| Workflow | Fichier | Rôle |
+|----------|---------|------|
+| **Radars seed France** | `.github/workflows/radars-seed-france.yml` | Seul endroit pour `france-radars` (data.gouv → zones D1). `workflow_dispatch` input `target` = `remote` \| `local`. Push sur cette branche PR (chemins seed) avant merge. |
+| **Radar map Pages** | `radar-map-pages.yml` | Pages + Access + Worker. Approches OSM (`fixture=false`). Ne réingère plus les zones data.gouv. |
+| **Backend ingest** | `backend-ingest.yml` | Autres dumps (fuel, IRVE, …). `france-radars` n’y est plus. |
+
+Dispatch : `gh workflow run "Radars seed France" -f target=remote --ref cursor/radar-road-geometry-api-7005`. Overture : `workflow_dispatch` `ingest_overture=true` sur Radar map Pages (fichier sur `main`, ou push de cette branche).
 
 Vérifier en navigation privée : redirect → `scora.cloudflareaccess.com` → login Google → carte (hosts `gaston-radars.geoking.fr` **et** `*.gaston-radars.pages.dev`).
 

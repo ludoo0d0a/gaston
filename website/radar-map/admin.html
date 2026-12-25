@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gaston — Admin radars</title>
+  <meta name="robots" content="noindex">
+  <link rel="stylesheet" href="/radar-map.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <a href="/">Gaston</a>
+      <span class="sep">/</span>
+      <a href="/">Carte</a>
+      <span class="sep">/</span>
+      <strong>Admin données</strong>
+    </div>
+  </header>
+  <main class="panel" style="max-width: 46rem; margin: 0 auto;">
+    <h1>Imports radars</h1>
+    <p class="status" id="status">
+      Même Access que la carte. Les écritures exigent en plus l’identité
+      ludovic.valente@gmail.com. Le seed data.gouv est le workflow
+      <strong>Radars seed France</strong> (<code>radars-seed-france.yml</code>),
+      pas Backend ingest.
+    </p>
+    <form id="job">
+      <label>Jeu
+        <select name="provider">
+          <option value="france-radars">Radars France (data.gouv)</option>
+          <option value="osm">Approches OSM</option>
+          <option value="overture">Approches Overture</option>
+        </select>
+      </label>
+      <label>Cible D1
+        <select name="target">
+          <option value="remote">remote</option>
+          <option value="local">local</option>
+        </select>
+      </label>
+      <label>Région (approches)
+        <select name="region">
+          <option value="lorraine">lorraine</option>
+          <option value="alsace">alsace</option>
+          <option value="pays-de-la-loire">pays-de-la-loire</option>
+        </select>
+      </label>
+      <button type="submit">Lancer l’import</button>
+    </form>
+    <pre id="out" class="meta"></pre>
+  </main>
+  <script type="module">
+    const out = document.getElementById("out");
+    document.getElementById("job").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const body = Object.fromEntries(fd.entries());
+      out.textContent = "Envoi…";
+      const res = await fetch("/api/admin", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      out.textContent = await res.text();
+    });
+  </script>
+</body>
+</html>

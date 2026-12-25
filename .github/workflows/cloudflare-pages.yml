@@ -192,6 +192,6 @@ jobs:
             approaches="$(jq -r '.meta.count_approaches // 0' /tmp/radar.json)"
             echo "✓ API OK — radars=${count} approaches=${approaches}"
             if [[ "${count}" == "0" ]]; then
-              echo "⚠ Empty — run france-radars / radar-approaches-* ingest with fixture=false"
+              echo "⚠ Empty — run Radars seed France and radar-approaches-* (fixture=false)"
             fi
           fi

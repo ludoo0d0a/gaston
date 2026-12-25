@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   extractApproachesFromOsmXml,
+  extractApproachesFromHighwayGeoJson,
   sampleOsmFixtureXml,
 } from "./osmExtractApproaches.mjs";
+import { bearingDeltaDeg } from "./geoMath.mjs";
 import {
   extractApproachesFromOvertureRows,
   sampleOvertureRows,
@@ -23,6 +25,49 @@ describe("OSM extract", () => {
     assert.equal(a.name, "Avenue Foch");
     assert.ok(a.coordinates.length >= 2);
     assert.equal(a.attribution.includes("OpenStreetMap"), true);
+  });
+
+  it("chains GeoJSON ways that only share an endpoint coordinate (Audun 51515)", () => {
+    // North stub alone is bearing ~233° (wrong side). Shared endpoint must
+    // pull the long south leg: travel ~27° (NE), far point south of the radar.
+    const radar = { id: "fr_radar_51515", lat: 49.457781, lon: 5.961199, bidirectional: false };
+    const geojson = JSON.stringify({
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          properties: { id: "way/140099638", highway: "primary", ref: "D 16", name: "Route d'Aumetz" },
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [5.9629015, 49.4585828],
+              [5.9617576, 49.4580331],
+            ],
+          },
+        },
+        {
+          type: "Feature",
+          properties: { id: "way/364577078", highway: "primary", ref: "D 16", name: "Route d'Aumetz" },
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [5.9617576, 49.4580331],
+              [5.955, 49.45],
+              [5.9502687, 49.4431674],
+            ],
+          },
+        },
+      ],
+    });
+    const approaches = extractApproachesFromHighwayGeoJson(geojson, [radar], {
+      datasetVersion: "test",
+    });
+    assert.equal(approaches.length, 1);
+    const a = approaches[0];
+    assert.ok(bearingDeltaDeg(a.approach_bearing_deg, 27) < 40, `bearing ${a.approach_bearing_deg}`);
+    assert.ok(bearingDeltaDeg(a.approach_bearing_deg, 233) > 90);
+    assert.ok(a.coordinates[0][1] < radar.lat, "upstream end is south of the radar");
+    assert.ok(a.distance_m > 500, `distance ${a.distance_m}`);
   });
 });
 

@@ -1,0 +1,81 @@
+# Seed French fixed radars (data.gouv « liste des radars fixes ») into D1 zones.
+# Single place for source `france-radars` — not Backend ingest (fuel / other dumps).
+# Push on this PR branch runs it before merge (workflow_dispatch needs the file on the default branch).
+
+name: Radars seed France
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "D1 target"
+        required: true
+        default: "remote"
+        type: choice
+        options:
+          - remote
+          - local
+  workflow_call:
+    inputs:
+      target:
+        description: "D1 target (remote or local)"
+        required: false
+        type: string
+        default: "remote"
+  push:
+    branches: [main, cursor/radar-road-geometry-api-7005]
+    paths:
+      - ".github/workflows/radars-seed-france.yml"
+      - "backend/scripts/ingest/sources/france-radars.mjs"
+      - "backend/scripts/ingest/lib/dedupe.mjs"
+      - "backend/scripts/ingest/lib/d1.mjs"
+      - "backend/migrations/**"
+
+permissions:
+  contents: read
+
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Apply D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "workflow_call" ]; then
+            if [ "${{ inputs.target }}" = "local" ]; then
+              npx wrangler d1 migrations apply gaston-pois --local
+              exit 0
+            fi
+          fi
+          npx wrangler d1 migrations apply gaston-pois --remote
+      - name: Seed france-radars (data.gouv, upsert)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          FLAG=--remote
+          if [ "${{ github.event_name }}" != "push" ] && [ "${{ inputs.target }}" = "local" ]; then
+            FLAG=--local
+          fi
+          node scripts/ingest/run.mjs --source=france-radars $FLAG
+      - name: Upload CSV dump
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: france-radars-dump
+          path: backend/.cache/dumps/france-radars/
+          if-no-files-found: ignore
+          retention-days: 14

@@ -197,7 +197,7 @@ async function loadMap(ev) {
   let msg = `${nR} radar(s), ${nA} approche(s) — auth=${data.meta?.auth ?? "?"}`;
   if (nR === 0) {
     msg +=
-      " — base vide (lancer ingest france-radars / radar-approaches-* avec fixture=false)";
+      " — base vide (workflow Radars seed France + radar-approaches-*, fixture=false)";
   }
   setStatus(msg);
   ATTR.textContent = (data.meta?.attribution || []).join(" · ");
@@ -375,6 +375,11 @@ const isLocalHost =
 if (!params.has("api") && isLocalHost) {
   FORM.apiBase.value = "http://127.0.0.1:8787";
 }
+
+// Dev controls (API URL, clé web, Charger) : localhost ou ?dev=1.
+const devOn = params.get("dev") === "1" || isLocalHost;
+const devBox = document.getElementById("devSettings");
+if (devBox && !devOn) devBox.hidden = true;
 
 // Auto-load when opened with coords (or always on hosted site).
 if (params.has("lat") || !isLocalHost) {

@@ -112,7 +112,8 @@ npm run ingest -- --source=open-toll-data --remote
 | `dotnl` | pois | NL IRVE — **1 row/station** (Free write budget) |
 | `gireve` / `qualicharge` / `merged-irve` | pois | FR IRVE |
 | `minetur` / `mimit` | pois | ES / IT fuel |
-| `france-radars` / `luxembourg-radars` | zones | AAC |
+| `france-radars` | zones | AAC data.gouv — workflow **Radars seed France** only (not Backend ingest) |
+| `luxembourg-radars` | zones | AAC |
 | `radar-approaches-osm` | radar_approaches | Geofabrik region → upstream roads (see [`docs/radar-approaches.md`](../docs/radar-approaches.md)) |
 | `radar-approaches-overture` | radar_approaches | Overture GeoParquet via DuckDB bbox |
 | `open-toll-data` | R2 only | Merges `toll_price_*.json` → `toll/open_toll_data.json` |
@@ -132,4 +133,5 @@ npm run ingest -- --source=dotnl --remote          # upsert (~75k writes)
 npm run ingest -- --source=dotnl --remote --replace # avoid on Free
 ```
 
-GHA schedule `0 3 * * *`: `luxembourg-radars` + `fuel-history` remote.
+GHA schedule `0 3 * * *` (Backend ingest): `luxembourg-radars` + `fuel-history` remote.
+French fixed radars: workflow **Radars seed France** (`.github/workflows/radars-seed-france.yml`).

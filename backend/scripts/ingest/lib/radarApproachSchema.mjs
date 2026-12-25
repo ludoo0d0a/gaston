@@ -151,6 +151,16 @@ export function buildApproach(input) {
     dataset_version: input.dataset_version ?? null,
     attribution,
     updated_at: updatedAt,
+    provenance: Array.isArray(input.provenance)
+      ? input.provenance
+      : [
+          {
+            provider,
+            external_id: featureId,
+            dataset_version: input.dataset_version ?? null,
+            imported_at: updatedAt,
+          },
+        ],
   };
 }
 
@@ -176,6 +186,7 @@ export function approachToSqlRow(approach) {
     dataset_version: approach.dataset_version,
     attribution: approach.attribution,
     updated_at: approach.updated_at,
+    provenance_json: JSON.stringify(approach.provenance || []),
   };
 }
 
@@ -199,6 +210,7 @@ export const APPROACH_COLUMNS = [
   "dataset_version",
   "attribution",
   "updated_at",
+  "provenance_json",
 ];
 
 /** Upstream corridor length (m) by road class — mirrors app DangerZoneDistances order of magnitude. */

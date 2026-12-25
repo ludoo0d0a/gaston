@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { encodeGeohash } from "./geohash.mjs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -98,6 +99,21 @@ ON CONFLICT(source) DO UPDATE SET
   return { written, deleteWrites, mode };
 }
 
+export function runSql(sql, local) {
+  const file = join(CACHE_SQL, `adhoc_${Date.now()}_${Math.random().toString(16).slice(2)}.sql`);
+  mkdirSync(CACHE_SQL, { recursive: true });
+  writeFileSync(file, sql, "utf8");
+  try {
+    runWranglerSqlFile(file, local);
+  } finally {
+    try {
+      rmSync(file);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 function runWranglerSqlFile(file, local) {
   const args = [
     "wrangler",
@@ -164,6 +180,10 @@ export function zoneSqlCells(zone) {
     vma: sqlNum(zone.vma),
     props_json: sqlString(JSON.stringify(zone.props ?? {})),
     updated_at: sqlString(zone.updated_at),
+    cell:
+      Number.isFinite(Number(zone.lat)) && Number.isFinite(Number(zone.lon))
+        ? sqlString(encodeGeohash(Number(zone.lat), Number(zone.lon), 5))
+        : "NULL",
   };
 }
 
@@ -177,6 +197,7 @@ export const ZONE_COLUMNS = [
   "vma",
   "props_json",
   "updated_at",
+  "cell",
 ];
 
 export function approachSqlCells(row) {
@@ -200,6 +221,7 @@ export function approachSqlCells(row) {
     dataset_version: sqlString(row.dataset_version),
     attribution: sqlString(row.attribution),
     updated_at: sqlString(row.updated_at),
+    provenance_json: sqlString(row.provenance_json || "[]"),
   };
 }
 
@@ -223,4 +245,5 @@ export const APPROACH_SQL_COLUMNS = [
   "dataset_version",
   "attribution",
   "updated_at",
+  "provenance_json",
 ];

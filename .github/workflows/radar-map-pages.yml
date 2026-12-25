@@ -28,7 +28,7 @@ on:
         type: boolean
         default: true
       ingest_remote:
-        description: "Remote D1: france-radars + OSM approaches (fixture=false)"
+        description: "Remote D1: OSM approaches (fixture=false). France zones: workflow Radars seed France"
         required: true
         type: boolean
         default: true
@@ -213,7 +213,8 @@ jobs:
           fi
 
   ingest-remote:
-    # Real France radars + OSM approaches into remote D1 (fixture=false).
+    # OSM approaches into remote D1 (fixture=false).
+    # data.gouv zones are seeded only by "Radars seed France" (radars-seed-france.yml).
     # Runs on feature-branch push and on workflow_dispatch when ingest_remote=true.
     if: ${{ github.event_name == 'push' || inputs.ingest_remote }}
     needs: [deploy-api]
@@ -237,10 +238,6 @@ jobs:
           osmium --version
       - name: Apply D1 migrations (remote)
         run: npx wrangler d1 migrations apply gaston-pois --remote
-      - name: Ingest france-radars (fixture=false)
-        env:
-          OSM_FIXTURE: "0"
-        run: node scripts/ingest/run.mjs --source=france-radars --remote
       - name: Ingest OSM approaches Lorraine (fixture=false)
         env:
           RADAR_REGION: lorraine
@@ -259,7 +256,7 @@ jobs:
           approaches="$(jq -r '.meta.count_approaches // 0' /tmp/radar.json)"
           echo "radars=${radars} approaches=${approaches}"
           if [[ "${radars}" == "0" ]]; then
-            echo "::error::No radars after france-radars ingest"
+            echo "::error::No radars in this bbox — check OSM approaches and Radars seed France"
             exit 1
           fi
           if [[ "${approaches}" == "0" ]]; then
@@ -270,9 +267,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: radar-remote-ingest-ndjson
-          path: |
-            backend/.cache/dumps/france-radars/
-            backend/.cache/dumps/radar-approaches-osm/
+          path: backend/.cache/dumps/radar-approaches-osm/
           if-no-files-found: ignore
           retention-days: 14
 

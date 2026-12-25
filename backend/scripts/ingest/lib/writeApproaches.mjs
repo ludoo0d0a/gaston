@@ -8,8 +8,11 @@ import {
   APPROACH_SQL_COLUMNS,
   approachSqlCells,
   replaceSourceRows,
+  runSql,
+  sqlString,
 } from "./d1.mjs";
 import { approachToSqlRow } from "./radarApproachSchema.mjs";
+import { dedupeApproaches } from "./dedupe.mjs";
 import { uploadRawToR2, saveRawDump } from "./cache.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -30,7 +33,8 @@ export function persistApproaches(approaches, {
   replace = true,
   uploadR2 = true,
 }) {
-  const nd = writeApproachesNdjson(approaches, { provider });
+  const deduped = dedupeApproaches(approaches);
+  const nd = writeApproachesNdjson(deduped, { provider });
   if (uploadR2) {
     try {
       uploadRawToR2(nd.dumpId, nd.fileName, nd.abs, { local });
@@ -39,7 +43,18 @@ export function persistApproaches(approaches, {
     }
   }
 
-  const sqlRows = approaches.map((a) => approachSqlCells(approachToSqlRow(a)));
+  const radarIds = [...new Set(deduped.map((a) => a.radar_id).filter(Boolean))];
+  if (replace && radarIds.length) {
+    // Drop previous legs for these radars (including the old wrong-direction ids)
+    // then upsert the canonical rows. Other regions are left untouched.
+    const inList = radarIds.map((id) => sqlString(id)).join(", ");
+    runSql(
+      `DELETE FROM radar_approaches WHERE radar_id IN (${inList});`,
+      local,
+    );
+  }
+
+  const sqlRows = deduped.map((a) => approachSqlCells(approachToSqlRow(a)));
   const written = replaceSourceRows({
     table: "radar_approaches",
     source: provider,
@@ -48,12 +63,12 @@ export function persistApproaches(approaches, {
     rows: sqlRows,
     local,
     batchSize: 25,
-    mode: replace ? "replace" : "upsert",
+    mode: "upsert",
   });
 
   return {
     provider,
-    rows: approaches.length,
+    rows: deduped.length,
     ndjson_bytes: nd.bytes,
     ...written,
   };

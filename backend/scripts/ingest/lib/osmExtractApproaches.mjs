@@ -315,16 +315,38 @@ export function pbfToHighwayGeoJson(pbfPath, outPath) {
   return { ok: true };
 }
 
+/**
+ * GeoJSON from osmium has no shared node ids. Endpoints that land on the same
+ * coordinate must share an id, otherwise chaining stops at the first way and a
+ * unidirectional radar keeps only the short downstream stub (opposite the
+ * real approach — Audun 51515 was bearing ~233° instead of ~27°).
+ */
+function endpointNodeId(endpointIds, coord) {
+  const key = `${Number(coord[0]).toFixed(5)},${Number(coord[1]).toFixed(5)}`;
+  let id = endpointIds.get(key);
+  if (!id) {
+    id = `e${endpointIds.size + 1}`;
+    endpointIds.set(key, id);
+  }
+  return id;
+}
+
 export function waysFromHighwayGeoJson(geojsonText) {
   const fc = JSON.parse(geojsonText);
   const ways = [];
+  const endpointIds = new Map();
+  let interior = 0;
   for (const f of fc.features || []) {
     if (!f.geometry || f.geometry.type !== "LineString") continue;
     const props = f.properties || {};
     const id = String(props.id || props["@id"] || props.osm_id || ways.length);
     const coords = f.geometry.coordinates;
-    // Synthetic nds so chaining still works within a single way
-    const nds = coords.map((_, i) => `${id}:${i}`);
+    if (!Array.isArray(coords) || coords.length < 2) continue;
+    const nds = coords.map((c, i) => {
+      if (i === 0 || i === coords.length - 1) return endpointNodeId(endpointIds, c);
+      interior += 1;
+      return `i${interior}`;
+    });
     ways.push({
       id: id.replace(/^way\//, ""),
       tags: {
@@ -339,6 +361,19 @@ export function waysFromHighwayGeoJson(geojsonText) {
     });
   }
   return ways;
+}
+
+export function extractApproachesFromHighwayGeoJson(
+  geojsonText,
+  radars,
+  { datasetVersion = null } = {},
+) {
+  const ways = waysFromHighwayGeoJson(geojsonText);
+  return matchWaysToRadars(ways, radars, {
+    provider: PROVIDERS.OSM,
+    datasetVersion: datasetVersion || "geojson",
+    featureIdOf: (chain) => `way/${chain.wayIds[0]}+${chain.wayIds.length}`,
+  });
 }
 
 export function extractApproachesFromPbf(pbfPath, radars, { datasetVersion = null } = {}) {

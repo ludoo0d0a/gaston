@@ -19,31 +19,35 @@
       <span class="sep">/</span>
       <strong>Carte radars</strong>
     </div>
-    <form class="controls" id="controls">
-      <label>API
-        <input name="apiBase" type="text" value="" placeholder="(proxy /api)" spellcheck="false" title="Vide = proxy same-origin /api/radar-map · local: http://127.0.0.1:8787">
-      </label>
-      <label>Clé web <span class="hint">(optionnelle)</span>
-        <input name="webKey" type="password" placeholder="WEB_MAP_API_KEY" autocomplete="off">
-      </label>
-      <label>Lat
-        <input name="lat" type="number" step="any" value="49.45">
-      </label>
-      <label>Lon
-        <input name="lon" type="number" step="any" value="5.955">
-      </label>
-      <label>Rayon km
-        <input name="radius" type="number" step="any" min="1" max="100" value="8">
-      </label>
-      <label>Provider
-        <select name="provider">
-          <option value="">tous</option>
-          <option value="osm">osm</option>
-          <option value="overture">overture</option>
-        </select>
-      </label>
-      <button type="submit">Charger</button>
-    </form>
+    <details class="dev-settings" id="devSettings">
+      <summary>Paramètres développeur</summary>
+      <form class="controls" id="controls">
+        <label title="URL du Worker. Vide : le site appelle le proxy same-origin /api/radar-map (production, derrière Access). Une URL (ex. http://127.0.0.1:8787) interroge le Worker directement, sans ce proxy.">API
+          <input name="apiBase" type="text" value="" placeholder="(proxy /api)" spellcheck="false">
+        </label>
+        <label title="Secret optionnel WEB_MAP_API_KEY, envoyé en Bearer si l’API publique est verrouillée. Ce n’est pas la clé de l’app mobile. En production le proxy Pages peut l’injecter côté serveur : le navigateur n’en a pas besoin.">Clé web <span class="hint">(optionnelle)</span>
+          <input name="webKey" type="password" placeholder="WEB_MAP_API_KEY" autocomplete="off">
+        </label>
+        <label title="Latitude du centrage manuel.">Lat
+          <input name="lat" type="number" step="any" value="49.45">
+        </label>
+        <label title="Longitude du centrage manuel.">Lon
+          <input name="lon" type="number" step="any" value="5.955">
+        </label>
+        <label title="Rayon de recherche en km autour du point, utilisé seulement par ce bouton. En usage normal la carte charge le cadre visible.">Rayon km
+          <input name="radius" type="number" step="any" min="1" max="100" value="8">
+        </label>
+        <label title="Filtre le fournisseur d’approches (OSM ou Overture). Vide : les deux.">Provider
+          <select name="provider">
+            <option value="">tous</option>
+            <option value="osm">osm</option>
+            <option value="overture">overture</option>
+          </select>
+        </label>
+        <button type="submit" title="Centre la carte sur lat/lon et recharge ce rayon. Inutile en usage normal : déplacer ou zoomer recharge déjà le cadre.">Charger</button>
+      </form>
+    </details>
+    <a class="admin-link" href="/admin.html">Admin données</a>
   </header>
 
   <main class="layout">
