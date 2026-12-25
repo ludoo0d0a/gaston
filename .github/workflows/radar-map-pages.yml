@@ -27,10 +27,12 @@ on:
         type: boolean
         default: true
   push:
-    branches: [main]
+    # Feature-branch push deploys without merge (workflow_dispatch needs the file on default branch).
+    branches: [main, cursor/radar-road-geometry-api-7005]
     paths:
       - "website/radar-map/**"
       - "scripts/radar-map/**"
+      - "backend/**"
       - ".github/workflows/radar-map-pages.yml"
 
 permissions:
@@ -60,7 +62,7 @@ jobs:
           command: pages deploy website/radar-map --project-name=gaston-radars --commit-dirty=true
 
       - name: Attach custom domain
-        if: ${{ github.event_name == 'push' || inputs.attach_domain }}
+        if: ${{ github.event_name == 'push' || inputs.attach_domain != false }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -69,7 +71,7 @@ jobs:
           ./scripts/radar-map/attach_custom_domain.sh
 
       - name: Configure Cloudflare Access
-        if: ${{ github.event_name == 'push' || inputs.configure_access }}
+        if: ${{ github.event_name == 'push' || inputs.configure_access != false }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -105,7 +107,9 @@ jobs:
           esac
 
   deploy-api:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_api }}
+    # On feature-branch push: always deploy API so /v1/public/radar-map exists without merging.
+    # On workflow_dispatch: respect the deploy_api input.
+    if: ${{ github.event_name == 'push' || inputs.deploy_api }}
     runs-on: ubuntu-latest
     defaults:
       run:
