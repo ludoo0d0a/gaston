@@ -473,6 +473,8 @@ function renderData(data) {
     const approaches = byRadar.get(r.id) || [];
     const li = document.createElement("li");
     li.dataset.id = r.id;
+    li.dataset.lat = String(r.lat);
+    li.dataset.lon = String(r.lon);
     if (selectedId === r.id) li.classList.add("active");
     const props = r.props || {};
     const cat = r.category || {};
@@ -501,15 +503,24 @@ function renderData(data) {
     const typeLabel = cat.label || r.type || r.kind || "radar";
     const vma = r.vma ?? props.vma ?? "?";
     const color = cat.color || "#c62828";
+    const editHref =
+      `/radar-edit.html?id=${encodeURIComponent(r.id)}` +
+      `&lat=${encodeURIComponent(String(r.lat))}` +
+      `&lon=${encodeURIComponent(String(r.lon))}`;
+    const editLink = window.__gastonIsAdmin
+      ? `<a class="row-edit" href="${escapeHtml(editHref)}" title="Modifier">✎</a>`
+      : "";
     li.innerHTML = `
       <span class="vma-badge" title="VMA" style="--cat-color:${escapeHtml(color)}">${escapeHtml(String(vma))}</span>
       <div class="row-main">
         <div class="row-title"><i class="cat-dot" style="background:${escapeHtml(color)}"></i>${escapeHtml(typeLabel)}${road ? ` · ${escapeHtml(String(road))}` : ""}</div>
         <div class="row-meta">${escapeHtml(String(place))}${place && dirLabel ? " · " : ""}${escapeHtml(String(dirLabel))}</div>
       </div>
+      ${editLink}
       <span class="row-dist">${escapeHtml(distLabel)}</span>
     `;
-    li.addEventListener("click", () => {
+    li.addEventListener("click", (ev) => {
+      if (ev.target.closest("a.row-edit")) return;
       if (SHEET && window.matchMedia("(max-width: 899px)").matches) {
         setSheetState("half");
       }
@@ -713,17 +724,12 @@ function focusRadar(id, { fly = true } = {}) {
     [r.address?.housenumber, r.address?.street, r.address?.postcode, r.address?.city]
       .filter(Boolean)
       .join(" ");
-  const adminForm = window.__gastonIsAdmin
-    ? `<div class="pop-block pop-admin">` +
-      `<em>Override admin</em>` +
-      `<label class="pop-admin-row"><span>Double sens</span>` +
-      `<select id="popOvBidir"><option value="unset">source</option>` +
-      `<option value="true"${r.bidirectional ? " selected" : ""}>oui</option>` +
-      `<option value="false"${!r.bidirectional ? " selected" : ""}>non</option></select></label>` +
-      `<label class="pop-admin-row"><span>Note</span>` +
-      `<input id="popOvNote" type="text" value="${escapeHtml(props.manual_override?.note || "")}"></label>` +
-      `<button type="button" class="pop-clear" id="popOvSave">Sauver override</button>` +
-      `</div>`
+  const editHref =
+    `/radar-edit.html?id=${encodeURIComponent(r.id)}` +
+    `&lat=${encodeURIComponent(String(r.lat))}` +
+    `&lon=${encodeURIComponent(String(r.lon))}`;
+  const adminLink = window.__gastonIsAdmin
+    ? `<div class="pop-block pop-admin"><a class="pop-edit" href="${escapeHtml(editHref)}">Modifier</a></div>`
     : "";
   popup
     .setLngLat([r.lon, r.lat])
@@ -745,7 +751,7 @@ function focusRadar(id, { fly = true } = {}) {
         (provHtml
           ? `<div class="pop-block"><em>Provenance</em>${provHtml}</div>`
           : "") +
-        adminForm +
+        adminLink +
         (approachHtml || "<div>Pas d’approche en base</div>") +
         `<button type="button" class="pop-clear" id="popClear">Tout afficher</button>` +
         `</div>`,
@@ -755,35 +761,6 @@ function focusRadar(id, { fly = true } = {}) {
     document.getElementById("popClear")?.addEventListener("click", (ev) => {
       ev.preventDefault();
       clearSelection();
-    });
-    document.getElementById("popOvSave")?.addEventListener("click", async (ev) => {
-      ev.preventDefault();
-      const bidir = document.getElementById("popOvBidir")?.value;
-      const note = document.getElementById("popOvNote")?.value?.trim() || null;
-      const payload = {
-        action: "set-radar-override",
-        radar_id: r.id,
-        note,
-        disabled: false,
-      };
-      if (bidir === "true") payload.bidirectional = true;
-      else if (bidir === "false") payload.bidirectional = false;
-      else payload.bidirectional = null;
-      try {
-        const res = await fetch("/api/admin", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        const data = await res.json();
-        STATUS.textContent = data.ok
-          ? `Override ${r.id} enregistré`
-          : data.message || "Échec override";
-        if (data.ok) loadMap();
-      } catch (err) {
-        STATUS.textContent = String(err?.message || err);
-      }
     });
   });
 }
@@ -816,14 +793,35 @@ if (!params.has("api") && isLocalHost) {
 const devOn = params.get("dev") === "1" || isLocalHost;
 const devBox = document.getElementById("devSettings");
 if (devBox && !devOn) devBox.hidden = true;
-const mapDevNav = document.getElementById("mapDevNav");
-if (mapDevNav) mapDevNav.hidden = !devOn;
-
 window.__gastonIsAdmin = false;
+function injectAdminEditLinks() {
+  if (!window.__gastonIsAdmin || !LIST) return;
+  for (const li of LIST.querySelectorAll("li[data-id]")) {
+    if (li.querySelector("a.row-edit")) continue;
+    const id = li.dataset.id;
+    const lat = li.dataset.lat;
+    const lon = li.dataset.lon;
+    if (!id || lat == null || lon == null) continue;
+    const a = document.createElement("a");
+    a.className = "row-edit";
+    a.title = "Modifier";
+    a.textContent = "✎";
+    a.href =
+      `/radar-edit.html?id=${encodeURIComponent(id)}` +
+      `&lat=${encodeURIComponent(lat)}` +
+      `&lon=${encodeURIComponent(lon)}`;
+    const dist = li.querySelector(".row-dist");
+    if (dist) li.insertBefore(a, dist);
+    else li.appendChild(a);
+  }
+}
 void fetch("/api/admin", { credentials: "same-origin" })
   .then((r) => (r.ok ? r.json() : null))
   .then((data) => {
-    if (data?.is_admin) window.__gastonIsAdmin = true;
+    if (data?.is_admin) {
+      window.__gastonIsAdmin = true;
+      injectAdminEditLinks();
+    }
   })
   .catch(() => {});
 

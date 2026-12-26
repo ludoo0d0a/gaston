@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gaston — Modifier un radar</title>
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="light dark">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/radar-map.css">
+</head>
+<body class="admin-page">
+  <header class="bar admin-bar">
+    <div class="brand">
+      <a href="/">Gaston</a>
+      <span class="sep">/</span>
+      <a href="/">Carte</a>
+      <span class="sep">/</span>
+      <a href="/admin.html">Admin</a>
+      <span class="sep">/</span>
+      <strong>Modifier</strong>
+    </div>
+  </header>
+
+  <main class="admin-shell">
+    <header class="admin-hero">
+      <h1>Modifier un radar</h1>
+      <p class="m3-hint" id="radarMeta">Chargement…</p>
+    </header>
+
+    <section class="m3-card" id="editCard">
+      <div class="m3-field">
+        <label class="m3-label" for="ovRadarId">Radar id</label>
+        <input id="ovRadarId" class="m3-input" type="text" readonly autocomplete="off">
+      </div>
+      <div class="m3-field">
+        <label class="m3-label" for="ovBidir">Double sens</label>
+        <select id="ovBidir" class="m3-select">
+          <option value="unset">inchangé (source)</option>
+          <option value="true">oui</option>
+          <option value="false">non</option>
+        </select>
+      </div>
+      <div class="m3-field">
+        <label class="m3-label" for="ovDirection">Direction OSM</label>
+        <input id="ovDirection" class="m3-input" type="text" placeholder="ex. 45 ou NW (vide = inchangé)">
+      </div>
+      <div class="m3-opt-row">
+        <div class="m3-opt-text">
+          <span class="m3-opt-label">Désactivé</span>
+          <span class="m3-opt-hint">masqué carte + approches</span>
+        </div>
+        <label class="m3-switch">
+          <input type="checkbox" id="ovDisabled">
+          <span class="m3-switch-track" aria-hidden="true"></span>
+        </label>
+      </div>
+      <div class="m3-field">
+        <label class="m3-label" for="ovNote">Note</label>
+        <input id="ovNote" class="m3-input" type="text" placeholder="raison">
+      </div>
+      <div class="admin-dialog-actions">
+        <button type="button" class="m3-btn m3-btn-filled" id="btnSave">Enregistrer</button>
+        <button type="button" class="m3-btn m3-btn-tonal" id="btnDelete">Supprimer l’override</button>
+      </div>
+    </section>
+
+    <section class="m3-card">
+      <h2>Recalcul approches</h2>
+      <p class="m3-hint">Relance OSM pour ce radar seul (1 zone D1 + PBF régional). Bloqué si quota Free épuisé.</p>
+      <div class="m3-field">
+        <label class="m3-label" for="ovRegion">Région Geofabrik</label>
+        <input id="ovRegion" class="m3-input" type="text" placeholder="auto depuis lat/lon" autocomplete="off">
+      </div>
+      <button type="button" class="m3-btn m3-btn-tonal" id="btnRecompute">Recalculer les approches</button>
+    </section>
+
+    <section class="m3-card admin-result" id="resultCard" hidden>
+      <h2>Résultat</h2>
+      <p id="resultState" class="admin-result-state"></p>
+      <ul id="resultJobs" class="admin-job-list"></ul>
+      <pre id="resultRaw" class="admin-out" hidden></pre>
+    </section>
+
+    <nav class="admin-links">
+      <a href="/" id="backMap">Retour carte</a>
+      <a href="/admin.html">Admin</a>
+    </nav>
+  </main>
+
+  <script type="module" src="/radar-edit.js"></script>
+</body>
+</html>

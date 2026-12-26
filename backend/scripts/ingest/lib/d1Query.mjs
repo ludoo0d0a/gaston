@@ -47,8 +47,23 @@ function sqlBboxClause(bbox) {
   return ` AND lat BETWEEN ${minLat} AND ${maxLat} AND lon BETWEEN ${minLon} AND ${maxLon}`;
 }
 
+function sqlEscapeId(id) {
+  return `'${String(id).replace(/'/g, "''")}'`;
+}
+
+function sqlIdsClause(ids) {
+  const clean = [...new Set((ids || []).map((id) => String(id || "").trim()).filter(Boolean))];
+  if (clean.length === 0) return "";
+  return ` AND id IN (${clean.map(sqlEscapeId).join(",")})`;
+}
+
 /** Load radar zones that may need address enrichment. */
-export function loadRadarZonesForGeocode({ local = true, country = "all", bbox = null } = {}) {
+export function loadRadarZonesForGeocode({
+  local = true,
+  country = "all",
+  bbox = null,
+  ids = null,
+} = {}) {
   let sourceFilter = `source IN ('france-radars','luxembourg-radars','osm')`;
   if (country === "FR") {
     sourceFilter = `source = 'france-radars'`;
@@ -57,7 +72,7 @@ export function loadRadarZonesForGeocode({ local = true, country = "all", bbox =
   }
   const rows = queryD1(
     `SELECT id, source, kind, lat, lon, radius_m, vma, props_json, updated_at, cell
-     FROM zones WHERE ${sourceFilter}${sqlBboxClause(bbox)};`,
+     FROM zones WHERE ${sourceFilter}${sqlBboxClause(bbox)}${sqlIdsClause(ids)};`,
     { local },
   );
   return rows.map((r) => {
@@ -83,10 +98,15 @@ export function loadRadarZonesForGeocode({ local = true, country = "all", bbox =
 }
 
 /** Manual overrides (separate table — never wiped by zone re-import). */
-export function loadRadarOverrides({ local = true } = {}) {
+export function loadRadarOverrides({ local = true, ids = null } = {}) {
+  const idClause = (() => {
+    const clean = [...new Set((ids || []).map((id) => String(id || "").trim()).filter(Boolean))];
+    if (clean.length === 0) return "";
+    return ` WHERE radar_id IN (${clean.map(sqlEscapeId).join(",")})`;
+  })();
   return queryD1(
     `SELECT radar_id, bidirectional, direction, disabled, author, note, updated_at
-     FROM radar_overrides`,
+     FROM radar_overrides${idClause}`,
     { local },
   );
 }

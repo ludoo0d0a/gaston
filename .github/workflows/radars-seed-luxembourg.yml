@@ -61,13 +61,23 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - name: Install
         run: npm ci
-      - name: Preflight D1 Free quota (abort seed if exhausted)
+      - name: Preflight D1 Free quota (soft-skip seed if exhausted)
         if: ${{ github.event_name == 'push' || inputs.target != 'local' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=100000 --min-writes-remaining=5000 --allow-missing
+        run: |
+          set +e
+          node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=100000 --min-writes-remaining=5000 --allow-missing
+          rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::warning::D1 Free quota too low — skipping seed until 00:00 UTC"
+            echo "skip_seed=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          exit "$rc"
       - name: Apply D1 migrations
+        if: ${{ env.skip_seed != '1' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

@@ -5,10 +5,12 @@
  * POST body:
  *   action: "reload-radars" | "recompute-corridors" | "complete-addresses"
  *         | "set-radar-override" | "delete-radar-override" | "get-radar-override"
+ *         | "recompute-radar-approaches"
  *   country: "<code>" | "all"
  *   reset: true → remise à zéro (seed --replace)
  *   Advanced (optional): target, overture
  *   Override fields: radar_id, bidirectional, direction, disabled, note
+ *   Single-radar recompute: radar_id, lat?, lon?, region?
  *
  * GET → countries registry + live counts + is_admin.
  */
@@ -18,6 +20,7 @@ import {
   getCountry,
   countriesForUi,
 } from "../_shared/countries.js";
+import { pickGeofabrikRegion } from "../_shared/geofabrikRegion.js";
 import {
   accessEmail,
   workerAdmin,
@@ -237,6 +240,85 @@ export async function onRequestPost(context) {
     return Response.json(saved, { status: saved.ok ? 200 : saved.status || 502 });
   }
 
+  if (action === "recompute-radar-approaches") {
+    const radarId = String(body.radar_id || "").trim();
+    if (!radarId) {
+      return Response.json(
+        { ok: false, error: "bad_radar_id", message: "radar_id requis" },
+        { status: 400 },
+      );
+    }
+    const region =
+      String(body.region || "").trim() ||
+      pickGeofabrikRegion(body.lat, body.lon, radarId);
+    if (!region) {
+      return Response.json(
+        {
+          ok: false,
+          error: "bad_region",
+          message: "region ou lat/lon requis pour choisir le PBF Geofabrik",
+        },
+        { status: 400 },
+      );
+    }
+    // Refuse dispatch while Free D1 is exhausted (no heavy reads until reset).
+    const quota = await workerAdmin(
+      context.env,
+      context.request,
+      "GET",
+      "/v1/admin/d1-quota",
+    );
+    const today = quota?.today;
+    const readsLeft =
+      (quota?.limits?.rows_read_day ?? 5_000_000) - (today?.rows_read ?? 0);
+    const writesLeft =
+      (quota?.limits?.rows_written_day ?? 100_000) - (today?.rows_written ?? 0);
+    if (
+      quota?.ok &&
+      (today?.state === "blocked" ||
+        today?.rows_read_pct >= 95 ||
+        today?.rows_written_pct >= 95 ||
+        readsLeft < 50_000 ||
+        writesLeft < 1_000)
+    ) {
+      return Response.json(
+        {
+          ok: false,
+          error: "d1_quota_blocked",
+          message:
+            "Quota D1 Free trop bas — recalcul reporté jusqu’à 00:00 UTC (reset).",
+          quota,
+          jobs: [],
+        },
+        { status: 429 },
+      );
+    }
+    const token = context.env.GITHUB_DISPATCH_TOKEN;
+    const target = body.target === "local" ? "local" : "remote";
+    const job = await dispatchWorkflow(
+      token,
+      "radar-approaches-osm.yml",
+      "Radar approaches (OSM)",
+      {
+        region,
+        target,
+        fixture: "false",
+        limit: "1",
+        radar_ids: radarId,
+      },
+    );
+    return Response.json(
+      {
+        ok: job.ok,
+        message: job.ok
+          ? `Approches OSM relancées pour ${radarId} (${region})`
+          : job.message || "Échec dispatch",
+        jobs: [job],
+      },
+      { status: job.ok ? 200 : job.status || 502 },
+    );
+  }
+
   const country = body.country || "FR";
   const countries = expandCountrySelection(country);
   if (!countries) {
@@ -328,7 +410,7 @@ export async function onRequestPost(context) {
       {
         error: "unknown_action",
         message:
-          "Actions : reload-radars | recompute-corridors | complete-addresses | set-radar-override | delete-radar-override | get-radar-override",
+          "Actions : reload-radars | recompute-corridors | complete-addresses | set-radar-override | delete-radar-override | get-radar-override | recompute-radar-approaches",
       },
       { status: 400 },
     );

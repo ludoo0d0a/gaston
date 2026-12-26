@@ -60,6 +60,11 @@ on:
         required: false
         default: ""
         type: string
+      radar_ids:
+        description: "Optional comma-separated radar ids (single-radar recompute)"
+        required: false
+        default: ""
+        type: string
   # workflow_dispatch only works once this file is on the default branch.
   # Until then, touch these trigger paths on the PR branch.
   push:
@@ -81,6 +86,7 @@ jobs:
       target: ${{ steps.set.outputs.target }}
       fixture: ${{ steps.set.outputs.fixture }}
       limit: ${{ steps.set.outputs.limit }}
+      radar_ids: ${{ steps.set.outputs.radar_ids }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -93,6 +99,7 @@ jobs:
             echo "target=remote" >> "$GITHUB_OUTPUT"
             echo "fixture=false" >> "$GITHUB_OUTPUT"
             echo "limit=" >> "$GITHUB_OUTPUT"
+            echo "radar_ids=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "${{ github.event_name }}" = "push" ]; then
@@ -131,12 +138,14 @@ jobs:
               echo "target=remote" >> "$GITHUB_OUTPUT"
               echo "fixture=false" >> "$GITHUB_OUTPUT"
               echo "limit=" >> "$GITHUB_OUTPUT"
+              echo "radar_ids=" >> "$GITHUB_OUTPUT"
               exit 1
             fi
             echo "regions=${REGIONS_JSON}" >> "$GITHUB_OUTPUT"
             echo "target=remote" >> "$GITHUB_OUTPUT"
             echo "fixture=false" >> "$GITHUB_OUTPUT"
             echo "limit=" >> "$GITHUB_OUTPUT"
+            echo "radar_ids=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           REGION="${{ inputs.region }}"
@@ -149,6 +158,7 @@ jobs:
           echo "target=${{ inputs.target }}" >> "$GITHUB_OUTPUT"
           echo "fixture=${{ inputs.fixture }}" >> "$GITHUB_OUTPUT"
           echo "limit=${{ inputs.limit }}" >> "$GITHUB_OUTPUT"
+          echo "radar_ids=${{ inputs.radar_ids }}" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -214,6 +224,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           RADAR_REGION: ${{ matrix.region }}
           RADAR_LIMIT: ${{ needs.plan.outputs.limit }}
+          RADAR_IDS: ${{ needs.plan.outputs.radar_ids }}
           OSM_FIXTURE: ${{ needs.plan.outputs.fixture == 'true' && '1' || '0' }}
         run: |
           FLAG=--remote

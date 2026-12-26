@@ -94,6 +94,10 @@ export async function ingest(options = {}) {
       : limitEnv
         ? Number(limitEnv)
         : null;
+  const radarIds =
+    options.ids != null
+      ? options.ids
+      : (process.env.RADAR_IDS || "").trim() || null;
   const fixture = options.fixture || process.env.OSM_FIXTURE === "1";
 
   const local = !process.argv.includes("--remote");
@@ -103,6 +107,7 @@ export async function ingest(options = {}) {
     dumpId: id,
     includeLuxembourg: true,
     local,
+    ids: radarIds,
   });
   console.log(
     JSON.stringify({
@@ -110,7 +115,9 @@ export async function ingest(options = {}) {
       region: regionName,
       count: radars.length,
       fixture,
+      ids: radarIds || undefined,
       // D1 rows read ≈ bbox zones + overrides (+ tiny migration bookkeeping).
+      // With RADAR_IDS: ≈ N zone PK reads (+ matching overrides), not the region scan.
       d1_read_estimate_zones: radars.length,
     }),
   );

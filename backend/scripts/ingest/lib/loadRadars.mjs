@@ -291,13 +291,48 @@ function radarFromZone(z) {
   };
 }
 
+function parseRadarIds(ids) {
+  if (ids == null) return null;
+  if (Array.isArray(ids)) {
+    const clean = [...new Set(ids.map((id) => String(id || "").trim()).filter(Boolean))];
+    return clean.length ? clean : null;
+  }
+  const clean = [
+    ...new Set(
+      String(ids)
+        .split(/[\s,]+/)
+        .map((id) => id.trim())
+        .filter(Boolean),
+    ),
+  ];
+  return clean.length ? clean : null;
+}
+
+function filterByIds(radars, ids) {
+  if (!ids) return radars;
+  const want = new Set(ids);
+  return radars.filter((r) => want.has(r.id));
+}
+
 /** Prefer seeded D1 zones (stable ids + addresses) when the table is populated. */
-export function loadRadarsFromD1({ bbox = null, limit = null, local = false } = {}) {
+export function loadRadarsFromD1({
+  bbox = null,
+  limit = null,
+  local = false,
+  ids = null,
+} = {}) {
+  const idList = parseRadarIds(ids);
   try {
-    const zones = loadRadarZonesForGeocode({ local, country: "all", bbox });
+    // When targeting specific ids, skip bbox/country scans (1–N primary-key reads).
+    const zones = loadRadarZonesForGeocode({
+      local,
+      country: "all",
+      bbox: idList ? null : bbox,
+      ids: idList,
+    });
     let overrides = [];
     try {
-      overrides = loadRadarOverrides({ local });
+      overrides = loadRadarOverrides({ local, ids: idList });
     } catch (err) {
       console.log(
         JSON.stringify({
@@ -308,7 +343,7 @@ export function loadRadarsFromD1({ bbox = null, limit = null, local = false } = 
     }
     const out = [];
     for (const z of zones) {
-      if (bbox && !inBbox(z.lat, z.lon, bbox)) continue;
+      if (!idList && bbox && !inBbox(z.lat, z.lon, bbox)) continue;
       out.push(radarFromZone(z));
     }
     const withOverrides = applyRadarOverrides(out, overrides);
@@ -338,21 +373,24 @@ export async function loadRadarsForRegion({
   dumpId = "radar-approaches",
   includeLuxembourg = true,
   local = false,
+  ids = null,
 } = {}) {
-  const fromD1 = loadRadarsFromD1({ bbox, limit: null, local });
+  const idList = parseRadarIds(ids);
+  const fromD1 = loadRadarsFromD1({ bbox, limit: null, local, ids: idList });
   if (fromD1.length > 0) {
     console.log(
       JSON.stringify({
         event: "radars_from_d1",
         count: fromD1.length,
         local,
+        ids: idList || undefined,
       }),
     );
     if (limit != null && Number.isFinite(limit)) return fromD1.slice(0, limit);
     return fromD1;
   }
 
-  const fr = await loadFranceRadars({ bbox, limit: null, dumpId });
+  const fr = filterByIds(await loadFranceRadars({ bbox, limit: null, dumpId }), idList);
   let lu = [];
   if (includeLuxembourg) {
     const overlapsLu =
@@ -362,7 +400,10 @@ export async function loadRadarsForRegion({
         bbox.maxLon >= LU_BBOX.minLon &&
         bbox.minLon <= LU_BBOX.maxLon);
     if (overlapsLu) {
-      lu = await loadLuxembourgRadars({ bbox, limit: null, dumpId });
+      lu = filterByIds(
+        await loadLuxembourgRadars({ bbox, limit: null, dumpId }),
+        idList,
+      );
     }
   }
   // Dedupe FR↔LU↔OSM-shaped zone objects then map back to approach radar shape.
