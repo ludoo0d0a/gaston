@@ -4,6 +4,9 @@
  * Selecting a radar isolates its corridor; Esc / map click / popup close restores.
  * Dev controls (API / clé / Charger) only on localhost or ?dev=1.
  */
+import { readResponseJson, responseErrorMessage } from "./lib/httpJson.js";
+import { getAnyTileNear, getTile, putTile } from "./lib/tileCache.js";
+
 const STATUS = document.getElementById("status");
 const LIST = document.getElementById("radarList");
 const ATTR = document.getElementById("attribution");
@@ -219,9 +222,10 @@ function viewportQuery() {
 
 function scheduleViewportFetch() {
   clearTimeout(debounceTimer);
+  // 450ms — reduce pan/zoom refetch storms against Free D1.
   debounceTimer = setTimeout(() => {
     void fetchRadars(viewportQuery(), { fly: false });
-  }, 280);
+  }, 450);
 }
 
 async function fetchRadars(query, { fly = false } = {}) {
@@ -229,33 +233,96 @@ async function fetchRadars(query, { fly = false } = {}) {
   abortCtrl = new AbortController();
   setStatus("Chargement…");
   const url = radarMapUrl(query.apiBase, query);
-  const headers = {};
+  const headers = { Accept: "application/json" };
   if (query.webKey) headers.Authorization = `Bearer ${query.webKey}`;
 
   let data;
+  let fromCache = false;
+  const versionHint =
+    lastData?.meta?.dataset_version ||
+    sessionStorage.getItem("gastonDatasetVersion") ||
+    "";
+  let responseEtag = "";
   try {
+    const cached = versionHint
+      ? await getTile(query.lat, query.lon, versionHint, query.provider || "")
+      : await getAnyTileNear(query.lat, query.lon, query.provider || "");
+    if (cached?.etag) headers["If-None-Match"] = cached.etag;
+    if (cached?.data?.radars) {
+      lastData = cached.data;
+      renderData(cached.data);
+      applySelectionState();
+      setStatus(`${cached.data.meta?.count_radars ?? 0} radar(s) · cache…`);
+    }
+
     const res = await fetch(url, {
       headers,
       credentials: "same-origin",
       signal: abortCtrl.signal,
       cache: "no-store",
     });
-    const text = await res.text();
-    data = JSON.parse(text);
-    if (!res.ok) {
+    responseEtag = res.headers.get("etag") || cached?.etag || "";
+    if (res.status === 304 && cached?.data) {
+      data = cached.data;
+      fromCache = true;
+    } else {
+      data = await readResponseJson(res);
+    }
+    if (!res.ok && res.status !== 304) {
+      const code =
+        typeof data?.error === "string"
+          ? data.error
+          : data?.error?.code || data?.code || "";
+      const msg = responseErrorMessage(data, `Erreur ${res.status}`);
+      const stale =
+        cached?.data ||
+        lastData ||
+        (await getAnyTileNear(query.lat, query.lon, query.provider || ""))
+          ?.data;
+      if (stale?.radars) {
+        lastData = stale;
+        renderData(stale);
+        applySelectionState();
+        setStatus(`données en cache — ${msg}`, true);
+        return;
+      }
       setStatus(
-        `Erreur ${res.status}: ${data?.error?.message || text.slice(0, 200)}`,
+        code === "d1_quota_exceeded" || /Quota D1|7500|row read/i.test(msg)
+          ? msg ||
+              "Quota D1 gratuit atteint — données de retour à 01:00 (Paris)"
+          : msg,
         true,
       );
       return;
     }
   } catch (e) {
     if (e?.name === "AbortError") return;
+    const stale =
+      lastData ||
+      (await getAnyTileNear(query.lat, query.lon, query.provider || ""))?.data;
+    if (stale?.radars) {
+      renderData(stale);
+      applySelectionState();
+      setStatus(`données en cache — ${e.message}`, true);
+      return;
+    }
     setStatus(`Réseau: ${e.message}`, true);
     return;
   }
 
   lastData = data;
+  const version = data.meta?.dataset_version || versionHint || "1";
+  if (data.meta?.dataset_version) {
+    sessionStorage.setItem("gastonDatasetVersion", data.meta.dataset_version);
+  }
+  void putTile(
+    query.lat,
+    query.lon,
+    version,
+    query.provider || "",
+    responseEtag,
+    data,
+  );
   renderData(data);
   applySelectionState();
   if (fly) {
@@ -273,6 +340,7 @@ async function fetchRadars(query, { fly = false } = {}) {
   const nR = data.meta?.count_radars ?? 0;
   const nA = data.meta?.count_approaches ?? 0;
   let msg = `${nR} radar(s), ${nA} approche(s)`;
+  if (fromCache) msg += " · données en cache";
   if (data.meta?.limited) {
     msg += ` — limités à ${data.meta.limit} / ${data.meta.total_candidates}`;
   }

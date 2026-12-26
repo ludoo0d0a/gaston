@@ -1,6 +1,8 @@
 /**
  * Manual radar overrides (D1 table radar_overrides).
  * Survives zone re-imports; applied when serving the public map and admin API.
+ * Dataset-version bump is done by the Worker route after write (keeps this
+ * module free of relative imports for node:test).
  */
 
 export type RadarOverride = {

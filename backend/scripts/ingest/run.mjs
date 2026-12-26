@@ -406,12 +406,19 @@ async function main() {
     );
   }
 
+  const { bumpDatasetVersion } = await import("./lib/bumpDatasetVersion.mjs");
   for (const sid of list) {
     await runOne(sid, {
       local: args.local,
       replace: args.replace,
       force: args.force,
     });
+    // Invalidate Worker / browser tile caches after radar-affecting sources.
+    if (
+      /radar|approach|geocode|france-radars|luxembourg-radars/i.test(sid)
+    ) {
+      bumpDatasetVersion({ local: args.local, reason: sid });
+    }
   }
 }
 

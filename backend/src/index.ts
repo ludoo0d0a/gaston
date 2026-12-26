@@ -1,9 +1,22 @@
 import { requireAccessAdmin } from "./accessAuth";
 import { jsonError, requireApiKey } from "./auth";
+import { bumpDatasetVersion, getDatasetVersion } from "./datasetVersion";
 import { getD1Quota } from "./d1Quota";
 import { fuelForecast, fuelHistory } from "./fuel";
-import { parseSearchParams } from "./geo";
+import { bboxAround, parseSearchParams } from "./geo";
+import { workerErrorResponse } from "./httpErrors";
 import { searchPois } from "./pois";
+import {
+  buildEtag,
+  cellsKeyForBbox,
+  etagMatches,
+  matchLastGoodByUrl,
+  matchTileCache,
+  notModifiedResponse,
+  putLastGoodByUrl,
+  putTileCache,
+  withCacheHeaders,
+} from "./publicMapCache";
 import { searchPublicRadarMap } from "./publicRadarMap";
 import {
   deleteOverride,
@@ -13,6 +26,7 @@ import {
 } from "./radarOverrides";
 import { requireWebMapAccess } from "./webMapAuth";
 import { searchRadarRoads } from "./radarRoads";
+import { getR2TileJson, putR2TileJson } from "./r2Tiles";
 import { estimateTollFromEnv } from "./toll";
 import { searchZones } from "./zones";
 
@@ -20,195 +34,322 @@ export default {
   async fetch(
     request: Request,
     env: Env,
-    _ctx: ExecutionContext,
+    ctx: ExecutionContext,
   ): Promise<Response> {
-    if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders() });
-    }
-
-    const url = new URL(request.url);
-
-    if (request.method === "GET" && url.pathname === "/health") {
-      return json({
-        ok: true,
-        service: "gaston-api",
-        phase: "we-fuel-toll-radar-roads",
-      });
-    }
-
-    // Public read-only map API — never accepts APP_API_KEY; optional WEB_MAP_API_KEY.
-    if (request.method === "GET" && url.pathname === "/v1/public/radar-map") {
-      const webAuth = requireWebMapAccess(request, env);
-      if (webAuth) return withCors(webAuth);
-      const parsed = parseSearchParams(url);
-      if ("error" in parsed) {
-        return withCors(jsonError(400, "bad_request", parsed.error));
+    try {
+      return await handleFetch(request, env, ctx);
+    } catch (err) {
+      const url = new URL(request.url);
+      if (
+        request.method === "GET" &&
+        (url.pathname === "/v1/public/radar-map" ||
+          url.pathname === "/v1/radar-roads")
+      ) {
+        const stale = await matchLastGoodByUrl(request);
+        if (stale) return withCors(stale);
       }
-      const provider =
-        url.searchParams.get("provider") || parsed.source || null;
-      const minLatRaw = url.searchParams.get("min_lat");
-      const maxLatRaw = url.searchParams.get("max_lat");
-      const minLonRaw = url.searchParams.get("min_lon");
-      const maxLonRaw = url.searchParams.get("max_lon");
-      const minLat = minLatRaw == null ? NaN : Number(minLatRaw);
-      const maxLat = maxLatRaw == null ? NaN : Number(maxLatRaw);
-      const minLon = minLonRaw == null ? NaN : Number(minLonRaw);
-      const maxLon = maxLonRaw == null ? NaN : Number(maxLonRaw);
-      const hasBbox =
-        minLatRaw != null &&
-        maxLatRaw != null &&
-        minLonRaw != null &&
-        maxLonRaw != null &&
-        Number.isFinite(minLat) &&
-        Number.isFinite(maxLat) &&
-        Number.isFinite(minLon) &&
-        Number.isFinite(maxLon);
-      const body = await searchPublicRadarMap(env, {
-        lat: parsed.lat,
-        lon: parsed.lon,
-        radiusKm: parsed.radiusKm,
-        minLat: hasBbox ? minLat : undefined,
-        maxLat: hasBbox ? maxLat : undefined,
-        minLon: hasBbox ? minLon : undefined,
-        maxLon: hasBbox ? maxLon : undefined,
-        provider,
-        limit: Math.min(200, parsed.limit),
-      });
-      return json(body);
+      return withCors(workerErrorResponse(err));
     }
-
-    // Admin (Access JWT + email allowlist). Not APP_API_KEY — that stays for the mobile app.
-    if (url.pathname.startsWith("/v1/admin/")) {
-      const access = await requireAccessAdmin(request, env);
-      if (access instanceof Response) return withCors(access);
-      return withCors(await handleAdmin(request, env, url, access.email));
-    }
-
-    const authError = requireApiKey(request, env);
-    if (authError) {
-      return withCors(authError);
-    }
-
-    if (request.method === "GET" && url.pathname === "/v1/pois") {
-      const parsed = parseSearchParams(url);
-      if ("error" in parsed) {
-        return withCors(jsonError(400, "bad_request", parsed.error));
-      }
-      const body = await searchPois(
-        env,
-        parsed.lat,
-        parsed.lon,
-        parsed.radiusKm,
-        parsed.source,
-        parsed.limit,
-      );
-      return geoJson(body);
-    }
-
-    if (request.method === "GET" && url.pathname === "/v1/zones") {
-      const parsed = parseSearchParams(url);
-      if ("error" in parsed) {
-        return withCors(jsonError(400, "bad_request", parsed.error));
-      }
-      const body = await searchZones(
-        env,
-        parsed.lat,
-        parsed.lon,
-        parsed.radiusKm,
-        parsed.source,
-        parsed.limit,
-      );
-      return geoJson(body);
-    }
-
-    if (request.method === "GET" && url.pathname === "/v1/radar-roads") {
-      const parsed = parseSearchParams(url);
-      if ("error" in parsed) {
-        return withCors(jsonError(400, "bad_request", parsed.error));
-      }
-      const provider =
-        url.searchParams.get("provider") || parsed.source || null;
-      const body = await searchRadarRoads(
-        env,
-        parsed.lat,
-        parsed.lon,
-        parsed.radiusKm,
-        provider,
-        parsed.limit,
-      );
-      return json(body);
-    }
-
-    if (request.method === "GET" && url.pathname === "/v1/fuel/history") {
-      const country = (url.searchParams.get("country") || "FR").toUpperCase();
-      const fuel = url.searchParams.get("fuel") || "gazole";
-      const from = url.searchParams.get("from");
-      if (!/^[A-Z]{2}$/.test(country)) {
-        return withCors(jsonError(400, "bad_request", "country must be ISO-2"));
-      }
-      const body = await fuelHistory(env, country, fuel, from);
-      return json(body);
-    }
-
-    if (request.method === "GET" && url.pathname === "/v1/fuel/forecast") {
-      const country = (url.searchParams.get("country") || "FR").toUpperCase();
-      const fuel = url.searchParams.get("fuel") || "gazole";
-      if (!/^[A-Z]{2}$/.test(country)) {
-        return withCors(jsonError(400, "bad_request", "country must be ISO-2"));
-      }
-      const body = await fuelForecast(env, country, fuel);
-      return json(body);
-    }
-
-    if (request.method === "POST" && url.pathname === "/v1/toll/estimate") {
-      let body: unknown;
-      try {
-        body = await request.json();
-      } catch {
-        return withCors(jsonError(400, "bad_request", "invalid JSON body"));
-      }
-      const obj = body as {
-        points?: unknown;
-        vehicle_class?: unknown;
-      };
-      const pointsRaw = obj.points;
-      const vehicleClass = Number(obj.vehicle_class ?? 1);
-      if (!Array.isArray(pointsRaw) || pointsRaw.length < 2) {
-        return withCors(
-          jsonError(400, "bad_request", "points must be [[lat,lon], ...] with ≥2"),
-        );
-      }
-      const points: Array<[number, number]> = [];
-      for (const p of pointsRaw) {
-        if (!Array.isArray(p) || p.length < 2) {
-          return withCors(jsonError(400, "bad_request", "each point must be [lat,lon]"));
-        }
-        const lat = Number(p[0]);
-        const lon = Number(p[1]);
-        if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-          return withCors(jsonError(400, "bad_request", "lat/lon must be numbers"));
-        }
-        points.push([lat, lon]);
-      }
-      if (![1, 2, 3, 4, 5].includes(vehicleClass)) {
-        return withCors(
-          jsonError(400, "bad_request", "vehicle_class must be 1–5"),
-        );
-      }
-      const estimated = await estimateTollFromEnv(env, points, vehicleClass);
-      if (!estimated.ok) {
-        return withCors(
-          jsonError(estimated.status, estimated.code, estimated.message),
-        );
-      }
-      return json(estimated.result);
-    }
-
-    return withCors(
-      jsonError(404, "not_found", `No route for ${url.pathname}`),
-    );
   },
 } satisfies ExportedHandler<Env>;
+
+async function handleFetch(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders() });
+  }
+
+  const url = new URL(request.url);
+
+  if (request.method === "GET" && url.pathname === "/health") {
+    return json({
+      ok: true,
+      service: "gaston-api",
+      phase: "we-fuel-toll-radar-roads",
+    });
+  }
+
+  // Public read-only map API — never accepts APP_API_KEY; optional WEB_MAP_API_KEY.
+  if (request.method === "GET" && url.pathname === "/v1/public/radar-map") {
+    const webAuth = requireWebMapAccess(request, env);
+    if (webAuth) return withCors(webAuth);
+    const parsed = parseSearchParams(url);
+    if ("error" in parsed) {
+      return withCors(jsonError(400, "bad_request", parsed.error));
+    }
+    const provider =
+      url.searchParams.get("provider") || parsed.source || null;
+    const minLatRaw = url.searchParams.get("min_lat");
+    const maxLatRaw = url.searchParams.get("max_lat");
+    const minLonRaw = url.searchParams.get("min_lon");
+    const maxLonRaw = url.searchParams.get("max_lon");
+    const minLat = minLatRaw == null ? NaN : Number(minLatRaw);
+    const maxLat = maxLatRaw == null ? NaN : Number(maxLatRaw);
+    const minLon = minLonRaw == null ? NaN : Number(minLonRaw);
+    const maxLon = maxLonRaw == null ? NaN : Number(maxLonRaw);
+    const hasBbox =
+      minLatRaw != null &&
+      maxLatRaw != null &&
+      minLonRaw != null &&
+      maxLonRaw != null &&
+      Number.isFinite(minLat) &&
+      Number.isFinite(maxLat) &&
+      Number.isFinite(minLon) &&
+      Number.isFinite(maxLon);
+    const box = hasBbox
+      ? { minLat, maxLat, minLon, maxLon }
+      : bboxAround(parsed.lat, parsed.lon, Math.min(50, parsed.radiusKm || 15));
+    const limit = Math.min(200, parsed.limit);
+    const version = await getDatasetVersion(env);
+    const cellsKey = cellsKeyForBbox(
+      box.minLat,
+      box.maxLat,
+      box.minLon,
+      box.maxLon,
+    );
+    const extra = `p=${provider || ""}|lim=${limit}`;
+    const etag = buildEtag(version, "radar-map", cellsKey, extra);
+    if (etagMatches(request.headers.get("if-none-match"), etag)) {
+      return withCors(notModifiedResponse(etag, version));
+    }
+    const cached = await matchTileCache("radar-map", version, cellsKey, extra);
+    if (cached) return withCors(withCacheHeaders(cached, etag, version, "hit"));
+
+    const fromR2 = await getR2TileJson(env, "radar-map", version, cellsKey, extra);
+    if (fromR2) {
+      const r2Res = withCacheHeaders(
+        new Response(JSON.stringify(fromR2), {
+          status: 200,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "x-gaston-cache": "r2",
+          },
+        }),
+        etag,
+        version,
+        "hit",
+      );
+      ctx.waitUntil(putTileCache("radar-map", version, cellsKey, extra, r2Res.clone(), etag));
+      return withCors(r2Res);
+    }
+
+    const body = await searchPublicRadarMap(env, {
+      lat: parsed.lat,
+      lon: parsed.lon,
+      radiusKm: parsed.radiusKm,
+      minLat: hasBbox ? minLat : undefined,
+      maxLat: hasBbox ? maxLat : undefined,
+      minLon: hasBbox ? minLon : undefined,
+      maxLon: hasBbox ? maxLon : undefined,
+      provider,
+      limit,
+    });
+    body.meta.dataset_version = version;
+    const res = withCacheHeaders(json(body), etag, version, "miss");
+    ctx.waitUntil(
+      Promise.all([
+        putTileCache("radar-map", version, cellsKey, extra, res.clone(), etag),
+        putLastGoodByUrl(request, res.clone()),
+        putR2TileJson(env, "radar-map", version, cellsKey, extra, body),
+      ]),
+    );
+    return res;
+  }
+
+  // Admin (Access JWT + email allowlist). Not APP_API_KEY — that stays for the mobile app.
+  if (url.pathname.startsWith("/v1/admin/")) {
+    const access = await requireAccessAdmin(request, env);
+    if (access instanceof Response) return withCors(access);
+    return withCors(await handleAdmin(request, env, url, access.email));
+  }
+
+  const authError = requireApiKey(request, env);
+  if (authError) {
+    return withCors(authError);
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/pois") {
+    const parsed = parseSearchParams(url);
+    if ("error" in parsed) {
+      return withCors(jsonError(400, "bad_request", parsed.error));
+    }
+    const body = await searchPois(
+      env,
+      parsed.lat,
+      parsed.lon,
+      parsed.radiusKm,
+      parsed.source,
+      parsed.limit,
+    );
+    return geoJson(body);
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/zones") {
+    const parsed = parseSearchParams(url);
+    if ("error" in parsed) {
+      return withCors(jsonError(400, "bad_request", parsed.error));
+    }
+    const body = await searchZones(
+      env,
+      parsed.lat,
+      parsed.lon,
+      parsed.radiusKm,
+      parsed.source,
+      parsed.limit,
+    );
+    return geoJson(body);
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/radar-roads") {
+    const parsed = parseSearchParams(url);
+    if ("error" in parsed) {
+      return withCors(jsonError(400, "bad_request", parsed.error));
+    }
+    const provider =
+      url.searchParams.get("provider") || parsed.source || null;
+    const box = bboxAround(
+      parsed.lat,
+      parsed.lon,
+      Math.min(50, parsed.radiusKm || 15),
+    );
+    const version = await getDatasetVersion(env);
+    const cellsKey = cellsKeyForBbox(
+      box.minLat,
+      box.maxLat,
+      box.minLon,
+      box.maxLon,
+    );
+    const extra = `p=${provider || ""}|lim=${parsed.limit}`;
+    const etag = buildEtag(version, "radar-roads", cellsKey, extra);
+    if (etagMatches(request.headers.get("if-none-match"), etag)) {
+      return withCors(notModifiedResponse(etag, version));
+    }
+    const cached = await matchTileCache(
+      "radar-roads",
+      version,
+      cellsKey,
+      extra,
+    );
+    if (cached) return withCors(withCacheHeaders(cached, etag, version, "hit"));
+
+    const fromR2 = await getR2TileJson(
+      env,
+      "radar-roads",
+      version,
+      cellsKey,
+      extra,
+    );
+    if (fromR2) {
+      const r2Res = withCacheHeaders(
+        new Response(JSON.stringify(fromR2), {
+          status: 200,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "x-gaston-cache": "r2",
+          },
+        }),
+        etag,
+        version,
+        "hit",
+      );
+      ctx.waitUntil(
+        putTileCache("radar-roads", version, cellsKey, extra, r2Res.clone(), etag),
+      );
+      return withCors(r2Res);
+    }
+
+    const body = await searchRadarRoads(
+      env,
+      parsed.lat,
+      parsed.lon,
+      parsed.radiusKm,
+      provider,
+      parsed.limit,
+    );
+    body.meta.dataset_version = version;
+    const res = withCacheHeaders(json(body), etag, version, "miss");
+    ctx.waitUntil(
+      Promise.all([
+        putTileCache("radar-roads", version, cellsKey, extra, res.clone(), etag),
+        putLastGoodByUrl(request, res.clone()),
+        putR2TileJson(env, "radar-roads", version, cellsKey, extra, body),
+      ]),
+    );
+    return res;
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/fuel/history") {
+    const country = (url.searchParams.get("country") || "FR").toUpperCase();
+    const fuel = url.searchParams.get("fuel") || "gazole";
+    const from = url.searchParams.get("from");
+    if (!/^[A-Z]{2}$/.test(country)) {
+      return withCors(jsonError(400, "bad_request", "country must be ISO-2"));
+    }
+    const body = await fuelHistory(env, country, fuel, from);
+    return json(body);
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/fuel/forecast") {
+    const country = (url.searchParams.get("country") || "FR").toUpperCase();
+    const fuel = url.searchParams.get("fuel") || "gazole";
+    if (!/^[A-Z]{2}$/.test(country)) {
+      return withCors(jsonError(400, "bad_request", "country must be ISO-2"));
+    }
+    const body = await fuelForecast(env, country, fuel);
+    return json(body);
+  }
+
+  if (request.method === "POST" && url.pathname === "/v1/toll/estimate") {
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return withCors(jsonError(400, "bad_request", "invalid JSON body"));
+    }
+    const obj = body as {
+      points?: unknown;
+      vehicle_class?: unknown;
+    };
+    const pointsRaw = obj.points;
+    const vehicleClass = Number(obj.vehicle_class ?? 1);
+    if (!Array.isArray(pointsRaw) || pointsRaw.length < 2) {
+      return withCors(
+        jsonError(400, "bad_request", "points must be [[lat,lon], ...] with ≥2"),
+      );
+    }
+    const points: Array<[number, number]> = [];
+    for (const p of pointsRaw) {
+      if (!Array.isArray(p) || p.length < 2) {
+        return withCors(jsonError(400, "bad_request", "each point must be [lat,lon]"));
+      }
+      const lat = Number(p[0]);
+      const lon = Number(p[1]);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+        return withCors(jsonError(400, "bad_request", "lat/lon must be numbers"));
+      }
+      points.push([lat, lon]);
+    }
+    if (![1, 2, 3, 4, 5].includes(vehicleClass)) {
+      return withCors(
+        jsonError(400, "bad_request", "vehicle_class must be 1–5"),
+      );
+    }
+    const estimated = await estimateTollFromEnv(env, points, vehicleClass);
+    if (!estimated.ok) {
+      return withCors(
+        jsonError(estimated.status, estimated.code, estimated.message),
+      );
+    }
+    return json(estimated.result);
+  }
+
+  return withCors(
+    jsonError(404, "not_found", `No route for ${url.pathname}`),
+  );
+}
 
 async function handleAdmin(
   request: Request,
@@ -295,6 +436,7 @@ async function handleAdmin(
               ? null
               : String(obj.direction),
       });
+      await bumpDatasetVersion(env, "override");
       return jsonBare({ ok: true, override });
     } catch (err) {
       return jsonError(
@@ -314,6 +456,7 @@ async function handleAdmin(
       return jsonError(400, "bad_request", "radar_id required");
     }
     const deleted = await deleteOverride(env, radarId);
+    if (deleted) await bumpDatasetVersion(env, "override-delete");
     return jsonBare({ ok: true, deleted });
   }
 
@@ -359,7 +502,9 @@ function corsHeaders(): HeadersInit {
     "access-control-allow-origin": "*",
     "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
     "access-control-allow-headers":
-      "Authorization, Content-Type, Cf-Access-Jwt-Assertion",
+      "Authorization, Content-Type, Cf-Access-Jwt-Assertion, If-None-Match",
+    "access-control-expose-headers":
+      "ETag, Retry-After, X-Gaston-Cache, X-Gaston-Dataset-Version",
   };
 }
 

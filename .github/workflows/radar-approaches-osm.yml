@@ -124,8 +124,14 @@ jobs:
               fi
             fi
             if [ -z "$REGIONS_JSON" ]; then
-              # Default push trigger: full FR matrix
-              REGIONS_JSON="$FRANCE"
+              # Never default to the full FR matrix — that burned Free D1 reads/writes.
+              # Require an explicit trigger file (run-france-approaches / run-approaches-regions / LU).
+              echo "::error::No region trigger file matched — refusing full-France default"
+              echo 'regions=[]' >> "$GITHUB_OUTPUT"
+              echo "target=remote" >> "$GITHUB_OUTPUT"
+              echo "fixture=false" >> "$GITHUB_OUTPUT"
+              echo "limit=" >> "$GITHUB_OUTPUT"
+              exit 1
             fi
             echo "regions=${REGIONS_JSON}" >> "$GITHUB_OUTPUT"
             echo "target=remote" >> "$GITHUB_OUTPUT"
@@ -226,7 +232,8 @@ jobs:
 
   coverage:
     needs: [plan, ingest-osm]
-    # Skip on cron — JOIN/NOT EXISTS coverage burned Free daily row reads.
+    # Skip on cron — coverage COUNTs still scan approach/zone indexes.
+    # Also require D1 headroom so we never run this after a heavy matrix day.
     if: ${{ always() && github.event_name != 'schedule' && needs.plan.outputs.target == 'remote' && needs.plan.outputs.fixture != 'true' }}
     runs-on: ubuntu-latest
     defaults:
@@ -241,6 +248,11 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - name: Install Node deps
         run: npm ci
+      - name: Preflight D1 Free quota (skip coverage if low)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=200000 --min-writes-remaining=2000
       - name: Report FR/LU approach coverage (remote D1)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}

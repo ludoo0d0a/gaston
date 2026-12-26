@@ -63,6 +63,8 @@ export type RadarRoadsResponse = {
       limit: number;
     };
     attribution: string[];
+    /** Bumped on ingest / overrides — Cache API + app Room keys. */
+    dataset_version?: string;
     note?: string;
   };
 };
@@ -124,8 +126,9 @@ export async function searchRadarRoads(
     sql += ` AND provider = ?`;
     params.push(provider);
   }
+  // Cap scanned approach rows well under the Free read budget (indexed by cell).
   sql += ` LIMIT ?`;
-  params.push(Math.min(5000, limit * 12));
+  params.push(Math.min(800, Math.max(limit, Math.min(limit * 4, 800))));
 
   const result = await env.DB.prepare(sql)
     .bind(...params)

@@ -27,13 +27,47 @@ export async function onRequestGet(context) {
   }
 
   const upstreamRes = await fetch(upstream.toString(), { headers });
-  const body = await upstreamRes.arrayBuffer();
+  // Read once — never return the upstream Response body for the client to
+  // re-parse after we already consumed it. Plain-text CF 1101 becomes JSON.
+  const text = await upstreamRes.text();
   const out = new Headers();
-  const contentType = upstreamRes.headers.get("content-type");
-  if (contentType) out.set("content-type", contentType);
-  // Viewport queries change often; avoid sticky empty/partial caches on phones.
+  const contentType = upstreamRes.headers.get("content-type") || "";
+  const retryAfter = upstreamRes.headers.get("retry-after");
+  if (retryAfter) out.set("retry-after", retryAfter);
+  const etag = upstreamRes.headers.get("etag");
+  if (etag) out.set("etag", etag);
   out.set("cache-control", "private, no-store");
-  return new Response(body, { status: upstreamRes.status, headers: out });
+
+  const looksJson =
+    contentType.includes("json") ||
+    (text.length > 0 && (text[0] === "{" || text[0] === "["));
+  if (looksJson || upstreamRes.status === 304) {
+    if (contentType) out.set("content-type", contentType);
+    else if (upstreamRes.status !== 304) {
+      out.set("content-type", "application/json; charset=utf-8");
+    }
+    return new Response(upstreamRes.status === 304 ? null : text, {
+      status: upstreamRes.status,
+      headers: out,
+    });
+  }
+
+  out.set("content-type", "application/json; charset=utf-8");
+  const isQuota = /7500|row read|D1/i.test(text);
+  const payload = {
+    error: {
+      code: isQuota ? "d1_quota_exceeded" : "upstream_error",
+      message: isQuota
+        ? "Quota D1 gratuit atteint — données de retour à 01:00 (Paris)"
+        : text.slice(0, 400) || `HTTP ${upstreamRes.status}`,
+    },
+    code: isQuota ? "d1_quota_exceeded" : "upstream_error",
+    message: text.slice(0, 400),
+  };
+  return new Response(JSON.stringify(payload), {
+    status: upstreamRes.status >= 500 ? 503 : upstreamRes.status || 502,
+    headers: out,
+  });
 }
 
 export async function onRequestOptions() {

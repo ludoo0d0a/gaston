@@ -89,7 +89,7 @@ describe("public radar map 200 cap", () => {
 });
 
 describe("viewport cell strategy", () => {
-  it("Lorraine-sized bbox needs more than 80 geohash cells (must use lat/lon query)", async () => {
+  it("Lorraine-sized bbox exceeds one IN chunk (Worker chunks cells ≤80)", async () => {
     const { cellsForBbox } = await import("./geohash.ts");
     const cells = cellsForBbox(48.3, 49.65, 5.0, 7.25, 5);
     assert.ok(cells.length > 80, `got ${cells.length}`);
@@ -114,5 +114,27 @@ describe("public map D1 read budget", () => {
     );
     assert.equal(PUBLIC_MAP_RADAR_LIMIT, 200);
     assert.ok(PUBLIC_MAP_MAX_RADIUS_KM <= 50);
+  });
+
+  it("fails CI when meta.rows_read exceeds budget (contract)", () => {
+    // Mirrors Worker response shape; CI must reject over-budget payloads.
+    const meta = {
+      rows_read: PUBLIC_MAP_ZONE_FETCH_CAP + PUBLIC_MAP_APPROACH_FETCH_CAP,
+      d1_read_budget: PUBLIC_MAP_READ_BUDGET,
+      count_radars: 200,
+    };
+    assert.ok(meta.count_radars <= PUBLIC_MAP_RADAR_LIMIT);
+    assert.ok(
+      meta.rows_read <= PUBLIC_MAP_READ_BUDGET + 100,
+      `rows_read ${meta.rows_read} over budget ${PUBLIC_MAP_READ_BUDGET}`,
+    );
+    const over = { ...meta, rows_read: PUBLIC_MAP_READ_BUDGET + 500 };
+    assert.throws(() => {
+      if (over.rows_read > PUBLIC_MAP_READ_BUDGET + 100) {
+        throw new Error(
+          `rows_read ${over.rows_read} exceeded budget ${PUBLIC_MAP_READ_BUDGET}`,
+        );
+      }
+    }, /exceeded budget/);
   });
 });

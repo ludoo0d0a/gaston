@@ -93,7 +93,11 @@ export type PublicRadarMapResponse = {
     category_legend: RadarCategory[];
     /** Estimated D1 rows examined for this request (zones + approaches + overrides). */
     d1_rows_read_estimate?: number;
+    /** Alias of d1_rows_read_estimate — CI budget asserts on this. */
+    rows_read?: number;
     d1_read_budget?: number;
+    /** Bumped on ingest / overrides — used by Cache API + browser IDB keys. */
+    dataset_version?: string;
     note?: string;
   };
 };
@@ -251,49 +255,49 @@ async function loadZonesInBox(
     5,
   );
   const cap = PUBLIC_MAP_ZONE_FETCH_CAP;
-  // Prefer geohash cell index when the viewport is small enough.
-  if (allCells.length > 0 && allCells.length <= 80) {
+  // Always prefer idx_zones_cell. Chunk IN-lists (≤80) so large viewports never
+  // fall into lat-range + ORDER BY (that sorts every match before LIMIT — D1
+  // bills rows scanned, not rows returned).
+  if (allCells.length > 0) {
     try {
-      const placeholders = allCells.map(() => "?").join(", ");
-      const result = await env.DB.prepare(
-        `
-        SELECT id, source, kind, lat, lon, vma, props_json, updated_at
-        FROM zones
-        WHERE cell IN (${placeholders})
-        LIMIT ?
-      `,
-      )
-        .bind(...allCells, cap)
-        .all<ZoneRow>();
-      const rows = (result.results ?? []).filter((r) =>
-        inBox(r.lat, r.lon, box),
-      );
-      if (rows.length > 0) return rows;
+      const byId = new Map<string, ZoneRow>();
+      const chunkSize = 80;
+      for (let i = 0; i < allCells.length && byId.size < cap; i += chunkSize) {
+        const chunk = allCells.slice(i, i + chunkSize);
+        const placeholders = chunk.map(() => "?").join(", ");
+        const remain = cap - byId.size;
+        const result = await env.DB.prepare(
+          `
+          SELECT id, source, kind, lat, lon, vma, props_json, updated_at
+          FROM zones
+          WHERE cell IN (${placeholders})
+          LIMIT ?
+        `,
+        )
+          .bind(...chunk, remain)
+          .all<ZoneRow>();
+        for (const r of result.results ?? []) {
+          if (inBox(r.lat, r.lon, box)) byId.set(r.id, r);
+        }
+      }
+      if (byId.size > 0) return [...byId.values()];
     } catch {
       /* cell column may be missing on an old DB — fall through */
     }
   }
-  // Indexed lat/lon range, closest-first so the LIMIT stays under the read budget.
+  // Indexed lat/lon range ONLY — no ORDER BY (sort in memory via selectClosestRadars).
+  // EXPLAIN: SEARCH idx_zones_lat_lon; LIMIT can stop early without a temp B-tree.
+  void centerLat;
+  void centerLon;
   const result = await env.DB.prepare(
     `
     SELECT id, source, kind, lat, lon, vma, props_json, updated_at
     FROM zones
     WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?
-    ORDER BY ((lat - ?) * (lat - ?) + (lon - ?) * (lon - ?))
     LIMIT ?
   `,
   )
-    .bind(
-      box.minLat,
-      box.maxLat,
-      box.minLon,
-      box.maxLon,
-      centerLat,
-      centerLat,
-      centerLon,
-      centerLon,
-      cap,
-    )
+    .bind(box.minLat, box.maxLat, box.minLon, box.maxLon, cap)
     .all<ZoneRow>();
   return result.results ?? [];
 }
@@ -530,6 +534,7 @@ export async function searchPublicRadarMap(
         "danger zone = road corridor along approaches (length from VMA class); not a disc",
       category_legend: categoryLegend(),
       d1_rows_read_estimate: d1RowsReadEstimate,
+      rows_read: d1RowsReadEstimate,
       d1_read_budget: PUBLIC_MAP_READ_BUDGET,
       note: limited
         ? `Résultats limités à ${limit} radars les plus proches du centre — zoomez pour tout voir`

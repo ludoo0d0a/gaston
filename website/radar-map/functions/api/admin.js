@@ -87,20 +87,20 @@ function countryIdMatch(code, id) {
   return false;
 }
 
-/** Sample count near a country bbox center (API radius capped at 50 km). */
+/**
+ * Sample count near a country centroid — small fixed radius, no country-wide bbox.
+ * Passing a full-country bbox made the Worker fall into lat-range + ORDER BY and
+ * scan far more D1 rows than the 200 radar response suggests.
+ */
 async function countCountry(country) {
   const { bbox, code, label, flag } = country;
   const lat = (bbox.min_lat + bbox.max_lat) / 2;
   const lon = (bbox.min_lon + bbox.max_lon) / 2;
-  const dLatKm = ((bbox.max_lat - bbox.min_lat) * 111) / 2;
-  const dLonKm = ((bbox.max_lon - bbox.min_lon) * 85) / 2;
-  const radiusKm = Math.min(50, Math.max(12, Math.hypot(dLatKm, dLonKm)));
+  const radiusKm = 20;
   try {
     const url =
       `${API}/v1/public/radar-map?lat=${lat}&lon=${lon}` +
-      `&radius_km=${radiusKm}&limit=200` +
-      `&min_lat=${bbox.min_lat}&max_lat=${bbox.max_lat}` +
-      `&min_lon=${bbox.min_lon}&max_lon=${bbox.max_lon}`;
+      `&radius_km=${radiusKm}&limit=200`;
     const res = await fetch(url, { headers: { Accept: "application/json" } });
     if (!res.ok) {
       return { ok: false, code, label, flag, status: res.status };
@@ -118,6 +118,7 @@ async function countCountry(country) {
       approaches: data.meta?.count_approaches ?? 0,
       limited: Boolean(data.meta?.limited) || radars.length >= 200,
       sample_radius_km: radiusKm,
+      rows_read: data.meta?.rows_read ?? data.meta?.d1_rows_read_estimate,
     };
   } catch (err) {
     return {
