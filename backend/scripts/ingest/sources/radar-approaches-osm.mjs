@@ -110,6 +110,8 @@ export async function ingest(options = {}) {
       region: regionName,
       count: radars.length,
       fixture,
+      // D1 rows read ≈ bbox zones + overrides (+ tiny migration bookkeeping).
+      d1_read_estimate_zones: radars.length,
     }),
   );
 
@@ -164,16 +166,20 @@ export async function ingest(options = {}) {
   }
 
   const bytes = estimateStorageBytes(approaches);
+  const withApproaches = new Set(approaches.map((a) => a.radar_id)).size;
   console.log(
     JSON.stringify({
       event: "approaches_built",
       provider: PROVIDERS.OSM,
       rows: approaches.length,
       radars: radars.length,
-      radars_with_approaches: new Set(approaches.map((a) => a.radar_id)).size,
+      radars_with_approaches: withApproaches,
       approx_bytes: bytes,
       snap_m: approaches.snapM ?? null,
       skip_reasons: approaches.skipReasons || null,
+      // Persist: DELETE matching radar_ids (~legs) + upsert rows. Reads ≈ zones + deleted legs.
+      d1_read_estimate_region:
+        radars.length + approaches.length + withApproaches,
     }),
   );
 

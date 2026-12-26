@@ -78,6 +78,35 @@ export async function loadOverridesMap(
   return map;
 }
 
+/** Load overrides only for candidate radar ids (avoids a full-table scan on every map hit). */
+export async function loadOverridesForRadarIds(
+  env: Env,
+  radarIds: string[],
+): Promise<Map<string, RadarOverride>> {
+  const map = new Map<string, RadarOverride>();
+  if (!radarIds.length) return map;
+  const chunkSize = 80;
+  try {
+    for (let i = 0; i < radarIds.length; i += chunkSize) {
+      const chunk = radarIds.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const result = await env.DB.prepare(
+        `SELECT radar_id, bidirectional, direction, disabled, author, note, updated_at
+         FROM radar_overrides WHERE radar_id IN (${placeholders})`,
+      )
+        .bind(...chunk)
+        .all<OverrideRow>();
+      for (const row of result.results ?? []) {
+        const o = normalizeOverrideRow(row);
+        if (o) map.set(o.radar_id, o);
+      }
+    }
+  } catch {
+    /* table may be missing before migration */
+  }
+  return map;
+}
+
 export async function getOverride(
   env: Env,
   radarId: string,

@@ -40,7 +40,8 @@ on:
         default: "2026-12-16.0"
         type: string
   schedule:
-    # Weekly Sunday 05:00 UTC (after OSM job).
+    # Weekly Sunday 05:00 UTC (after OSM job) — Lorraine bbox only.
+    # Relies on bbox-filtered D1 radar load (no full zones scan).
     - cron: "0 5 * * 0"
 
 jobs:

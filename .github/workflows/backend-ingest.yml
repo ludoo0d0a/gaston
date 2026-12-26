@@ -33,7 +33,8 @@ on:
           - remote
           - local
   schedule:
-    # Daily UTC: FR fuel history / Stooq (low writes).
+    # Daily UTC: FR fuel history / Stooq only (small fuel_* upserts, no zones/approaches scans).
+    # Never schedule radar-approaches-* here — those burn D1 reads via zone loads.
     # LU radars: Radars seed Luxembourg only.
     - cron: "0 3 * * *"
 

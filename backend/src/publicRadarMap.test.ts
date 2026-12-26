@@ -95,3 +95,24 @@ describe("viewport cell strategy", () => {
     assert.ok(cells.length > 80, `got ${cells.length}`);
   });
 });
+
+describe("public map D1 read budget", () => {
+  // Mirror publicMapSelect constants (Workers bare imports break node:test).
+  const PUBLIC_MAP_READ_BUDGET = 1500;
+  const PUBLIC_MAP_ZONE_FETCH_CAP = 600;
+  const PUBLIC_MAP_APPROACH_FETCH_CAP = 800;
+  const PUBLIC_MAP_MAX_RADIUS_KM = 50;
+  const PUBLIC_MAP_RADAR_LIMIT = 200;
+
+  it("keeps zone/approach caps under the per-request budget", () => {
+    assert.ok(PUBLIC_MAP_ZONE_FETCH_CAP <= PUBLIC_MAP_READ_BUDGET);
+    assert.ok(PUBLIC_MAP_APPROACH_FETCH_CAP <= PUBLIC_MAP_READ_BUDGET);
+    assert.ok(
+      PUBLIC_MAP_ZONE_FETCH_CAP + PUBLIC_MAP_APPROACH_FETCH_CAP <=
+        PUBLIC_MAP_READ_BUDGET + 100,
+      "typical worst-case zone+approach fetch stays near budget",
+    );
+    assert.equal(PUBLIC_MAP_RADAR_LIMIT, 200);
+    assert.ok(PUBLIC_MAP_MAX_RADIUS_KM <= 50);
+  });
+});

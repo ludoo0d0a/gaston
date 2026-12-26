@@ -248,8 +248,8 @@ jobs:
   ingest-remote:
     # OSM approaches into remote D1 (fixture=false).
     # data.gouv zones are seeded only by "Radars seed France" (radars-seed-france.yml).
-    # Runs on feature-branch push and on workflow_dispatch when ingest_remote=true.
-    if: ${{ github.event_name == 'push' || inputs.ingest_remote }}
+    # Manual only — never on push (Lorraine PBF ingest burns Free D1 daily reads).
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.ingest_remote }}
     needs: [deploy-api]
     runs-on: ubuntu-latest
     defaults:
