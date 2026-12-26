@@ -59,12 +59,19 @@ export function classifyLoadError(data, status = 0) {
       message: "La requête a pris trop de temps. Réessayez.",
     };
   }
-  if (status === 404 || /pas encore génér|pending-manifest|no manifest/i.test(msg)) {
+  if (/pas encore génér|pending-manifest|no manifest|pas de manifeste/i.test(msg)) {
     return {
       kind: "empty",
       title: "Statistiques pas encore générées",
       message:
         "Première génération des tuiles R2 après 01:00 (Paris), ou workflow Radar tiles (R2).",
+    };
+  }
+  if (status === 404) {
+    return {
+      kind: "error",
+      title: "Chargement impossible",
+      message: msg || "API indisponible (404).",
     };
   }
   return {
