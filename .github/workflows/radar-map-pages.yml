@@ -258,6 +258,8 @@ jobs:
             message: body.message,
             reads: body.ok ? body.today?.rows_read : null,
             writes: body.ok ? body.today?.rows_written : null,
+            d1_db_bytes: body.ok ? body.storage?.bytes : null,
+            d1_account_bytes: body.ok ? body.storage?.account_bytes : null,
             r2_a: body.ok ? body.r2?.class_a : null,
             r2_b: body.ok ? body.r2?.class_b : null,
             r2_storage: body.ok ? body.r2?.storage_bytes : null,
@@ -265,6 +267,10 @@ jobs:
           }, null, 2));
           if (!body.ok) {
             console.error("::error::getD1Quota failed — check Account Analytics: Read on CLOUDFLARE_RADAR_API_TOKEN");
+            process.exit(1);
+          }
+          if (Array.isArray(body.warnings) && body.warnings.length) {
+            console.error("::error::getD1Quota partial GraphQL warnings:", body.warnings.join(" | "));
             process.exit(1);
           }
           console.log("✓ getD1Quota OK (D1+R2 GraphQL, no D1 dependency)");

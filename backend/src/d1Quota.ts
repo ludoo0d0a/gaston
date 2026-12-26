@@ -215,7 +215,7 @@ type GqlDay = {
 
 type GqlStorage = {
   max?: { databaseSizeBytes?: number };
-  dimensions?: { databaseId?: string };
+  dimensions?: { databaseId?: string; datetime?: string };
 };
 
 type GqlR2Op = {
@@ -225,6 +225,7 @@ type GqlR2Op = {
 
 type GqlR2Storage = {
   max?: { payloadSize?: number; metadataSize?: number };
+  dimensions?: { datetime?: string; bucketName?: string };
 };
 
 async function graphqlRequest(
@@ -300,7 +301,7 @@ query D1Storage($accountTag: string!, $storageStart: Time!, $now: Time!) {
         orderBy: [datetime_DESC]
       ) {
         max { databaseSizeBytes }
-        dimensions { databaseId }
+        dimensions { databaseId datetime }
       }
     }
   }
@@ -328,11 +329,12 @@ query R2Storage($accountTag: string!, $start: Time!, $end: Time!) {
   viewer {
     accounts(filter: { accountTag: $accountTag }) {
       storage: r2StorageAdaptiveGroups(
-        limit: 1
+        limit: 100
         filter: { datetime_geq: $start, datetime_leq: $end }
         orderBy: [datetime_DESC]
       ) {
         max { payloadSize metadataSize }
+        dimensions { datetime bucketName }
       }
     }
   }
@@ -573,9 +575,15 @@ export async function getD1Quota(
     });
     const acct = accountNode(body.data);
     const rows = (acct?.storage as GqlR2Storage[]) ?? [];
-    const row = rows[0];
-    r2StorageBytes =
-      Number(row?.max?.payloadSize ?? 0) + Number(row?.max?.metadataSize ?? 0);
+    // Sum latest sample per bucket (rows are datetime_DESC).
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const key = String(row.dimensions?.bucketName || "_account");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      r2StorageBytes +=
+        Number(row.max?.payloadSize ?? 0) + Number(row.max?.metadataSize ?? 0);
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     warnings.push(`R2 stockage: ${msg.slice(0, 120)}`);
