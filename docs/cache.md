@@ -224,12 +224,16 @@ Same physical site often appears in DataGouv, Overpass, OpenChargeMap, etc. Merg
 Checked in order (`isSamePoi`):
 
 1. Same `id`.
-2. Distance **≤ 50 m** → always merge.
-3. Distance **≤ 300 m** and **same resolved brand** (`BrandRegistry`).
-4. Distance **≤ 300 m**, both Gas, **exactly one has fuel prices**, and **at least one** has a known brand or non-generic name (OSM brand ↔ DataGouv prices).
-5. Distance **≤ 300 m** and **name similarity ≥ 0.8** (token Jaccard on normalized `siteName` + `name`, French diacritics folded).
+2. Same non-blank `refId` (e.g. OSM `ref:FR:prix-carburants` ↔ DataGouv PDV id) — even beyond 300 m.
+3. Distance **≤ 50 m** → always merge.
+4. **FR dual fuel feeds** (GasAPI + DataGouv/Etalab): **≤ 250 m** without conflicting brands; or **≤ 800 m** when postcode + street tokens match (coarse DataGouv geom).
+5. Distance **≤ 300 m** and **same resolved brand** (`BrandRegistry`).
+6. Distance **≤ 300 m**, both Gas: either **exactly one has fuel prices** and at least one known brand/specific name, **or both have prices and exactly one known brand** (Etalab sans marque + GasAPI Lidl).
+7. Distance **≤ 300 m** and **name similarity ≥ 0.8** (token Jaccard on normalized `siteName` + `name`, French diacritics folded).
 
-A cheap lat/lng box rejects pairs before haversine.
+A cheap lat/lng box rejects pairs before haversine (widened for dual-feed address matches).
+
+`pop` A/R on the flux instantané must **not** invent marque `Autoroute`/`Route` — that fake brand blocked GasAPI/supermarket enrich and survived in Room for up to a month.
 
 ### How fields are combined (`mergeTwo`)
 
@@ -274,11 +278,14 @@ Unbranded Gas stations can inherit a nearby supermarket brand within **300 m** (
 | Event | Effect |
 | --- | --- |
 | Provider set key changes | Clear `loadedRegions` only |
+| **`PoiMergeVersion` bump** | Clear memory + Room `poi_cache` (+ supermarket / OSM-fuel enrich regions) once per install when merge/brand rules change (`needsPoiMergeVersionBump` → clear → `markPoiMergeVersionCurrent`; mirrored as `MERGE_VERSION` / `/v1/pois` `meta.merge_version`) |
 | `clearCache()` | Memory + Room + each provider’s own cache |
 | Hourly job | Delete Room POI rows older than **1 month**; supermarket enrich regions older than **7 days** |
 | Memory over 1200 / 12 regions | Drop farthest POIs / regions |
 | Energy category age > 6 h | Incremental refetch of fuel/EV providers (prices) |
 | Availability client age > 1 h | Refetch status / dynamic feed |
+
+Disk hydrate also runs `PoiMerger.rematchPois` so dual-feed duplicates written before a rule fix are collapsed without waiting for TTL.
 
 ---
 

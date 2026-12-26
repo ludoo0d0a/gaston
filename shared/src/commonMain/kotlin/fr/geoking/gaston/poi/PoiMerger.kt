@@ -24,10 +24,25 @@ object PoiMerger {
     private const val MERGE_DISTANCE_WITH_NAME_METERS = 300.0
     // Distance threshold for merge with same brand.
     private const val MERGE_DISTANCE_WITH_BRAND_METERS = 300.0
+    /**
+     * FR Auto mode loads Etalab + GasAPI for the same PDV (different ids).
+     * Typical geom drift between the two feeds.
+     */
+    private const val MERGE_DISTANCE_DUAL_FEED_METERS = 250.0
+    /**
+     * Coarse DataGouv geom vs accurate GasAPI for the same address (e.g. Semécourt ~500 m).
+     * Only used when [isFrDualFuelFeedPair] and [sameFuelSiteAddress] both hold.
+     */
+    private const val MERGE_DISTANCE_DUAL_FEED_ADDRESS_METERS = 800.0
     /** Max distance to inherit brand from a nearby supermarket. */
     const val SUPERMARKET_BRAND_ENRICH_METERS = 300.0
     private const val NAME_TOKEN_MIN_LENGTH = 2
     private const val NAME_SIMILARITY_MIN = 0.8
+
+    /**
+     * Full pairwise rematch — use after loading stale Room rows or bumping [PoiMergeVersion].
+     */
+    fun rematchPois(pois: List<Poi>): List<Poi> = mergePois(enrichKnownBrands(pois))
 
     fun mergePois(pois: List<Poi>): List<Poi> {
         if (pois.isEmpty()) return emptyList()
@@ -95,8 +110,21 @@ object PoiMerger {
             return true
         }
 
+        val dualFeed = isFrDualFuelFeedPair(a, b)
+        val dualFeedMax = if (dualFeed && sameFuelSiteAddress(a, b)) {
+            MERGE_DISTANCE_DUAL_FEED_ADDRESS_METERS
+        } else if (dualFeed) {
+            MERGE_DISTANCE_DUAL_FEED_METERS
+        } else {
+            0.0
+        }
+
         // Fast reject on approximate deltas before doing haversine.
-        val maxDist = maxOf(MERGE_DISTANCE_WITH_NAME_METERS, MERGE_DISTANCE_WITH_BRAND_METERS)
+        val maxDist = maxOf(
+            MERGE_DISTANCE_WITH_NAME_METERS,
+            MERGE_DISTANCE_WITH_BRAND_METERS,
+            dualFeedMax,
+        )
         val latDeltaMeters = abs(a.latitude - b.latitude) * 111_000.0
         if (latDeltaMeters > maxDist * 1.2) return false
 
@@ -108,6 +136,14 @@ object PoiMerger {
 
         // 1. Unconditional merge if extremely close (within 50m)
         if (distMeters <= MERGE_DISTANCE_METERS) return true
+
+        // 1b. FR Etalab + GasAPI same PDV (different ids): geom drift or coarse DataGouv.
+        if (dualFeed && !brandsConflict(a, b)) {
+            if (distMeters <= MERGE_DISTANCE_DUAL_FEED_METERS) return true
+            if (distMeters <= MERGE_DISTANCE_DUAL_FEED_ADDRESS_METERS && sameFuelSiteAddress(a, b)) {
+                return true
+            }
+        }
 
         if (distMeters > MERGE_DISTANCE_WITH_NAME_METERS &&
             distMeters > MERGE_DISTANCE_WITH_BRAND_METERS
@@ -127,6 +163,8 @@ object PoiMerger {
         }
 
         // 3. Complementary gas pair: one has prices, the other has a brand/specific name
+        //    OR both have prices but exactly one resolves to a known brand (Etalab sans marque
+        //    + GasAPI Lidl both shipping prices).
         if (distMeters <= MERGE_DISTANCE_WITH_NAME_METERS && isComplementaryGasPair(a, b)) {
             return true
         }
@@ -153,13 +191,82 @@ object PoiMerger {
     /**
      * OSM brand/name without prices + DataGouv prices without brand (or the reverse),
      * within the name-merge radius.
+     *
+     * Also: both feeds have prices but exactly one has a known brand (common for FR
+     * Etalab sans marque + GasAPI with enseigne).
      */
     private fun isComplementaryGasPair(a: Poi, b: Poi): Boolean {
         if (!isGasStation(a) || !isGasStation(b)) return false
+        val brandA = BrandRegistry.findBrand(a.name, a.brand)
+        val brandB = BrandRegistry.findBrand(b.name, b.brand)
+        if (brandA != null && brandB != null && brandA != brandB) return false
+
         val aPrices = hasFuelPrices(a)
         val bPrices = hasFuelPrices(b)
-        if (aPrices == bPrices) return false
-        return hasBrandOrSpecificName(a) || hasBrandOrSpecificName(b)
+        if (aPrices != bPrices) {
+            return hasBrandOrSpecificName(a) || hasBrandOrSpecificName(b)
+        }
+        // Both priced (or both empty): merge only when exactly one known brand.
+        if (!aPrices) return false
+        return (brandA != null) != (brandB != null)
+    }
+
+    /** True when one POI is GasAPI and the other is DataGouv/Etalab fuel. */
+    private fun isFrDualFuelFeedPair(a: Poi, b: Poi): Boolean {
+        if (!isGasStation(a) || !isGasStation(b)) return false
+        val aGas = isGasApiSource(a)
+        val bGas = isGasApiSource(b)
+        val aDg = isDataGouvFuelSource(a)
+        val bDg = isDataGouvFuelSource(b)
+        return (aGas && bDg) || (bGas && aDg)
+    }
+
+    private fun isGasApiSource(p: Poi): Boolean {
+        val s = p.source.orEmpty()
+        return s.contains("GasAPI", ignoreCase = true) || s.contains("Gas API", ignoreCase = true)
+    }
+
+    private fun isDataGouvFuelSource(p: Poi): Boolean {
+        val s = p.source.orEmpty()
+        return s.contains("DataGouv", ignoreCase = true) ||
+            s.contains("Etalab", ignoreCase = true)
+    }
+
+    private fun brandsConflict(a: Poi, b: Poi): Boolean {
+        val brandA = BrandRegistry.findBrand(a.name, a.brand) ?: return false
+        val brandB = BrandRegistry.findBrand(b.name, b.brand) ?: return false
+        return !brandA.equals(brandB, ignoreCase = true)
+    }
+
+    /** Same French postcode + at least one shared street token (ignores city / generic words). */
+    private fun sameFuelSiteAddress(a: Poi, b: Poi): Boolean {
+        val postA = extractPostcode(a.postcode) ?: extractPostcode(a.address)
+        val postB = extractPostcode(b.postcode) ?: extractPostcode(b.address)
+        if (postA == null || postB == null || postA != postB) return false
+        val tokensA = streetTokens(a.address)
+        val tokensB = streetTokens(b.address)
+        if (tokensA.isEmpty() || tokensB.isEmpty()) return false
+        return tokensA.intersect(tokensB).isNotEmpty()
+    }
+
+    private fun extractPostcode(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val match = Regex("""\b(\d{5})\b""").find(raw) ?: return null
+        return match.groupValues[1]
+    }
+
+    private fun streetTokens(address: String?): Set<String> {
+        if (address.isNullOrBlank()) return emptySet()
+        val stop = setOf(
+            "rue", "avenue", "av", "bd", "boulevard", "route", "rte", "chemin", "impasse",
+            "place", "allee", "allée", "voie", "za", "zac", "zi", "cedex", "france",
+        )
+        return normalizeNameForMatch(address)
+            .split(' ')
+            .map { it.trim() }
+            .filter { it.length >= NAME_TOKEN_MIN_LENGTH && it !in stop && !it.all { ch -> ch.isDigit() } }
+            .filter { !it.matches(Regex("""\d{5}""")) }
+            .toSet()
     }
 
     /** True when [candidate] is a better source of map coordinates than [current]. */

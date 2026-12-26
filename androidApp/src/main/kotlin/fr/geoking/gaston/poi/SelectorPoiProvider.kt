@@ -138,6 +138,23 @@ class SelectorPoiProvider(
     private val supermarketEnrichInFlight = mutableMapOf<String, Deferred<List<Poi>>>()
     private val osmFuelEnrichFetchMutex = Mutex()
     private val osmFuelEnrichInFlight = mutableMapOf<String, Deferred<List<Poi>>>()
+    @Volatile private var mergeVersionChecked = false
+
+    /**
+     * One-shot: when [PoiMergeVersion] advances, drop Room + memory POI caches so
+     * stale brands / unmerged dual-feed rows do not survive for [POI_CACHE_DISK_RETENTION_MS].
+     */
+    private suspend fun invalidateCachesIfMergeVersionBumped() {
+        if (mergeVersionChecked) return
+        mergeVersionChecked = true
+        if (!settingsManager.needsPoiMergeVersionBump()) return
+        Log.i(
+            "SelectorPoiProvider",
+            "POI merge version → ${PoiMergeVersion.CURRENT}; clearing memory + Room poi caches",
+        )
+        clearCache()
+        settingsManager.markPoiMergeVersionCurrent()
+    }
 
     private fun getCountryCodes(
         latitude: Double,
@@ -452,6 +469,20 @@ class SelectorPoiProvider(
         }
     }
 
+    /** Caller must hold [cacheLock]. Re-dedupes dual-feed rows after Room hydrate. */
+    private fun rematchMemoryCacheLocked() {
+        if (cachedPois.size < 2) return
+        val rematched = PoiMerger.rematchPois(cachedPois.values.toList())
+        if (rematched.size == cachedPois.size) return
+        val seen = rematched.associate { it.id to (poiSeenAtMs[it.id] ?: System.currentTimeMillis()) }
+        cachedPois.clear()
+        poiSeenAtMs.clear()
+        for (poi in rematched) {
+            cachedPois[poi.id] = poi
+            poiSeenAtMs[poi.id] = seen[poi.id] ?: System.currentTimeMillis()
+        }
+    }
+
     private fun trimPoiCache(centerLat: Double, centerLng: Double, maxPoisInCache: Int) {
         if (cachedPois.size <= maxPoisInCache) return
         val toRemove = cachedPois.values
@@ -576,6 +607,7 @@ class SelectorPoiProvider(
     }
 
     override fun searchFlow(request: PoiSearchRequest): Flow<PoiSearchResult> = channelFlow {
+        invalidateCachesIfMergeVersionBumped()
         val settings = settingsManager.settings.value
 
         // Periodic background cleanup
@@ -698,6 +730,7 @@ class SelectorPoiProvider(
                 val dbResultPois = synchronized(cacheLock) {
                     PoiMerger.mergeInto(cachedPois, dbPoisForDisplay.map { it.first })
                     dbPoisForDisplay.forEach { (poi, seenAt) -> poiSeenAtMs[poi.id] = seenAt }
+                    rematchMemoryCacheLocked()
                     cachedPois.values.toList()
                 }
                 traceProvider(
@@ -931,6 +964,7 @@ class SelectorPoiProvider(
     }
 
     override suspend fun searchResult(request: PoiSearchRequest): PoiSearchResult {
+        invalidateCachesIfMergeVersionBumped()
         val settings = settingsManager.settings.value
 
         val requiredRadiusKm = request.viewport?.let { v ->
@@ -1066,6 +1100,7 @@ class SelectorPoiProvider(
                 synchronized(cacheLock) {
                     PoiMerger.mergeInto(cachedPois, dbPoisForDisplay.map { it.first })
                     dbPoisForDisplay.forEach { (poi, seenAt) -> poiSeenAtMs[poi.id] = seenAt }
+                    rematchMemoryCacheLocked()
                 }
             }
         }

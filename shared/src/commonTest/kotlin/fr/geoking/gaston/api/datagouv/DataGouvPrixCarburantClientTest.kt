@@ -271,7 +271,7 @@ class DataGouvPrixCarburantClientTest {
     }
 
     @Test
-    fun parseStationFromRecord_usesPopWhenMarqueMissing() {
+    fun parseStationFromRecord_popIsNotABrandWhenMarqueMissing() {
         val json = Json { ignoreUnknownKeys = true }
         val record = json.parseToJsonElement(
             """
@@ -287,8 +287,32 @@ class DataGouvPrixCarburantClientTest {
 
         val station = client.parseStationFromRecord(record)
         assertNotNull(station)
-        assertEquals("Route", station.brand)
-        assertEquals("Route", station.name)
+        // pop A/R is highway vs road — never invent marque "Route"/"Autoroute"
+        assertNull(station.brand)
+        assertEquals(genericStationName("Paris"), station.name)
+        assertEquals(false, station.isOnHighway)
+    }
+
+    @Test
+    fun parseStationFromRecord_popA_setsHighwayWithoutFakeBrand() {
+        val json = Json { ignoreUnknownKeys = true }
+        val record = json.parseToJsonElement(
+            """
+            {
+                "id": "2",
+                "pop": "A",
+                "ville": "Metz",
+                "latitude": 49.1,
+                "longitude": 6.1
+            }
+            """
+        ).jsonObject
+
+        val station = client.parseStationFromRecord(record)
+        assertNotNull(station)
+        assertNull(station.brand)
+        assertEquals(true, station.isOnHighway)
+        assertEquals(genericStationName("Metz"), station.name)
     }
 
     @Test

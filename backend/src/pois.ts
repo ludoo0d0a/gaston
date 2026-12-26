@@ -102,6 +102,8 @@ export async function searchPois(
     features,
     meta: {
       count: features.length,
+      // Client/app Room invalidation key — keep in sync with shared PoiMergeVersion.
+      merge_version: 2,
       query: { lat, lon, radius_km: radiusKm, source, limit },
     },
   };

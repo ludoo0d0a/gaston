@@ -110,13 +110,10 @@ class DataGouvPrixCarburantClient(
         val cp = record["cp"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
         val address = listOf(adresse, cp, ville).filter { it.isNotBlank() }.joinToString(", ")
         val pop = record["pop"]?.jsonPrimitive?.contentOrNull
-        val rawMarque = record["marque"]?.jsonPrimitive?.contentOrNull?.trim()
-        val brand = when {
-            !rawMarque.isNullOrBlank() -> rawMarque
-            pop == "A" -> "Autoroute"
-            pop == "R" -> "Route"
-            else -> null
-        }
+        // pop A/R is highway vs road — never invent a fake marque ("Autoroute"/"Route"):
+        // that blocked GasAPI brand merge and supermarket enrich for months in Room.
+        val brand = record["marque"]?.jsonPrimitive?.contentOrNull?.trim()
+            ?.takeIf { it.isNotEmpty() }
         val name = record["nom"]?.jsonPrimitive?.contentOrNull?.trim()
             ?: record["name"]?.jsonPrimitive?.contentOrNull?.trim()
             ?: brand

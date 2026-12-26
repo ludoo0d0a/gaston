@@ -6,6 +6,7 @@ import kotlin.math.roundToInt
 import fr.geoking.gaston.api.geocoding.GeocodedPlace
 import fr.geoking.gaston.feature.settings.FirestoreSettingsSync
 import fr.geoking.gaston.poi.EnergyFilterMode
+import fr.geoking.gaston.poi.PoiMergeVersion
 import fr.geoking.gaston.poi.PoiProviderType
 import fr.geoking.gaston.poi.sanitizeUserPoiProviderSelection
 import fr.geoking.gaston.entitlements.DefaultEntitlements
@@ -631,6 +632,15 @@ open class SettingsManager(
             offlinePmtilesPath = offlinePmtilesPath,
             offlineMapsforgePath = offlineMapsforgePath,
         ).ensureVehicleGarageConsistent().applyFeatureFlags()
+    }
+
+    /** True when merge/brand rules advanced past the version stored on disk. */
+    open fun needsPoiMergeVersionBump(current: Int = PoiMergeVersion.CURRENT): Boolean =
+        prefs.getInt(PoiMergeVersion.PREFS_KEY, 0) != current
+
+    /** Persist [current] after Room/memory caches were cleared for a merge-version bump. */
+    open fun markPoiMergeVersionCurrent(current: Int = PoiMergeVersion.CURRENT) {
+        prefs.edit().putInt(PoiMergeVersion.PREFS_KEY, current).apply()
     }
 
     open fun saveSettings(settings: AppSettings) {
