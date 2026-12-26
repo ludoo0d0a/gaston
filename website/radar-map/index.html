@@ -6,12 +6,13 @@
   <title>Gaston — Carte radars &amp; approches</title>
   <meta name="description" content="Visualisation locale des radars et de leurs approches amont (API Gaston).">
   <meta name="robots" content="noindex">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="dark light">
+  <script>(function(){try{var k="gaston-theme",v=localStorage.getItem(k);if(v!=="light"&&v!=="system"&&v!=="dark")v="dark";var r=v==="light"?"light":v==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):"dark";document.documentElement.setAttribute("data-theme",r);document.documentElement.style.colorScheme=r;}catch(e){document.documentElement.setAttribute("data-theme","dark");document.documentElement.style.colorScheme="dark";}})();</script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
-  <link rel="stylesheet" href="/radar-map.css?v=20251226-quota1">
+  <link rel="stylesheet" href="/radar-map.css?v=20251226-theme3">
 </head>
 <body class="map-page" data-nav-active="map">
   <!-- Static shell so the bar paints before JS; mountAppNav replaces contents. -->
@@ -83,6 +84,6 @@
   </template>
 
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-  <script src="/radar-map.js?v=20251226-quota1" type="module"></script>
+  <script src="/radar-map.js?v=20251226-theme3" type="module"></script>
 </body>
 </html>

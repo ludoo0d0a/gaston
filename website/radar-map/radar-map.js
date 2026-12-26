@@ -13,6 +13,10 @@ import {
 } from "./lib/panelState.js";
 import { registerAppServiceWorker } from "./lib/registerSw.js";
 import { getAnyTileNear, getTile, putTile } from "./lib/tileCache.js";
+import {
+  mapBasemapStyle,
+  resolveTheme,
+} from "./lib/theme.js";
 
 registerAppServiceWorker();
 
@@ -51,18 +55,7 @@ if (DEV_BOX && !devOn) DEV_BOX.hidden = true;
 
 const map = new maplibregl.Map({
   container: "map",
-  style: {
-    version: 8,
-    sources: {
-      osm: {
-        type: "raster",
-        tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-        tileSize: 256,
-        attribution: "© OpenStreetMap contributors",
-      },
-    },
-    layers: [{ id: "osm", type: "raster", source: "osm" }],
-  },
+  style: mapBasemapStyle(resolveTheme()),
   // Deep-link stays close; otherwise start zoomed out so the viewport can hit the 200 cap.
   center: hasDeepLink
     ? [Number(params.get("lon") || 5.955), Number(params.get("lat") || 49.45)]
@@ -78,60 +71,79 @@ let abortCtrl = null;
 let debounceTimer = null;
 let suppressMoveFetch = false;
 let selectedId = null;
+let lastResolvedTheme = resolveTheme();
+let overlayHandlersBound = false;
 
-map.on("load", () => {
-  map.addSource("danger-zones", { type: "geojson", data: emptyFc() });
-  map.addSource("approaches", { type: "geojson", data: emptyFc() });
-  map.addSource("radars", { type: "geojson", data: emptyFc() });
+function ensureOverlayLayers() {
+  if (!map.getSource("danger-zones")) {
+    map.addSource("danger-zones", { type: "geojson", data: emptyFc() });
+  }
+  if (!map.getSource("approaches")) {
+    map.addSource("approaches", { type: "geojson", data: emptyFc() });
+  }
+  if (!map.getSource("radars")) {
+    map.addSource("radars", { type: "geojson", data: emptyFc() });
+  }
+  if (!map.getLayer("danger-fill")) {
+    map.addLayer({
+      id: "danger-fill",
+      type: "fill",
+      source: "danger-zones",
+      paint: { "fill-color": "#e53935", "fill-opacity": 0.2 },
+    });
+  }
+  if (!map.getLayer("danger-outline")) {
+    map.addLayer({
+      id: "danger-outline",
+      type: "line",
+      source: "danger-zones",
+      paint: {
+        "line-color": "#c62828",
+        "line-width": 2,
+        "line-opacity": 0.85,
+      },
+    });
+  }
+  if (!map.getLayer("approach-line")) {
+    map.addLayer({
+      id: "approach-line",
+      type: "line",
+      source: "approaches",
+      paint: {
+        "line-color": [
+          "match",
+          ["get", "leg"],
+          0,
+          "#1e88e5",
+          1,
+          "#00897b",
+          "#5e35b1",
+        ],
+        "line-width": 4,
+        "line-opacity": 0.9,
+      },
+      layout: { "line-cap": "round", "line-join": "round" },
+    });
+  }
+  if (!map.getLayer("radar-circle")) {
+    map.addLayer({
+      id: "radar-circle",
+      type: "circle",
+      source: "radars",
+      paint: {
+        "circle-radius": 7,
+        "circle-color": ["coalesce", ["get", "category_color"], "#c62828"],
+        "circle-opacity": 1,
+        "circle-stroke-width": 2,
+        "circle-stroke-color": "#fff",
+      },
+    });
+  }
+}
 
-  map.addLayer({
-    id: "danger-fill",
-    type: "fill",
-    source: "danger-zones",
-    paint: { "fill-color": "#e53935", "fill-opacity": 0.2 },
-  });
-  map.addLayer({
-    id: "danger-outline",
-    type: "line",
-    source: "danger-zones",
-    paint: {
-      "line-color": "#c62828",
-      "line-width": 2,
-      "line-opacity": 0.85,
-    },
-  });
-  map.addLayer({
-    id: "approach-line",
-    type: "line",
-    source: "approaches",
-    paint: {
-      "line-color": [
-        "match",
-        ["get", "leg"],
-        0,
-        "#1e88e5",
-        1,
-        "#00897b",
-        "#5e35b1",
-      ],
-      "line-width": 4,
-      "line-opacity": 0.9,
-    },
-    layout: { "line-cap": "round", "line-join": "round" },
-  });
-  map.addLayer({
-    id: "radar-circle",
-    type: "circle",
-    source: "radars",
-    paint: {
-      "circle-radius": 7,
-      "circle-color": ["coalesce", ["get", "category_color"], "#c62828"],
-      "circle-opacity": 1,
-      "circle-stroke-width": 2,
-      "circle-stroke-color": "#fff",
-    },
-  });
-
+function bindOverlayHandlersOnce() {
+  if (overlayHandlersBound) return;
+  overlayHandlersBound = true;
   map.on("click", "radar-circle", (e) => {
     const f = e.features?.[0];
     if (!f) return;
@@ -139,7 +151,6 @@ map.on("load", () => {
     focusRadar(f.properties.id, { fly: false });
   });
   map.on("click", (e) => {
-    // Click on empty map clears isolation (not when hitting a radar).
     const hits = map.queryRenderedFeatures(e.point, { layers: ["radar-circle"] });
     if (hits.length === 0) clearSelection();
   });
@@ -149,18 +160,36 @@ map.on("load", () => {
   map.on("mouseleave", "radar-circle", () => {
     map.getCanvas().style.cursor = "";
   });
-
   map.on("moveend", () => {
     if (suppressMoveFetch) return;
     scheduleViewportFetch();
   });
-
   popup.on("close", () => {
     if (selectedId) clearSelection({ keepPopup: true });
   });
+}
 
-  // First paint: always load the current viewport (up to 200).
+function restoreMapDataAfterStyle() {
+  if (!lastData) return;
+  renderData(lastData);
+  applySelectionState();
+}
+
+map.on("load", () => {
+  ensureOverlayLayers();
+  bindOverlayHandlersOnce();
   scheduleViewportFetch();
+});
+
+document.documentElement.addEventListener("gaston-theme", (ev) => {
+  const resolved = ev.detail?.resolved || resolveTheme();
+  if (resolved === lastResolvedTheme) return;
+  lastResolvedTheme = resolved;
+  map.setStyle(mapBasemapStyle(resolved));
+  map.once("style.load", () => {
+    ensureOverlayLayers();
+    restoreMapDataAfterStyle();
+  });
 });
 
 document.addEventListener("keydown", (ev) => {

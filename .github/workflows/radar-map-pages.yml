@@ -78,6 +78,22 @@ jobs:
           command: pages project create gaston-radars --production-branch=main
         continue-on-error: true
 
+      - name: Stamp build-info.json for À propos
+        run: |
+          python3 - <<'PY'
+          import json, os, datetime, pathlib
+          path = pathlib.Path("website/radar-map/data/build-info.json")
+          path.parent.mkdir(parents=True, exist_ok=True)
+          info = {
+              "gitSha": os.environ.get("GITHUB_SHA", "")[:12] or "unknown",
+              "deployedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "note": "Stamped by radar-map-pages deploy",
+              "ref": os.environ.get("GITHUB_REF_NAME", ""),
+          }
+          path.write_text(json.dumps(info, indent=2) + "\n")
+          print(path.read_text())
+          PY
+
       - name: Deploy radar-map to Cloudflare Pages (production)
         uses: cloudflare/wrangler-action@v3
         with:
@@ -145,7 +161,21 @@ jobs:
           fail=0
           for url in \
             "https://gaston-radars.pages.dev/" \
-            "https://gaston-radars.geoking.fr/"; do
+            "https://gaston-radars.pages.dev/stats.html" \
+            "https://gaston-radars.pages.dev/admin.html" \
+            "https://gaston-radars.pages.dev/radar-edit.html" \
+            "https://gaston-radars.pages.dev/about.html" \
+            "https://gaston-radars.pages.dev/api/radar-map?lat=49.45&lon=5.95&radius_km=5" \
+            "https://gaston-radars.pages.dev/api/admin" \
+            "https://gaston-radars.pages.dev/api/d1-quota" \
+            "https://gaston-radars.geoking.fr/" \
+            "https://gaston-radars.geoking.fr/stats.html" \
+            "https://gaston-radars.geoking.fr/admin.html" \
+            "https://gaston-radars.geoking.fr/radar-edit.html" \
+            "https://gaston-radars.geoking.fr/about.html" \
+            "https://gaston-radars.geoking.fr/api/radar-map?lat=49.45&lon=5.95&radius_km=5" \
+            "https://gaston-radars.geoking.fr/api/admin" \
+            "https://gaston-radars.geoking.fr/api/d1-quota"; do
             if ! probe_one "${url}"; then
               echo "❌ Access gate incomplete for ${url}"
               fail=1
