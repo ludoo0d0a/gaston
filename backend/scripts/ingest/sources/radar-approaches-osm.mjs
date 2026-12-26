@@ -137,7 +137,8 @@ export async function ingest(options = {}) {
       const url = geofabrikUrl(region.geofabrik);
       const fallback = osmFrExtractUrl(region.geofabrik);
       console.log(JSON.stringify({ event: "pbf_download_start", url, fallback }));
-      downloadPbf([url, fallback], pbfPath);
+      // GHA runners intermittently cannot connect to download.geofabrik.de.
+      downloadPbf([fallback, url], pbfPath);
       console.log(
         JSON.stringify({
           event: "pbf_download_done",
