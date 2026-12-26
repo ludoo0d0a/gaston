@@ -6,8 +6,7 @@ import fr.geoking.gaston.poi.Poi
 import fr.geoking.gaston.poi.PoiCategory
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class RoomRadarCorridorRepositoryTest {
@@ -68,7 +67,7 @@ class RoomRadarCorridorRepositoryTest {
     }
 
     @Test
-    fun corridorEntry_olderThanAWeek_isRecalculatedAndRewritten() = runBlocking {
+    fun corridorEntry_olderThanAWeek_returnsNull_noLocalRecalculate() = runBlocking {
         val dao = InMemoryCorridorDao()
         val oldMs = System.currentTimeMillis() - 8 * day
         dao.rows[radar.id] = storedEntity(oldMs)
@@ -76,12 +75,8 @@ class RoomRadarCorridorRepositoryTest {
 
         val result = repo.getCorridorForRadar(radar, roadPolylines = emptyList())
 
-        assertTrue(result != null)
-        assertNotEquals(storedPoints, result?.points)
-        assertTrue(
-            "expired row must be rewritten with a fresh timestamp",
-            dao.rows.getValue(radar.id).updatedAtMs > oldMs,
-        )
+        assertNull("expired cache must not trigger local corridor compute", result)
+        assertEquals(oldMs, dao.rows.getValue(radar.id).updatedAtMs)
     }
 
     @Test

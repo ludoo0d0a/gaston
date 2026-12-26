@@ -32,5 +32,19 @@ class RadarDebugSnapshotTest {
         assertEquals(trace.radarId, snap.nextOnApproach!!.id)
         assertTrue(snap.notification.sound)
         assertEquals("fixture-v1", snap.dataStatus.datasetVersion)
+        assertTrue(
+            snap.corridorNote.contains("backend approach", ignoreCase = true) ||
+                snap.corridorNote.contains("approaches"),
+            snap.corridorNote,
+        )
+    }
+
+    @Test
+    fun corridorNote_explainsMissingBackendApproaches() {
+        val note = RadarDebugSnapshotBuilder.corridorNote(
+            zones = emptyList(),
+            dataStatus = RadarTileDataStatus(source = "network", radarCount = 0, approachCount = 0),
+        )
+        assertTrue(note.contains("no backend approaches"), note)
     }
 }

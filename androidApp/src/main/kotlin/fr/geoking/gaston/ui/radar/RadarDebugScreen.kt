@@ -127,6 +127,15 @@ fun RadarDebugScreen(
             item {
                 SectionTitle(stringResource(R.string.dev_radar_debug_data_status))
                 DataStatusBlock(snap?.dataStatus ?: tileStatus)
+                val corridorNote = snap?.corridorNote
+                if (!corridorNote.isNullOrBlank()) {
+                    Text(
+                        corridorNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
             }
             item {
                 SectionTitle(stringResource(R.string.dev_radar_debug_next))

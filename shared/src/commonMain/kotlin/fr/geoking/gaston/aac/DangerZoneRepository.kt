@@ -35,14 +35,14 @@ class DangerZoneRepository(
     private val useOsmRadarsFallback: Boolean = false,
     private val roadClassifier: OsmRoadClassifier? = null,
     private val radarOsmEnricher: RadarOsmEnricher? = null,
-    /** When set, speed-control zones near the vehicle follow the OSM road geometry. */
+    /** When set, zones are enriched with backend tile / radar-roads approaches. */
     private val roadGeometryRepository: RoadGeometrySource? = null,
 ) {
     private var cachedZones: List<DangerZone> = emptyList()
     private var cacheCenterLat: Double = Double.NaN
     private var cacheCenterLon: Double = Double.NaN
     private var cacheRadiusKm: Double = 0.0
-    /** Zones whose road geometry was already requested (success or not) — one Overpass try each. */
+    /** Zones already queried for backend approaches (hit or miss) — one try each. */
     private val corridorAttemptedIds = mutableSetOf<String>()
     /** Guards [cachedZones] / [corridorAttemptedIds] updates (alert loop + map UIs share this repo). */
     private val stateLock = Mutex()
@@ -115,7 +115,7 @@ class DangerZoneRepository(
 
     /**
      * Dev helper: drop the corridor on the closest speed-control zone to [latitude]/[longitude],
-     * clear road caches, and recompute from Overpass (or synthetic fallback).
+     * clear approach caches, and re-fetch from backend tiles / `/v1/radar-roads`.
      */
     suspend fun recalculateCorridorNear(
         latitude: Double,
@@ -159,17 +159,17 @@ class DangerZoneRepository(
     }
 
     /**
-     * Attaches the OSM road corridor (length = zone radius along the road) to the closest
-     * speed-control zones the vehicle is about to reach. Lazy + bounded: one road fetch per
-     * [RoadNetworkClass] batch (not per zone), so Overpass is not hammered on map refresh.
+     * Attaches precomputed backend approach corridors (Worker tiles / `/v1/radar-roads`)
+     * to nearby speed-control zones. No client Overpass walk and no synthetic ribbon —
+     * if the API has no approach for a radar, that zone stays without a corridor.
      */
     private suspend fun enrichNearbyWithRoadGeometry(latitude: Double, longitude: Double, limit: Int) {
         val pending = stateLock.withLock {
             cachedZones
                 .filter {
                     it.kind == DangerZoneKind.SpeedControlArea &&
-                        // Empty or synthetic-only: still eligible for an OSM upgrade.
-                        (it.corridorRings.isEmpty() || it.corridorIsSynthetic) &&
+                        it.approachPaths.isEmpty() &&
+                        it.corridorRings.isEmpty() &&
                         it.id !in corridorAttemptedIds &&
                         it.distanceMetersFrom(latitude, longitude) <= it.radiusMeters + CORRIDOR_PREFETCH_METERS
                 }
@@ -179,9 +179,6 @@ class DangerZoneRepository(
         corridorLog.i { "enrich at ($latitude,$longitude): pending=${pending.size} cachedZones=${cachedZones.size}" }
         if (pending.isEmpty()) return
 
-        // One radial query per road class covering all pending tips of that class.
-        // On Overpass failure, remaining classes get empty roads → synthetic blue ribbons
-        // (kept upgradeable until a real OSM snap succeeds).
         val roads = roadGeometryRepository
         val polylinesByClass = linkedMapOf<RoadNetworkClass, List<RoadPolyline>>()
         var fetchFailed = false
@@ -198,7 +195,7 @@ class DangerZoneRepository(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                corridorLog.w(e) { "Road corridor batch skipped for $roadClass: ${e.message}" }
+                corridorLog.w(e) { "Approach batch skipped for $roadClass: ${e.message}" }
                 fetchFailed = true
                 emptyList()
             }
@@ -207,49 +204,29 @@ class DangerZoneRepository(
 
         for (zone in pending) {
             val polylines = polylinesByClass[zone.roadClass].orEmpty()
-            // Prefer backend approach centerlines for this radar (road corridor, not a disc).
             val backendApproaches = polylines.filter {
                 it.direction == "toward_radar" &&
                     it.points.size >= 2 &&
                     (it.radarId == zone.id || tipNearZone(it, zone))
             }
-            val approachPaths = if (backendApproaches.isNotEmpty()) {
-                backendApproaches.map { it.points }
-            } else {
-                emptyList()
-            }
-            val fromApproaches = if (approachPaths.isNotEmpty()) {
+            val approachPaths = backendApproaches.map { it.points }
+            val rings = if (approachPaths.isNotEmpty()) {
                 RadarRoadCorridorCalculator.corridorRingsFromApproachPaths(approachPaths)
             } else {
                 emptyList()
             }
-            val fromRoads = fromApproaches.ifEmpty {
-                RadarRoadCorridorCalculator.corridorRings(
-                    tipLat = zone.centerLatitude,
-                    tipLon = zone.centerLongitude,
-                    radiusMeters = zone.radiusMeters,
-                    monitoredBearingDegrees = zone.monitoredBearingDegrees,
-                    bidirectional = zone.monitoredBidirectional,
-                    roads = polylines,
-                    allowSynthetic = false,
-                )
+            if (rings.isEmpty()) {
+                stateLock.withLock { corridorAttemptedIds.add(zone.id) }
+                corridorLog.i {
+                    "zone ${zone.id}: no backend approaches — no corridor " +
+                        "(polylines=${polylines.size} class=${zone.roadClass})"
+                }
+                continue
             }
-            val synthetic = fromApproaches.isEmpty() && fromRoads.isEmpty()
-            val rings = fromRoads.ifEmpty {
-                RadarRoadCorridorCalculator.syntheticCorridorRings(
-                    tipLat = zone.centerLatitude,
-                    tipLon = zone.centerLongitude,
-                    radiusMeters = zone.radiusMeters,
-                    monitoredBearingDegrees = zone.monitoredBearingDegrees,
-                    bidirectional = zone.monitoredBidirectional,
-                )
-            }
-            if (rings.isEmpty()) continue
-            // When backend approaches exist, also adopt bearing / bidi from them if unknown.
             val enrichedZone = zone
-                .withRoadCorridor(rings, synthetic = synthetic, paths = approachPaths)
+                .withRoadCorridor(rings, synthetic = false, paths = approachPaths)
                 .let { z ->
-                    if (z.monitoredBearingDegrees != null || backendApproaches.isEmpty()) z
+                    if (z.monitoredBearingDegrees != null) z
                     else {
                         val bearings = backendApproaches.mapNotNull { it.approachBearingDeg }
                         when {
@@ -271,12 +248,11 @@ class DangerZoneRepository(
                 cachedZones = cachedZones.map {
                     if (it.id == zone.id) enrichedZone else it
                 }
-                // Freeze once real road geometry (backend or OSM) is attached.
-                if (!synthetic) corridorAttemptedIds.add(zone.id)
+                corridorAttemptedIds.add(zone.id)
             }
             corridorLog.i {
-                "zone ${zone.id}: rings=${rings.size} roads=${polylines.size} " +
-                    "approaches=${approachPaths.size} class=${zone.roadClass} synthetic=$synthetic"
+                "zone ${zone.id}: rings=${rings.size} approaches=${approachPaths.size} " +
+                    "class=${zone.roadClass} (backend tiles only)"
             }
         }
     }

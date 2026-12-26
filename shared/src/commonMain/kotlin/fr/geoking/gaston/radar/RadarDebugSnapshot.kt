@@ -62,6 +62,8 @@ data class RadarDebugSnapshot(
     val tiers: RadarDebugTierInfo?,
     val notification: RadarDebugNotificationHint,
     val dataStatus: RadarTileDataStatus,
+    /** Why corridors are missing / present (backend tiles only — no local compute). */
+    val corridorNote: String = "",
 )
 
 object RadarDebugSnapshotBuilder {
@@ -166,6 +168,30 @@ object RadarDebugSnapshotBuilder {
             tiers = tiers,
             notification = notification,
             dataStatus = dataStatus,
+            corridorNote = corridorNote(zones, dataStatus),
         )
+    }
+
+    internal fun corridorNote(
+        zones: List<DangerZone>,
+        dataStatus: RadarTileDataStatus,
+    ): String {
+        val speedZones = zones.filter { it.kind == fr.geoking.gaston.aac.DangerZoneKind.SpeedControlArea }
+        val withApproaches = speedZones.count { it.approachPaths.isNotEmpty() }
+        val without = speedZones.size - withApproaches
+        return when {
+            dataStatus.lastError != null ->
+                "backend tile error: ${dataStatus.lastError} — no local corridor"
+            dataStatus.approachCount == 0 && withApproaches == 0 ->
+                "no backend approaches in tiles (source=${dataStatus.source}, " +
+                    "radars=${dataStatus.radarCount}) — no corridor drawn"
+            without > 0 ->
+                "$without nearby radar(s) lack backend approaches — no local corridor " +
+                    "($withApproaches with approaches, tile approaches=${dataStatus.approachCount})"
+            withApproaches > 0 ->
+                "$withApproaches radar(s) use backend approach corridors " +
+                    "(tile approaches=${dataStatus.approachCount})"
+            else -> "no nearby speed-control zones"
+        }
     }
 }
