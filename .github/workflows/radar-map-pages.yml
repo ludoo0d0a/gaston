@@ -390,3 +390,5 @@ jobs:
           OVERTURE_FIXTURE: "0"
           RADAR_REGION: lorraine
         run: node scripts/ingest/run.mjs --source=radar-approaches-overture --remote
+
+# redeploy 2026-12-26T10:08:10Z (quota token + optional GASTON_APP_API_KEY sync; no ingest)
