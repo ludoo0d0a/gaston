@@ -16,6 +16,7 @@ import {
   extractApproachesFromOsmXml,
   extractApproachesFromPbf,
   geofabrikUrl,
+  osmFrExtractUrl,
   sampleOsmFixtureXml,
 } from "../lib/osmExtractApproaches.mjs";
 import { persistApproaches, estimateStorageBytes } from "../lib/writeApproaches.mjs";
@@ -27,28 +28,24 @@ const BACKEND_ROOT = join(__dirname, "../../..");
 export const id = "radar-approaches-osm";
 
 /** Download PBF via curl (follows redirects; undici fetch often fails on Geofabrik). */
-function downloadPbf(url, dest) {
-  mkdirSync(dirname(dest), { recursive: true });
-  const r = spawnSync(
-    "curl",
-    [
-      "-4",
-      "-fsSL",
-      "--retry",
-      "12",
-      "--retry-delay",
-      "8",
-      "--retry-all-errors",
-      "--connect-timeout",
-      "45",
-      "--max-time",
-      "600",
-      "-o",
-      dest,
-      url,
-    ],
-    { stdio: ["ignore", "inherit", "inherit"] },
-  );
+function curlDownload(url, dest, { ipv4 = false } = {}) {
+  const args = [
+    ...(ipv4 ? ["-4"] : []),
+    "-fsSL",
+    "--retry",
+    "4",
+    "--retry-delay",
+    "6",
+    "--retry-all-errors",
+    "--connect-timeout",
+    "30",
+    "--max-time",
+    "600",
+    "-o",
+    dest,
+    url,
+  ];
+  const r = spawnSync("curl", args, { stdio: ["ignore", "inherit", "inherit"] });
   if (r.error) throw r.error;
   if (r.status !== 0) {
     throw new Error(`curl download failed status=${r.status} ${url}`);
@@ -57,7 +54,31 @@ function downloadPbf(url, dest) {
   if (size < 1_000_000) {
     throw new Error(`downloaded PBF too small (${size} bytes) — ${url}`);
   }
-  return dest;
+}
+
+function downloadPbf(urls, dest) {
+  mkdirSync(dirname(dest), { recursive: true });
+  let lastErr = null;
+  for (const url of urls) {
+    for (const ipv4 of [false, true]) {
+      try {
+        console.log(JSON.stringify({ event: "pbf_download_try", url, ipv4 }));
+        curlDownload(url, dest, { ipv4 });
+        return dest;
+      } catch (err) {
+        lastErr = err;
+        console.warn(
+          JSON.stringify({
+            event: "pbf_download_retry",
+            url,
+            ipv4,
+            error: String(err?.message || err),
+          }),
+        );
+      }
+    }
+  }
+  throw lastErr || new Error(`curl download failed ${urls.join(" ")}`);
 }
 
 export async function ingest(options = {}) {
@@ -114,8 +135,9 @@ export async function ingest(options = {}) {
     const pbfPath = options.pbfPath || process.env.OSM_PBF_PATH || cachePbf;
     if (!existsSync(pbfPath)) {
       const url = geofabrikUrl(region.geofabrik);
-      console.log(JSON.stringify({ event: "pbf_download_start", url }));
-      downloadPbf(url, pbfPath);
+      const fallback = osmFrExtractUrl(region.geofabrik);
+      console.log(JSON.stringify({ event: "pbf_download_start", url, fallback }));
+      downloadPbf([url, fallback], pbfPath);
       console.log(
         JSON.stringify({
           event: "pbf_download_done",

@@ -8,6 +8,7 @@ import {
   extractApproachesFromHighwayGeoJson,
   extractApproachesFromOsmXml,
   parseOsmEnforcementRelations,
+  osmFrExtractUrl,
   selectApproachLegs,
   continuationScoreExtras,
   isRoundabout,
@@ -312,6 +313,39 @@ describe("D1: never enter roundabout", () => {
   });
 });
 
+describe("length cap is per direction", () => {
+  it("still grows upstream when the downstream chain already exceeds the cap", () => {
+    // Motorway cap is 2 * 4000 m. Build a downstream chain longer than that
+    // and a separate upstream way; the inbound side must still attach.
+    const seed = way("seed", "motorway", [
+      [6.16313, 49.12895],
+      [6.16159, 49.12723],
+    ], { ref: "A 31", name: "A31", oneway: "yes" });
+    const upstream = way("up", "motorway", [
+      [6.17781, 49.13817],
+      [6.16313, 49.12895],
+    ], { ref: "A 31", name: "A31", oneway: "yes" });
+    upstream.nds[upstream.nds.length - 1] = seed.nds[0];
+    const downs = [];
+    let prev = seed;
+    // ~0.02 deg lat ≈ 2.2 km per step; 5 steps > 8 km downstream.
+    for (let i = 0; i < 5; i++) {
+      const lat0 = 49.12723 - i * 0.02;
+      const lat1 = lat0 - 0.02;
+      const w = way(`d${i}`, "motorway", [
+        [6.16159, lat0],
+        [6.16159, lat1],
+      ], { ref: "A 31", name: "A31", oneway: "yes" });
+      w.nds[0] = prev.nds[prev.nds.length - 1];
+      downs.push(w);
+      prev = w;
+    }
+    const chain = chainWaysFromSeed([seed, upstream, ...downs], seed);
+    assert.ok(chain.wayIds.includes("up"), `upstream missing: ${chain.wayIds}`);
+    assert.ok(chain.coords[0][1] > 49.13, `upstream far lat ${chain.coords[0][1]}`);
+  });
+});
+
 describe("E1: stay on snapped carriageway", () => {
   it("does not flip onto a parallel opposite oneway (dual carriageway)", () => {
     // Two parallel oneways that only meet via a U-turn-ish connector (large turn).
@@ -535,6 +569,19 @@ describe("G2: prefer enforcement relation device/from/to", () => {
     assert.ok(approaches.length >= 1);
     assert.equal(approaches[0].name, "Route Nationale");
     assert.ok((approaches[0].ref || "").includes("N1"));
+  });
+});
+
+describe("Geofabrik fallback URL", () => {
+  it("maps hyphenated région extracts onto the openstreetmap.fr mirror", () => {
+    assert.equal(
+      osmFrExtractUrl("europe/france/nord-pas-de-calais/nord-pas-de-calais-latest.osm.pbf"),
+      "https://download.openstreetmap.fr/extracts/europe/france/nord_pas_de_calais-latest.osm.pbf",
+    );
+    assert.equal(
+      osmFrExtractUrl("europe/luxembourg/luxembourg-latest.osm.pbf"),
+      "https://download.openstreetmap.fr/extracts/europe/luxembourg-latest.osm.pbf",
+    );
   });
 });
 

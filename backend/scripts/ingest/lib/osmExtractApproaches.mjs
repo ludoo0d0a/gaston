@@ -77,6 +77,21 @@ export function geofabrikUrl(relativePath) {
   return `${GEOFABRIK_BASE}/${relativePath}`;
 }
 
+/**
+ * openstreetmap.fr extract mirror. Hyphenated Geofabrik région folders become
+ * underscores, and the nested région directory is flattened.
+ */
+export function osmFrExtractUrl(relativePath) {
+  const p = String(relativePath);
+  if (p.startsWith("europe/luxembourg/")) {
+    return "https://download.openstreetmap.fr/extracts/europe/luxembourg-latest.osm.pbf";
+  }
+  const m = /^europe\/france\/[^/]+\/(.+)-latest\.osm\.pbf$/.exec(p);
+  if (!m) return `https://download.openstreetmap.fr/extracts/${p}`;
+  const slug = m[1].replaceAll("-", "_");
+  return `https://download.openstreetmap.fr/extracts/europe/france/${slug}-latest.osm.pbf`;
+}
+
 export function normalizeRoadName(name) {
   if (!name) return null;
   return String(name)
@@ -282,9 +297,14 @@ export function chainWaysFromSeed(ways, seed, {
 
   const grow = (forward) => {
     let changed = true;
-    while (changed && wayIds.length < maxWays) {
+    let addedWays = 0;
+    const startLen = polylineLengthM(coords);
+    // Cap each direction from the seed. A shared cap lets the downstream
+    // walk exhaust the budget so the inbound (upstream) side never grows
+    // (A31 fr_radar_113 stayed a 223 m stub).
+    while (changed && addedWays < maxWays) {
       changed = false;
-      if (polylineLengthM(coords) >= lengthCap) return;
+      if (polylineLengthM(coords) - startLen >= lengthCap) return;
       const tip = forward ? nds[nds.length - 1] : nds[0];
       const incoming = tipBearing(forward);
       const tipName = forward ? forwardTipName : backwardTipName;
@@ -329,6 +349,7 @@ export function chainWaysFromSeed(ways, seed, {
       usedWays.add(w.id);
       for (const n of w.nds) usedNodes.add(n);
       wayIds.push(w.id);
+      addedWays += 1;
       const wn = wayName(w.tags);
       if (forward) {
         forwardTipName = wn || tipName;
@@ -355,7 +376,7 @@ export function chainWaysFromSeed(ways, seed, {
             .concat(coords);
         }
       }
-      if (polylineLengthM(coords) > lengthCap) return;
+      if (polylineLengthM(coords) - startLen > lengthCap) return;
       changed = true;
     }
   };
