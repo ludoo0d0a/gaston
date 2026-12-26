@@ -1,5 +1,5 @@
 # Extract upstream road approaches from OSM (Geofabrik regional PBF) → D1 + R2.
-# Default region: Lorraine. Full France = matrix of 22 Geofabrik régions (not the
+# Default region: Lorraine. Full France = matrix of métropole + overseas Geofabrik régions (not the
 # ~5.1 GB national PBF). Each job: download region → osmium tags-filter → bbox
 # extract around radars → match → upsert D1 (batched, per-radar replace).
 
@@ -26,16 +26,20 @@ on:
           - champagne-ardenne
           - corse
           - franche-comte
+          - guadeloupe
+          - guyane
           - haute-normandie
           - ile-de-france
           - languedoc-roussillon
           - limousin
+          - martinique
           - midi-pyrenees
           - nord-pas-de-calais
           - pays-de-la-loire
           - picardie
           - poitou-charentes
           - provence-alpes-cote-d-azur
+          - reunion
           - rhone-alpes
           - luxembourg
       target:
@@ -63,6 +67,7 @@ on:
     paths:
       - ".github/triggers/run-france-approaches"
       - ".github/triggers/run-luxembourg-approaches"
+      - ".github/triggers/run-approaches-regions"
   schedule:
     # Weekly Sunday 04:00 UTC — Lorraine only (low write volume).
     - cron: "0 4 * * 0"
@@ -81,7 +86,7 @@ jobs:
           fetch-depth: 2
       - id: set
         run: |
-          FRANCE='["alsace","aquitaine","auvergne","basse-normandie","bourgogne","bretagne","centre","champagne-ardenne","corse","franche-comte","haute-normandie","ile-de-france","languedoc-roussillon","limousin","lorraine","midi-pyrenees","nord-pas-de-calais","pays-de-la-loire","picardie","poitou-charentes","provence-alpes-cote-d-azur","rhone-alpes"]'
+          FRANCE='["alsace","aquitaine","auvergne","basse-normandie","bourgogne","bretagne","centre","champagne-ardenne","corse","franche-comte","guadeloupe","guyane","haute-normandie","ile-de-france","languedoc-roussillon","limousin","lorraine","martinique","midi-pyrenees","nord-pas-de-calais","pays-de-la-loire","picardie","poitou-charentes","provence-alpes-cote-d-azur","reunion","rhone-alpes"]'
           if [ "${{ github.event_name }}" = "schedule" ]; then
             echo 'regions=["lorraine"]' >> "$GITHUB_OUTPUT"
             echo "target=remote" >> "$GITHUB_OUTPUT"
@@ -98,13 +103,29 @@ jobs:
             fi
             echo "changed_files=${CHANGED}" >> "$GITHUB_STEP_SUMMARY"
             REGIONS_JSON=""
+            if echo "$CHANGED" | grep -q 'run-approaches-regions'; then
+              # One region key per line (comments/# and blanks ignored)
+              REGIONS_JSON=$(python3 -c "
+from pathlib import Path
+import json
+keys=[]
+for line in Path('.github/triggers/run-approaches-regions').read_text().splitlines():
+    s=line.split('#',1)[0].strip()
+    if s: keys.append(s)
+print(json.dumps(keys))
+")
+            fi
             if echo "$CHANGED" | grep -q 'run-france-approaches'; then
-              REGIONS_JSON="$FRANCE"
+              if [ -n "$REGIONS_JSON" ]; then
+                REGIONS_JSON=$(python3 -c "import json,sys; a=json.loads(sys.argv[1]); b=json.loads(sys.argv[2]); print(json.dumps(list(dict.fromkeys(a+b))))" "$REGIONS_JSON" "$FRANCE")
+              else
+                REGIONS_JSON="$FRANCE"
+              fi
             fi
             if echo "$CHANGED" | grep -q 'run-luxembourg-approaches'; then
               if [ -n "$REGIONS_JSON" ]; then
-                # Merge LU into the FR list
-                REGIONS_JSON=$(python3 -c "import json,sys; a=json.loads(sys.argv[1]); a.append('luxembourg'); print(json.dumps(a))" "$REGIONS_JSON")
+                # Merge LU into the list
+                REGIONS_JSON=$(python3 -c "import json,sys; a=json.loads(sys.argv[1]); a.append('luxembourg'); print(json.dumps(list(dict.fromkeys(a))))" "$REGIONS_JSON")
               else
                 REGIONS_JSON='["luxembourg"]'
               fi

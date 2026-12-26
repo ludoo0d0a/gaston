@@ -33,7 +33,9 @@ function frRegion(name, minLat, maxLat, minLon, maxLon) {
 /**
  * Geofabrik regional extracts — each fits GitHub-hosted runners.
  * Prefer matrix over `france` meta-region rather than the ~5.1 GB national PBF.
- * Bboxes are padded so border radars are not dropped between régions.
+ * Bboxes are padded / overlapped so border radars are not dropped between regions
+ * (notably the former Lorraine south / Franche-Comte north gap ~48.1-48.25).
+ * Overseas DOM: Guadeloupe, Martinique, Guyane, Reunion (Mayotte has 0 fixed radars).
  */
 export const REGIONS = {
   alsace: frRegion("alsace", 47.25, 49.25, 6.7, 8.35),
@@ -45,12 +47,15 @@ export const REGIONS = {
   centre: frRegion("centre", 46.2, 49.0, -0.1, 3.3),
   "champagne-ardenne": frRegion("champagne-ardenne", 47.7, 50.2, 3.2, 6.0),
   corse: frRegion("corse", 41.25, 43.1, 8.4, 9.7),
-  "franche-comte": frRegion("franche-comte", 46.1, 48.1, 5.2, 7.3),
+  "franche-comte": frRegion("franche-comte", 46.1, 48.4, 5.2, 7.3),
+  guadeloupe: frRegion("guadeloupe", 15.8, 16.55, -61.85, -60.95),
+  guyane: frRegion("guyane", 2.05, 5.85, -54.65, -51.55),
   "haute-normandie": frRegion("haute-normandie", 48.6, 50.15, -0.05, 2.0),
   "ile-de-france": frRegion("ile-de-france", 48.05, 49.3, 1.3, 3.7),
   "languedoc-roussillon": frRegion("languedoc-roussillon", 42.25, 45.2, 1.6, 5.0),
   limousin: frRegion("limousin", 44.8, 46.6, 0.5, 2.7),
-  lorraine: frRegion("lorraine", 48.25, 49.7, 4.9, 7.35),
+  lorraine: frRegion("lorraine", 47.95, 49.7, 4.9, 7.35),
+  martinique: frRegion("martinique", 14.35, 14.9, -61.25, -60.8),
   "midi-pyrenees": frRegion("midi-pyrenees", 42.2, 45.2, -0.4, 4.1),
   "nord-pas-de-calais": frRegion("nord-pas-de-calais", 49.9, 51.15, 1.4, 4.4),
   "pays-de-la-loire": frRegion("pays-de-la-loire", 46.1, 48.7, -2.7, 1.1),
@@ -63,11 +68,14 @@ export const REGIONS = {
     4.1,
     7.9,
   ),
+  reunion: frRegion("reunion", -21.45, -20.8, 55.15, 55.9),
   "rhone-alpes": frRegion("rhone-alpes", 44.0, 46.6, 3.7, 7.3),
   luxembourg: {
     ...LU_BBOX,
     geofabrik: "europe/luxembourg/luxembourg-latest.osm.pbf",
     country: "LU",
+    /** Pad Overpass highway fetch past the Geofabrik LU cut so BE/DE border roads snap. */
+    overpassPadDeg: 0.06,
   },
 };
 

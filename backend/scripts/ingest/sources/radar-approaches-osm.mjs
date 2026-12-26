@@ -147,7 +147,20 @@ export async function ingest(options = {}) {
         }),
       );
     }
-    approaches = extractApproachesFromPbf(pbfPath, radars, { datasetVersion });
+    const overpassPad = Number(region.overpassPadDeg) || 0;
+    const overpassBbox =
+      overpassPad > 0
+        ? {
+            minLat: region.minLat - overpassPad,
+            maxLat: region.maxLat + overpassPad,
+            minLon: region.minLon - overpassPad,
+            maxLon: region.maxLon + overpassPad,
+          }
+        : null;
+    approaches = await extractApproachesFromPbf(pbfPath, radars, {
+      datasetVersion,
+      overpassBbox,
+    });
   }
 
   const bytes = estimateStorageBytes(approaches);

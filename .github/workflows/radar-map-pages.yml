@@ -90,7 +90,8 @@ jobs:
           command: pages deploy . --project-name=gaston-radars --branch=main --commit-dirty=true
 
       # Admin override writes (Pages → Worker) need Pages secret GASTON_APP_API_KEY
-      # equal to Worker APP_API_KEY. Prefer an existing Actions secret; never invent one.
+      # equal to Worker APP_API_KEY. When the owner adds GH secret GASTON_APP_API_KEY,
+      # this step copies it onto Pages (also accepts APP_API_KEY / GASTON_API_KEY).
       - name: Sync GASTON_APP_API_KEY onto Pages (from GH secret if present)
         env:
           CANDIDATE_PAGES: ${{ secrets.GASTON_APP_API_KEY }}

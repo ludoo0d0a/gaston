@@ -5,12 +5,19 @@ import {
   extractApproachesFromHighwayGeoJson,
   sampleOsmFixtureXml,
 } from "./osmExtractApproaches.mjs";
-import { bearingDeltaDeg } from "./geoMath.mjs";
 import {
   extractApproachesFromOvertureRows,
   sampleOvertureRows,
 } from "./overtureExtractApproaches.mjs";
-import { trimTowardRadar, polylineLengthM } from "./geoMath.mjs";
+import {
+  bearingDeltaDeg,
+  trimTowardRadar,
+  polylineLengthM,
+  minDistToPolylineM,
+  nearestOnPolyline,
+  splitApproachesAtRadar,
+  haversineM,
+} from "./geoMath.mjs";
 
 describe("OSM extract", () => {
   it("matches fixture way to nearby radar", () => {
@@ -203,5 +210,52 @@ describe("geoMath trimTowardRadar", () => {
     const farDist = Math.hypot(first[1] - 48.694, first[0] - 6.184);
     assert.ok(tipDist <= farDist);
     assert.ok(polylineLengthM(trimmed) > 0);
+  });
+});
+
+describe("geoMath point-to-segment snap", () => {
+  // Sparse nodes ~400 m apart; radar sits ~10 m beside the mid-segment.
+  const sparse = [
+    [6.0, 48.0],
+    [6.005, 48.0], // ~370 m east
+  ];
+  const midLon = 6.0025;
+  const radarLat = 48.0 + 10 / 111320; // ~10 m north of the segment
+  const radarLon = midLon;
+
+  it("minDistToPolylineM uses segment projection, not nearest vertex", () => {
+    const vertexMin = Math.min(
+      haversineM(sparse[0][1], sparse[0][0], radarLat, radarLon),
+      haversineM(sparse[1][1], sparse[1][0], radarLat, radarLon),
+    );
+    assert.ok(vertexMin > 120, `vertex-only would miss: ${vertexMin}`);
+    const seg = minDistToPolylineM(sparse, radarLat, radarLon);
+    assert.ok(seg < 20, `segment dist ${seg}`);
+    assert.ok(seg < 120);
+  });
+
+  it("splitApproachesAtRadar snaps tip onto the segment (not a far vertex)", () => {
+    const legs = splitApproachesAtRadar(sparse, radarLat, radarLon, 500);
+    assert.equal(legs.length, 2);
+    for (const leg of legs) {
+      const tip = leg.coordinates[leg.coordinates.length - 1];
+      const tipDist = haversineM(tip[1], tip[0], radarLat, radarLon);
+      assert.ok(tipDist < 20, `tip snap ${tipDist}`);
+    }
+    const nearest = nearestOnPolyline(sparse, radarLat, radarLon);
+    assert.ok(nearest.distM < 20);
+    assert.ok(nearest.t > 0.2 && nearest.t < 0.8);
+  });
+
+  it("Mont-Blanc-style tunnel trunk within SNAP_M is accepted by distance", () => {
+    // Radar ~98 m from a long tunnel trunk with sparse nodes (repro pattern).
+    const tunnel = [
+      [6.90, 45.862],
+      [6.905, 45.864],
+    ];
+    const lat = 45.863;
+    const lon = 6.9024;
+    const d = minDistToPolylineM(tunnel, lat, lon);
+    assert.ok(d < 120, `tunnel segment dist ${d}`);
   });
 });

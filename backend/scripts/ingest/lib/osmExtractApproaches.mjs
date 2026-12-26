@@ -549,7 +549,9 @@ export function matchWaysToRadars(
 ) {
   const now = new Date().toISOString();
   const out = [];
-  /** Carriageway centerlines can sit >80 m from gantries / median radars. */
+  /** Carriageway centerlines can sit >80 m from gantries / median radars.
+   *  tunnel=yes ways (e.g. Tunnel du Mont-Blanc) are valid snaps — they are
+   *  drivable trunks, not pedestrian shortcuts. */
   const SNAP_M = 120;
   const drivables = ways.filter(
     (w) => DRIVABLE.has(w.tags?.highway) && !isRoundabout(w.tags),
@@ -841,6 +843,7 @@ export function waysFromHighwayGeoJson(geojsonText) {
         oneway: props.oneway,
         junction: props.junction,
         direction: props.direction,
+        tunnel: props.tunnel,
       },
       coords,
       nds,
@@ -913,7 +916,102 @@ export function pbfToEnforcementXml(pbfPath, outPath, { bbox = null } = {}) {
   return { ok: true };
 }
 
-export function extractApproachesFromPbf(pbfPath, radars, { datasetVersion = null } = {}) {
+const OVERPASS_ENDPOINTS = [
+  "https://overpass.openstreetmap.fr/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+];
+
+/**
+ * Fetch drivable highway LineStrings for a bbox via Overpass (GeoJSON FeatureCollection text).
+ * Used to supplement Geofabrik extracts that clip at national borders (LU↔BE/DE).
+ */
+export async function fetchOverpassDrivableGeoJson(bbox, { timeoutSec = 180 } = {}) {
+  const { minLat, minLon, maxLat, maxLon } = bbox;
+  const hw = [...DRIVABLE].join("|");
+  const query = `
+[out:json][timeout:${timeoutSec}];
+way["highway"~"^(${hw})$"](${minLat},${minLon},${maxLat},${maxLon});
+out geom;
+`.trim();
+  let lastErr = null;
+  for (const endpoint of OVERPASS_ENDPOINTS) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), (timeoutSec + 30) * 1000);
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        signal: ctrl.signal,
+        headers: {
+          "user-agent":
+            "Mozilla/5.0 (compatible; gaston-backend-ingest/0.1; +https://github.com/geoking)",
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: `data=${encodeURIComponent(query)}`,
+      });
+      const body = await res.text();
+      if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
+      const data = JSON.parse(body);
+      const features = [];
+      for (const el of data.elements || []) {
+        if (el.type !== "way" || !Array.isArray(el.geometry) || el.geometry.length < 2) continue;
+        const highway = el.tags?.highway;
+        if (!DRIVABLE.has(highway)) continue;
+        features.push({
+          type: "Feature",
+          properties: {
+            id: `way/${el.id}`,
+            highway,
+            name: el.tags?.name,
+            ref: el.tags?.ref,
+            maxspeed: el.tags?.maxspeed,
+            oneway: el.tags?.oneway,
+            junction: el.tags?.junction,
+            direction: el.tags?.direction,
+            tunnel: el.tags?.tunnel,
+          },
+          geometry: {
+            type: "LineString",
+            coordinates: el.geometry.map((g) => [g.lon, g.lat]),
+          },
+        });
+      }
+      return JSON.stringify({ type: "FeatureCollection", features });
+    } catch (err) {
+      lastErr = err;
+      console.warn(
+        JSON.stringify({
+          event: "overpass_drivable_retry",
+          endpoint,
+          error: String(err?.message || err),
+        }),
+      );
+    } finally {
+      clearTimeout(t);
+    }
+  }
+  throw lastErr || new Error("Overpass drivable fetch failed");
+}
+
+/** Merge way lists by id; keep the longer geometry when both exist. */
+export function mergeWaysById(primary, extra) {
+  const byId = new Map();
+  for (const w of primary || []) byId.set(String(w.id), w);
+  for (const w of extra || []) {
+    const id = String(w.id);
+    const prev = byId.get(id);
+    if (!prev || (w.coords?.length || 0) > (prev.coords?.length || 0)) {
+      byId.set(id, w);
+    }
+  }
+  return [...byId.values()];
+}
+
+export async function extractApproachesFromPbf(
+  pbfPath,
+  radars,
+  { datasetVersion = null, overpassBbox = null, extraWays = [] } = {},
+) {
   if (!pbfPath || !existsSync(pbfPath)) return [];
   const work = join(tmpdir(), `gaston-osm-${Date.now()}`);
   mkdirSync(work, { recursive: true });
@@ -932,8 +1030,33 @@ export function extractApproachesFromPbf(pbfPath, radars, { datasetVersion = nul
   if (!converted.ok) {
     throw new Error(converted.error);
   }
-  const text = readFileSync(geojsonPath, "utf8");
-  const ways = waysFromHighwayGeoJson(text);
+  const geoText = readFileSync(geojsonPath, "utf8");
+  let ways = waysFromHighwayGeoJson(geoText);
+
+  if (overpassBbox) {
+    try {
+      const oj = await fetchOverpassDrivableGeoJson(overpassBbox);
+      const ow = waysFromHighwayGeoJson(oj);
+      ways = mergeWaysById(ways, ow);
+      console.log(
+        JSON.stringify({
+          event: "overpass_drivable_merged",
+          overpass_ways: ow.length,
+          total_ways: ways.length,
+        }),
+      );
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          event: "overpass_drivable_skip",
+          error: String(err?.message || err),
+        }),
+      );
+    }
+  }
+  if (extraWays?.length) {
+    ways = mergeWaysById(ways, extraWays);
+  }
 
   let enforcements = [];
   let nodes = null;

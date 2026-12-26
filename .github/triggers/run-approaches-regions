@@ -1,0 +1,29 @@
+# Affected regions for snap-fix + overseas extract coverage (2026-12-26).
+# Métropole: regions that still had no_drivable_snap after prior ingest, plus
+# Lorraine/Franche-Comté bbox-gap closure. Skip auvergne/corse/nord (0 misses).
+alsace
+aquitaine
+basse-normandie
+bourgogne
+bretagne
+centre
+champagne-ardenne
+franche-comte
+haute-normandie
+ile-de-france
+languedoc-roussillon
+limousin
+lorraine
+midi-pyrenees
+pays-de-la-loire
+picardie
+poitou-charentes
+provence-alpes-cote-d-azur
+rhone-alpes
+# Overseas DOM (Geofabrik extracts; Mayotte skipped — 0 fixed radars)
+guadeloupe
+martinique
+guyane
+reunion
+# LU: Geofabrik + Overpass border highway supplement
+luxembourg
