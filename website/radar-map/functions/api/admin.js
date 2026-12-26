@@ -5,14 +5,15 @@
  * POST body:
  *   action: "reload-radars" | "recompute-corridors" | "complete-addresses"
  *         | "set-radar-override" | "delete-radar-override" | "get-radar-override"
- *         | "recompute-radar-approaches"
+ *         | "recompute-radar-approaches" | "recompute-region"
  *   country: "<code>" | "all"
+ *   region: Geofabrik key (for recompute-region)
  *   reset: true → remise à zéro (seed --replace)
  *   Advanced (optional): target, overture
  *   Override fields: radar_id, bidirectional, direction, disabled, note
  *   Single-radar recompute: radar_id, lat?, lon?, region?
  *
- * GET → countries registry + live counts + is_admin.
+ * GET → countries + R2 tile manifest region/country stats (0 D1) + is_admin.
  */
 import {
   COUNTRIES,
@@ -21,6 +22,7 @@ import {
   countriesForUi,
 } from "../_shared/countries.js";
 import { pickGeofabrikRegion } from "../_shared/geofabrikRegion.js";
+import { PIPELINE_REGIONS } from "../_shared/pipelineRegions.js";
 import {
   accessEmail,
   workerAdmin,
@@ -134,9 +136,76 @@ async function countCountry(country) {
   }
 }
 
+async function fetchTilesManifest(_context) {
+  try {
+    // Public endpoint — no Access JWT / no D1.
+    const res = await fetch(`${API}/v1/tiles/manifest`, {
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) return null;
+    const got = await res.json();
+    if (got?.version) return got;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function mergeRegionRows(manifest) {
+  const byKey = new Map(
+    (manifest?.regions || []).map((r) => [r.region, r]),
+  );
+  return PIPELINE_REGIONS.map((def) => {
+    const row = byKey.get(def.key);
+    if (row) {
+      return {
+        ...row,
+        label: def.label,
+        country: row.country || def.country,
+      };
+    }
+    return {
+      region: def.key,
+      label: def.label,
+      country: def.country,
+      radars: 0,
+      with_approaches: 0,
+      coverage_pct: 0,
+      single_sens: 0,
+      double_sens: 0,
+      overrides: 0,
+      missing_address: 0,
+      last_computed_at: null,
+      status: "pending",
+      dataset_version: manifest?.version || null,
+      github_run_url: manifest?.github_run_url || null,
+    };
+  });
+}
+
 export async function onRequestGet(context) {
   const email = accessEmail(context.request);
-  const byCountry = await Promise.all(COUNTRIES.map((c) => countCountry(c)));
+  const manifest = await fetchTilesManifest(context);
+  // Prefer R2 manifest (0 D1). Only sample the public API when no tiles yet.
+  let byCountry = manifest?.countries || [];
+  if (!manifest) {
+    byCountry = await Promise.all(COUNTRIES.map((c) => countCountry(c)));
+  } else {
+    byCountry = COUNTRIES.map((c) => {
+      const row = (manifest.countries || []).find((x) => x.country === c.code);
+      return {
+        ok: true,
+        code: c.code,
+        label: c.label,
+        flag: c.flag,
+        radars: row?.radars ?? 0,
+        approaches: row?.with_approaches ?? 0,
+        coverage_pct: row?.coverage_pct ?? 0,
+        limited: false,
+        source: "r2-manifest",
+      };
+    });
+  }
   return Response.json({
     ok: true,
     ref: REF,
@@ -144,7 +213,18 @@ export async function onRequestGet(context) {
     admin_email: isAdminEmail(email) ? email : null,
     actions_url: ACTIONS,
     ...countriesForUi(),
+    pipeline_regions: PIPELINE_REGIONS,
     counts_by_country: byCountry,
+    regions: mergeRegionRows(manifest),
+    tiles_manifest: manifest
+      ? {
+          version: manifest.version,
+          generated_at: manifest.generated_at,
+          counts: manifest.counts,
+          github_run_url: manifest.github_run_url || null,
+          source: "r2",
+        }
+      : null,
     workflows: Object.fromEntries(
       COUNTRIES.map((c) => [
         c.code,
@@ -152,6 +232,7 @@ export async function onRequestGet(context) {
       ]).concat([
         ["osm", `${ACTIONS}/workflows/radar-approaches-osm.yml`],
         ["overture", `${ACTIONS}/workflows/radar-approaches-overture.yml`],
+        ["tiles", `${ACTIONS}/workflows/radar-tiles.yml`],
       ]),
     ),
   });
@@ -238,6 +319,56 @@ export async function onRequestPost(context) {
       },
     );
     return Response.json(saved, { status: saved.ok ? 200 : saved.status || 502 });
+  }
+
+  if (action === "recompute-region") {
+    const region = String(body.region || "").trim();
+    if (!region || !PIPELINE_REGIONS.some((r) => r.key === region)) {
+      return Response.json(
+        {
+          ok: false,
+          error: "bad_region",
+          message: `Région inconnue. Connues : ${PIPELINE_REGIONS.map((r) => r.key).join(", ")}`,
+        },
+        { status: 400 },
+      );
+    }
+    const token = context.env.GITHUB_DISPATCH_TOKEN;
+    const target = body.target === "local" ? "local" : "remote";
+    const jobs = [
+      await dispatchWorkflow(
+        token,
+        "radar-approaches-osm.yml",
+        "Radar approaches (OSM)",
+        {
+          region,
+          target,
+          fixture: "false",
+          limit: "",
+          radar_ids: "",
+        },
+      ),
+      await dispatchWorkflow(
+        token,
+        "radar-tiles.yml",
+        "Radar tiles (R2)",
+        {
+          mode: "from-dumps",
+          upload: "true",
+        },
+      ),
+    ];
+    const allOk = jobs.every((j) => j.ok);
+    return Response.json(
+      {
+        ok: allOk,
+        message: allOk
+          ? `Recalcul ${region} lancé (OSM + tiles)`
+          : "Échec partiel du dispatch",
+        jobs,
+      },
+      { status: allOk ? 200 : 502 },
+    );
   }
 
   if (action === "recompute-radar-approaches") {
@@ -410,7 +541,7 @@ export async function onRequestPost(context) {
       {
         error: "unknown_action",
         message:
-          "Actions : reload-radars | recompute-corridors | complete-addresses | set-radar-override | delete-radar-override | get-radar-override | recompute-radar-approaches",
+          "Actions : reload-radars | recompute-corridors | complete-addresses | set-radar-override | delete-radar-override | get-radar-override | recompute-radar-approaches | recompute-region",
       },
       { status: 400 },
     );

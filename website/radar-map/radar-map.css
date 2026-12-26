@@ -420,7 +420,7 @@ body {
   min-height: 100%;
 }
 .admin-shell {
-  max-width: 28rem;
+  max-width: 56rem;
   margin: 0 auto;
   padding: 1rem 1rem 2.5rem;
   width: 100%;
@@ -504,6 +504,75 @@ body {
   color: var(--muted);
   min-height: 1em;
 }
+.region-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0 0.75rem;
+}
+.region-toolbar .m3-label { margin: 0; }
+.region-table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.region-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+.region-table th,
+.region-table td {
+  text-align: left;
+  padding: 0.45rem 0.4rem;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  white-space: nowrap;
+}
+.region-table th {
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.region-table .status-pill {
+  display: inline-block;
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: var(--md-sys-color-surface-container-high);
+}
+.region-table .status-pill.is-ok { color: #0f6b3a; }
+.region-table .status-pill.is-failed { color: var(--md-sys-color-error); }
+.region-table .status-pill.is-pending,
+.region-table .status-pill.is-stale { color: var(--muted); }
+.region-cards { display: none; }
+.region-card {
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+.region-card:last-child { border-bottom: 0; }
+.region-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+.region-card-head strong { font-size: 0.95rem; }
+.region-card-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.25rem 0.75rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.region-card-meta b { color: var(--ink); font-weight: 600; }
+.region-card-actions { margin-top: 0.5rem; }
+@media (max-width: 720px) {
+  .region-table-wrap { display: none; }
+  .region-cards { display: block; }
+}
 .m3-select {
   font: 500 0.95rem var(--font);
   padding: 0.65rem 0.75rem;
@@ -559,6 +628,11 @@ body {
 .m3-btn-filled {
   background: var(--md-sys-color-primary);
   color: var(--md-sys-color-on-primary);
+}
+.m3-btn-sm {
+  padding: 0.35rem 0.65rem;
+  font-size: 0.8rem;
+  min-height: 2rem;
 }
 .m3-btn-tonal {
   background: var(--md-sys-color-secondary-container);

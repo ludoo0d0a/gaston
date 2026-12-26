@@ -1,12 +1,20 @@
 /**
- * Optional durable tile snapshots on R2 (DUMPS).
- * Written after a Cache-API miss fills from D1; read before D1 on cold edge.
- * Ingest can also bump dataset version without rewriting every tile — old
- * prefixes become unreachable once the version key changes.
+ * Radar JSON tiles on R2 (DUMPS).
+ * v1: opportunistic viewport snapshots (legacy Cache-miss fill).
+ * v2: precomputed geohash cells + manifest from GitHub Actions.
  */
 
+import {
+  R2_PREFIX,
+  cellObjectKey,
+  manifestObjectKey,
+} from "./radarTileScheme";
+
+export type RadarTileKind = "radar-map" | "radar-roads";
+
+/** @deprecated v1 opportunistic keys — kept for Cache-miss warm path. */
 export function r2TileObjectKey(
-  kind: "radar-map" | "radar-roads",
+  kind: RadarTileKind,
   version: string,
   cellsKey: string,
   extra = "",
@@ -18,7 +26,7 @@ export function r2TileObjectKey(
 
 export async function getR2TileJson(
   env: Env,
-  kind: "radar-map" | "radar-roads",
+  kind: RadarTileKind,
   version: string,
   cellsKey: string,
   extra = "",
@@ -37,7 +45,7 @@ export async function getR2TileJson(
 
 export async function putR2TileJson(
   env: Env,
-  kind: "radar-map" | "radar-roads",
+  kind: RadarTileKind,
   version: string,
   cellsKey: string,
   extra: string,
@@ -55,6 +63,124 @@ export async function putR2TileJson(
       },
     );
   } catch {
-    /* R2 optional — never fail the request */
+    /* R2 optional */
+  }
+}
+
+export type RadarTilesManifest = {
+  scheme: string;
+  version: string;
+  generated_at: string;
+  counts: {
+    radars: number;
+    approaches: number;
+    tiles: number;
+    by_country: Record<string, number>;
+  };
+  countries?: Array<Record<string, unknown>>;
+  regions?: Array<Record<string, unknown>>;
+  tiles: Array<{
+    cell: string;
+    precision: number;
+    hash: string;
+    radar_count: number;
+    approach_count?: number;
+    bytes?: number;
+  }>;
+  split?: Record<string, string[]>;
+  github_run_url?: string | null;
+};
+
+type MemManifest = { manifest: RadarTilesManifest; at: number };
+let manifestMemory: MemManifest | null = null;
+const MANIFEST_TTL_MS = 60_000;
+
+export function clearManifestMemory(): void {
+  manifestMemory = null;
+}
+
+export async function getRadarTilesManifest(
+  env: Env,
+): Promise<RadarTilesManifest | null> {
+  const now = Date.now();
+  if (
+    manifestMemory &&
+    now - manifestMemory.at < MANIFEST_TTL_MS &&
+    manifestMemory.manifest?.version
+  ) {
+    return manifestMemory.manifest;
+  }
+  const bucket = env.DUMPS;
+  if (!bucket) return null;
+  try {
+    const obj = await bucket.get(manifestObjectKey());
+    if (!obj) return null;
+    const text = await obj.text();
+    if (!text) return null;
+    const manifest = JSON.parse(text) as RadarTilesManifest;
+    if (!manifest?.version) return null;
+    manifestMemory = { manifest, at: now };
+    return manifest;
+  } catch {
+    return null;
+  }
+}
+
+export async function getRadarCellTile(
+  env: Env,
+  version: string,
+  cell: string,
+): Promise<object | null> {
+  const bucket = env.DUMPS;
+  if (!bucket) return null;
+  try {
+    const obj = await bucket.get(cellObjectKey(version, cell));
+    if (!obj) return null;
+    const text = await obj.text();
+    return text ? (JSON.parse(text) as object) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function putRadarCellTile(
+  env: Env,
+  version: string,
+  cell: string,
+  body: unknown,
+): Promise<boolean> {
+  const bucket = env.DUMPS;
+  if (!bucket) return false;
+  try {
+    await bucket.put(cellObjectKey(version, cell), JSON.stringify(body), {
+      httpMetadata: { contentType: "application/json; charset=utf-8" },
+      customMetadata: { dataset_version: version, cell },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function putRadarTilesManifest(
+  env: Env,
+  manifest: RadarTilesManifest,
+): Promise<boolean> {
+  const bucket = env.DUMPS;
+  if (!bucket) return false;
+  try {
+    const text = JSON.stringify(manifest);
+    await bucket.put(manifestObjectKey(), text, {
+      httpMetadata: { contentType: "application/json; charset=utf-8" },
+    });
+    await bucket.put(
+      `${R2_PREFIX}/${encodeURIComponent(manifest.version)}/manifest.json`,
+      text,
+      { httpMetadata: { contentType: "application/json; charset=utf-8" } },
+    );
+    manifestMemory = { manifest, at: Date.now() };
+    return true;
+  } catch {
+    return false;
   }
 }

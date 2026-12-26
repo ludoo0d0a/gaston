@@ -2,6 +2,8 @@
 
 Source provider-agnostique des polylignes de route **en amont** de chaque radar fixe, servie par le Worker Gaston (`/v1/radar-roads`) à la place d’Overpass public (trop restrictif).
 
+**Serving path (2026-12):** precomputed **R2 geohash tiles** + Cache API — see [`radar-tiles.md`](radar-tiles.md). D1 remains for overrides / fallback only; map and `/v1/radar-roads` prefer tiles (0 D1 reads when the manifest is published).
+
 ## Schéma interne (`radar_approaches`)
 
 | Champ | Description |

@@ -8,6 +8,10 @@ import kotlin.math.absoluteValue
 /**
  * [RoadGeometrySource] backed by Gaston Worker `/v1/radar-roads`
  * (precomputed OSM / Overture upstream approaches).
+ *
+ * When R2 geohash tiles are published, the Worker assembles this from tiles
+ * (0 D1). App Room caches should key by **tile cell + dataset_version**
+ * (`meta.dataset_version` / `x-gaston-dataset-version`) — see docs/radar-tiles.md.
  */
 class BackendRoadGeometrySource(
     private val apiClient: GastonRadarRoadsApiClient,

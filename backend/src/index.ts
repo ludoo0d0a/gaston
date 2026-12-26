@@ -26,7 +26,13 @@ import {
 } from "./radarOverrides";
 import { requireWebMapAccess } from "./webMapAuth";
 import { searchRadarRoads } from "./radarRoads";
-import { getR2TileJson, putR2TileJson } from "./r2Tiles";
+import {
+  getRadarCellTile,
+  getRadarTilesManifest,
+  getR2TileJson,
+  putR2TileJson,
+} from "./r2Tiles";
+import { assembleFromTiles } from "./radarTileServe";
 import { estimateTollFromEnv } from "./toll";
 import { searchZones } from "./zones";
 
@@ -103,20 +109,46 @@ async function handleFetch(
       ? { minLat, maxLat, minLon, maxLon }
       : bboxAround(parsed.lat, parsed.lon, Math.min(50, parsed.radiusKm || 15));
     const limit = Math.min(200, parsed.limit);
-    const version = await getDatasetVersion(env);
+    const centerLat = hasBbox ? (minLat + maxLat) / 2 : parsed.lat;
+    const centerLon = hasBbox ? (minLon + maxLon) / 2 : parsed.lon;
+
+    // Prefer precomputed R2 geohash tiles (0 D1). Fall back to D1 path if no manifest.
+    const assembled = await assembleFromTiles(env, {
+      minLat: box.minLat,
+      maxLat: box.maxLat,
+      minLon: box.minLon,
+      maxLon: box.maxLon,
+      centerLat,
+      centerLon,
+      limit,
+      kind: "radar-map",
+    });
+    const version =
+      assembled?.version || (await getDatasetVersion(env));
     const cellsKey = cellsKeyForBbox(
       box.minLat,
       box.maxLat,
       box.minLon,
       box.maxLon,
     );
-    const extra = `p=${provider || ""}|lim=${limit}`;
+    const extra = `p=${provider || ""}|lim=${limit}|tiles=${assembled ? 1 : 0}`;
     const etag = buildEtag(version, "radar-map", cellsKey, extra);
     if (etagMatches(request.headers.get("if-none-match"), etag)) {
       return withCors(notModifiedResponse(etag, version));
     }
     const cached = await matchTileCache("radar-map", version, cellsKey, extra);
     if (cached) return withCors(withCacheHeaders(cached, etag, version, "hit"));
+
+    if (assembled) {
+      const res = withCacheHeaders(json(assembled.body), etag, version, "miss");
+      ctx.waitUntil(
+        Promise.all([
+          putTileCache("radar-map", version, cellsKey, extra, res.clone(), etag),
+          putLastGoodByUrl(request, res.clone()),
+        ]),
+      );
+      return res;
+    }
 
     const fromR2 = await getR2TileJson(env, "radar-map", version, cellsKey, extra);
     if (fromR2) {
@@ -157,6 +189,57 @@ async function handleFetch(
       ]),
     );
     return res;
+  }
+
+  // Tile manifest / single cell (0 D1 when R2 present).
+  if (request.method === "GET" && url.pathname === "/v1/tiles/manifest") {
+    const webAuth = requireWebMapAccess(request, env);
+    if (webAuth) return withCors(webAuth);
+    const manifest = await getRadarTilesManifest(env);
+    if (!manifest) {
+      return withCors(
+        jsonError(404, "no_manifest", "Radar tiles manifest not published yet"),
+      );
+    }
+    return withCors(
+      new Response(JSON.stringify(manifest), {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "public, max-age=60",
+          "x-gaston-dataset-version": manifest.version,
+          "x-gaston-cache": "r2-manifest",
+        },
+      }),
+    );
+  }
+
+  if (request.method === "GET" && url.pathname.startsWith("/v1/tiles/")) {
+    const webAuth = requireWebMapAccess(request, env);
+    if (webAuth) return withCors(webAuth);
+    const cell = decodeURIComponent(url.pathname.slice("/v1/tiles/".length));
+    if (!cell || cell.includes("/")) {
+      return withCors(jsonError(400, "bad_cell", "Expected /v1/tiles/{geohash}"));
+    }
+    const manifest = await getRadarTilesManifest(env);
+    if (!manifest?.version) {
+      return withCors(jsonError(404, "no_manifest", "No tile manifest"));
+    }
+    const tile = await getRadarCellTile(env, manifest.version, cell);
+    if (!tile) {
+      return withCors(jsonError(404, "no_tile", `No tile for cell ${cell}`));
+    }
+    return withCors(
+      new Response(JSON.stringify(tile), {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "public, max-age=60, stale-while-revalidate=600",
+          etag: `W/"${manifest.version}:${cell}"`,
+          "x-gaston-dataset-version": manifest.version,
+        },
+      }),
+    );
   }
 
   // Admin (Access JWT + email allowlist). Not APP_API_KEY — that stays for the mobile app.
@@ -215,14 +298,25 @@ async function handleFetch(
       parsed.lon,
       Math.min(50, parsed.radiusKm || 15),
     );
-    const version = await getDatasetVersion(env);
+    const assembled = await assembleFromTiles(env, {
+      minLat: box.minLat,
+      maxLat: box.maxLat,
+      minLon: box.minLon,
+      maxLon: box.maxLon,
+      centerLat: parsed.lat,
+      centerLon: parsed.lon,
+      limit: parsed.limit,
+      kind: "radar-roads",
+    });
+    const version =
+      assembled?.version || (await getDatasetVersion(env));
     const cellsKey = cellsKeyForBbox(
       box.minLat,
       box.maxLat,
       box.minLon,
       box.maxLon,
     );
-    const extra = `p=${provider || ""}|lim=${parsed.limit}`;
+    const extra = `p=${provider || ""}|lim=${parsed.limit}|tiles=${assembled ? 1 : 0}`;
     const etag = buildEtag(version, "radar-roads", cellsKey, extra);
     if (etagMatches(request.headers.get("if-none-match"), etag)) {
       return withCors(notModifiedResponse(etag, version));
@@ -234,6 +328,31 @@ async function handleFetch(
       extra,
     );
     if (cached) return withCors(withCacheHeaders(cached, etag, version, "hit"));
+
+    if (assembled) {
+      // Shape for app client: radars + approaches (+ meta).
+      const roadsBody = {
+        radars: (assembled.body.radars as object[]).map((r) => {
+          const row = r as { id: string; lat: number; lon: number; vma?: number | null };
+          return {
+            id: row.id,
+            lat: row.lat,
+            lon: row.lon,
+            vma: row.vma ?? null,
+          };
+        }),
+        approaches: assembled.body.approaches,
+        meta: assembled.body.meta,
+      };
+      const res = withCacheHeaders(json(roadsBody), etag, version, "miss");
+      ctx.waitUntil(
+        Promise.all([
+          putTileCache("radar-roads", version, cellsKey, extra, res.clone(), etag),
+          putLastGoodByUrl(request, res.clone()),
+        ]),
+      );
+      return res;
+    }
 
     const fromR2 = await getR2TileJson(
       env,

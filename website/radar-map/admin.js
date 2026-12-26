@@ -6,6 +6,7 @@ import { readResponseJson, responseErrorMessage } from "./lib/httpJson.js";
 
 const statusLine = document.getElementById("statusLine");
 const stats = document.getElementById("stats");
+const manifestMeta = document.getElementById("manifestMeta");
 const actionsLink = document.getElementById("actionsLink");
 const countrySelect = document.getElementById("countrySelect");
 const countryHint = document.getElementById("countryHint");
@@ -19,10 +20,16 @@ const quotaLine = document.getElementById("quotaLine");
 const quotaGauges = document.getElementById("quotaGauges");
 const quotaReset = document.getElementById("quotaReset");
 const quotaHistory = document.getElementById("quotaHistory");
+const regionTableBody = document.getElementById("regionTableBody");
+const regionCards = document.getElementById("regionCards");
+const regionSort = document.getElementById("regionSort");
 
 /** @type {{ code: string, label: string, flag: string, sourceHint?: string, geofabrikRegion?: string }[]} */
 let countries = [];
 let allOption = { code: "all", label: "Tous les pays", flag: "🌍" };
+/** @type {object[]} */
+let regionRows = [];
+let isAdmin = false;
 
 function selectedCountry() {
   return countrySelect.value || "FR";
@@ -72,18 +79,149 @@ function syncCountryHint() {
     : "";
 }
 
-countrySelect.addEventListener("change", syncCountryHint);
+countrySelect.addEventListener("change", () => {
+  syncCountryHint();
+  renderRegions();
+});
+regionSort?.addEventListener("change", renderRegions);
+document.getElementById("btnRegionsRefresh")?.addEventListener("click", () => {
+  void refreshStatus();
+});
+document.getElementById("regionsCard")?.addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("[data-recompute-region]");
+  if (!btn) return;
+  const region = btn.getAttribute("data-recompute-region");
+  if (!region) return;
+  btn.disabled = true;
+  try {
+    await postAction({
+      action: "recompute-region",
+      region,
+      target: advanced().target,
+    });
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 function fmtCountryCount(block) {
   const label = `${block?.flag || ""} ${block?.label || block?.code || "?"}`.trim();
-  if (!block?.ok) return `<li><span>${label}</span><strong>—</strong></li>`;
+  if (!block?.ok && block?.radars == null) {
+    return `<li><span>${label}</span><strong>—</strong></li>`;
+  }
+  const cov =
+    block.coverage_pct != null ? ` · ${block.coverage_pct}%` : "";
   const lim = block.limited ? " · échantillon" : "";
-  return `<li><span>${label}</span><strong>${block.radars}</strong><em>${block.approaches} app.${lim}</em></li>`;
+  const src = block.source === "r2-manifest" ? "" : lim;
+  return `<li><span>${label}</span><strong>${block.radars ?? "—"}</strong><em>${block.approaches ?? 0} avec zone${cov}${src}</em></li>`;
+}
+
+function fmtWhen(iso) {
+  if (!iso) return "—";
+  try {
+    return new Intl.DateTimeFormat("fr-FR", {
+      dateStyle: "short",
+      timeStyle: "short",
+      timeZone: "Europe/Paris",
+    }).format(new Date(iso));
+  } catch {
+    return String(iso).slice(0, 16);
+  }
+}
+
+function statusClass(s) {
+  const v = String(s || "pending");
+  if (v === "ok") return "is-ok";
+  if (v === "failed") return "is-failed";
+  if (v === "stale") return "is-stale";
+  return "is-pending";
+}
+
+function filteredRegions() {
+  const code = selectedCountry();
+  let rows =
+    code === "all"
+      ? [...regionRows]
+      : regionRows.filter((r) => r.country === code);
+  const sort = regionSort?.value || "region";
+  rows.sort((a, b) => {
+    if (sort === "radars") return (b.radars || 0) - (a.radars || 0);
+    if (sort === "coverage_pct")
+      return (b.coverage_pct || 0) - (a.coverage_pct || 0);
+    if (sort === "status")
+      return String(a.status || "").localeCompare(String(b.status || ""));
+    if (sort === "last_computed_at")
+      return String(b.last_computed_at || "").localeCompare(
+        String(a.last_computed_at || ""),
+      );
+    return String(a.label || a.region).localeCompare(
+      String(b.label || b.region),
+    );
+  });
+  return rows;
+}
+
+function renderRegions() {
+  if (!regionTableBody || !regionCards) return;
+  const rows = filteredRegions();
+  regionTableBody.innerHTML = rows
+    .map((r) => {
+      const run = r.github_run_url
+        ? `<a href="${r.github_run_url}" target="_blank" rel="noopener">run</a>`
+        : "—";
+      const sens = `${r.single_sens ?? 0}/${r.double_sens ?? 0}`;
+      const recalc = isAdmin
+        ? `<button type="button" class="m3-btn m3-btn-tonal m3-btn-sm" data-recompute-region="${r.region}">Recalculer</button>`
+        : "";
+      return `<tr>
+        <td>${r.label || r.region}</td>
+        <td>${r.radars ?? 0}</td>
+        <td>${r.with_approaches ?? 0}</td>
+        <td>${r.coverage_pct ?? 0}%</td>
+        <td>${sens}</td>
+        <td>${r.overrides ?? 0}</td>
+        <td>${r.missing_address ?? 0}</td>
+        <td>${fmtWhen(r.last_computed_at)} · ${run}</td>
+        <td>${r.dataset_version || "—"}</td>
+        <td><span class="status-pill ${statusClass(r.status)}">${r.status || "pending"}</span></td>
+        <td>${recalc}</td>
+      </tr>`;
+    })
+    .join("");
+
+  regionCards.innerHTML = rows
+    .map((r) => {
+      const run = r.github_run_url
+        ? `<a href="${r.github_run_url}" target="_blank" rel="noopener">GitHub run</a>`
+        : "—";
+      const recalc = isAdmin
+        ? `<button type="button" class="m3-btn m3-btn-tonal m3-btn-sm" data-recompute-region="${r.region}">Recalculer</button>`
+        : "";
+      return `<article class="region-card">
+        <div class="region-card-head">
+          <strong>${r.label || r.region}</strong>
+          <span class="status-pill ${statusClass(r.status)}">${r.status || "pending"}</span>
+        </div>
+        <div class="region-card-meta">
+          <span>Radars <b>${r.radars ?? 0}</b></span>
+          <span>Zones danger <b>${r.with_approaches ?? 0}</b> (${r.coverage_pct ?? 0}%)</span>
+          <span>Sens S/D <b>${r.single_sens ?? 0}/${r.double_sens ?? 0}</b></span>
+          <span>Overrides <b>${r.overrides ?? 0}</b></span>
+          <span>Adr. manq. <b>${r.missing_address ?? 0}</b></span>
+          <span>Calcul <b>${fmtWhen(r.last_computed_at)}</b></span>
+          <span>Version <b>${r.dataset_version || "—"}</b></span>
+          <span>${run}</span>
+        </div>
+        <div class="region-card-actions">${recalc}</div>
+      </article>`;
+    })
+    .join("");
 }
 
 async function refreshStatus() {
   statusLine.textContent = "Chargement…";
   stats.innerHTML = "";
+  if (manifestMeta) manifestMeta.textContent = "";
   try {
     const res = await fetch("/api/admin", { credentials: "same-origin" });
     const data = await readResponseJson(res);
@@ -92,7 +230,18 @@ async function refreshStatus() {
     if (data.countries?.length) {
       renderCountrySelect(data.countries, data.all);
     }
-    statusLine.textContent = "Live";
+    isAdmin = Boolean(data.is_admin);
+    regionRows = data.regions || [];
+    if (data.tiles_manifest?.version) {
+      statusLine.textContent = `Manifeste R2 · ${data.tiles_manifest.version}`;
+      if (manifestMeta) {
+        const c = data.tiles_manifest.counts || {};
+        manifestMeta.textContent = `Généré ${fmtWhen(data.tiles_manifest.generated_at)} · ${c.radars ?? "?"} radars · ${c.tiles ?? "?"} tuiles · 0 D1`;
+      }
+    } else {
+      statusLine.textContent =
+        "Pas encore de manifeste R2 — échantillon carte (legacy)";
+    }
     const rows = data.counts_by_country?.length
       ? data.counts_by_country
       : (data.countries || []).map((c) => ({
@@ -102,6 +251,7 @@ async function refreshStatus() {
           flag: c.flag,
         }));
     stats.innerHTML = rows.map(fmtCountryCount).join("");
+    renderRegions();
   } catch (err) {
     statusLine.textContent = err.message;
     if (!countries.length) {

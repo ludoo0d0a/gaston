@@ -1,0 +1,37 @@
+[
+  {
+    "id": "fr_radar_51515",
+    "lat": 49.457781,
+    "lon": 5.961199,
+    "vma": 70,
+    "type": "ETT",
+    "bidirectional": false,
+    "country": "FR",
+    "source": "france-radars",
+    "address_label": "Audun-le-Tiche",
+    "props": { "type": "ETT", "commune": "Audun-le-Tiche" }
+  },
+  {
+    "id": "fr_radar_51514",
+    "lat": 49.44235,
+    "lon": 5.949428,
+    "vma": 70,
+    "type": "ETT",
+    "bidirectional": true,
+    "country": "FR",
+    "source": "france-radars",
+    "props": { "type": "ETT" }
+  },
+  {
+    "id": "lu_radar_demo_1",
+    "lat": 49.6116,
+    "lon": 6.1314,
+    "vma": 50,
+    "type": "FIXE",
+    "bidirectional": false,
+    "country": "LU",
+    "source": "luxembourg-radars",
+    "address_label": "Luxembourg",
+    "props": { "country": "LU" }
+  }
+]
