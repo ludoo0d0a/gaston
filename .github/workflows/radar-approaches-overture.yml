@@ -65,23 +65,44 @@ jobs:
           curl -fsSL https://github.com/duckdb/duckdb/releases/download/v1.2.2/duckdb_cli-linux-amd64.zip -o /tmp/duckdb.zip
           sudo unzip -o /tmp/duckdb.zip -d /usr/local/bin
           duckdb -c "SELECT 1"
-      - name: Preflight D1 Free quota (abort if exhausted)
+      - name: Preflight D1 Free quota (soft-skip if exhausted)
         if: ${{ github.event_name == 'schedule' || inputs.target == 'remote' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=400000 --min-writes-remaining=5000 --allow-missing
+        run: |
+          set +e
+          node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=400000 --min-writes-remaining=5000 --allow-missing
+          rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::warning::D1 Free quota too low — skipping Overture approaches until 00:00 UTC"
+            echo "skip_ingest=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          exit "$rc"
       - name: Apply D1 migrations
+        if: ${{ env.skip_ingest != '1' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.target }}" = "remote" ]; then
-            npx wrangler d1 migrations apply gaston-pois --remote
+            set +e
+            out="$(npx wrangler d1 migrations apply gaston-pois --remote 2>&1)"
+            rc=$?
+            echo "$out"
+            if [ "$rc" -eq 0 ]; then exit 0; fi
+            if echo "$out" | grep -qE 'daily row read limit|code: 7500'; then
+              echo "::warning::D1 Free daily read cap — skipping migrations/ingest until 00:00 UTC"
+              echo "skip_ingest=1" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            exit "$rc"
           else
             npx wrangler d1 migrations apply gaston-pois --local
           fi
       - name: Ingest Overture approaches
+        if: ${{ env.skip_ingest != '1' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

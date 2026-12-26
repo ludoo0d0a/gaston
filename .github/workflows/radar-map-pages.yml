@@ -372,16 +372,39 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq osmium-tool
           osmium --version
-      - name: Preflight D1 Free quota (abort if exhausted)
-        run: node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=400000 --min-writes-remaining=5000 --allow-missing
+      - name: Preflight D1 Free quota (soft-skip if exhausted)
+        run: |
+          set +e
+          node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=400000 --min-writes-remaining=5000 --allow-missing
+          rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::warning::D1 Free quota too low — skipping remote OSM ingest until 00:00 UTC"
+            echo "skip_ingest=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          exit "$rc"
       - name: Apply D1 migrations (remote)
-        run: npx wrangler d1 migrations apply gaston-pois --remote
+        if: ${{ env.skip_ingest != '1' }}
+        run: |
+          set +e
+          out="$(npx wrangler d1 migrations apply gaston-pois --remote 2>&1)"
+          rc=$?
+          echo "$out"
+          if [ "$rc" -eq 0 ]; then exit 0; fi
+          if echo "$out" | grep -qE 'daily row read limit|code: 7500'; then
+            echo "::warning::D1 Free daily read cap — skipping migrations/ingest until 00:00 UTC"
+            echo "skip_ingest=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          exit "$rc"
       - name: Ingest OSM approaches Lorraine (fixture=false)
+        if: ${{ env.skip_ingest != '1' }}
         env:
           RADAR_REGION: lorraine
           OSM_FIXTURE: "0"
         run: node scripts/ingest/run.mjs --source=radar-approaches-osm --remote
       - name: Verify radars + approaches (D1 + optional WEB_MAP)
+        if: ${{ env.skip_ingest != '1' }}
         env:
           WEB_MAP_API_KEY: ${{ secrets.WEB_MAP_API_KEY }}
         run: |
@@ -460,9 +483,33 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - name: Install
         run: npm ci
+      - name: Preflight D1 Free quota (soft-skip if exhausted)
+        run: |
+          set +e
+          node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=400000 --min-writes-remaining=5000 --allow-missing
+          rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::warning::D1 Free quota too low — skipping Overture ingest until 00:00 UTC"
+            echo "skip_ingest=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          exit "$rc"
       - name: Apply D1 migrations (remote)
-        run: npx wrangler d1 migrations apply gaston-pois --remote
+        if: ${{ env.skip_ingest != '1' }}
+        run: |
+          set +e
+          out="$(npx wrangler d1 migrations apply gaston-pois --remote 2>&1)"
+          rc=$?
+          echo "$out"
+          if [ "$rc" -eq 0 ]; then exit 0; fi
+          if echo "$out" | grep -qE 'daily row read limit|code: 7500'; then
+            echo "::warning::D1 Free daily read cap — skipping migrations/ingest until 00:00 UTC"
+            echo "skip_ingest=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          exit "$rc"
       - name: Ingest Overture approaches (fixture=false)
+        if: ${{ env.skip_ingest != '1' }}
         env:
           OVERTURE_FIXTURE: "0"
           RADAR_REGION: lorraine
