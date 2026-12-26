@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  classifyR2Action,
   clearD1QuotaCache,
   formatParis,
   latestStorageByDb,
   nextUtcMidnight,
   pctOf,
   quotaState,
+  sumR2Ops,
   utcDateString,
   worstState,
 } from "./d1Quota.ts";
@@ -65,5 +67,24 @@ describe("d1Quota helpers", () => {
 
   it("clears module cache without throwing", () => {
     clearD1QuotaCache();
+  });
+
+  it("classifies R2 Class A / B action types", () => {
+    assert.equal(classifyR2Action("PutObject"), "A");
+    assert.equal(classifyR2Action("ListObjects"), "A");
+    assert.equal(classifyR2Action("GetObject"), "B");
+    assert.equal(classifyR2Action("HeadObject"), "B");
+    assert.equal(classifyR2Action("DeleteObject"), "free");
+  });
+
+  it("sums R2 ops by class", () => {
+    const { classA, classB } = sumR2Ops([
+      { sum: { requests: 10 }, dimensions: { actionType: "PutObject" } },
+      { sum: { requests: 5 }, dimensions: { actionType: "ListObjects" } },
+      { sum: { requests: 100 }, dimensions: { actionType: "GetObject" } },
+      { sum: { requests: 3 }, dimensions: { actionType: "DeleteObject" } },
+    ]);
+    assert.equal(classA, 15);
+    assert.equal(classB, 100);
   });
 });

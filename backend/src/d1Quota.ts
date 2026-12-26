@@ -1,6 +1,8 @@
 /**
- * Cloudflare D1 Free quota via GraphQL Analytics API.
+ * Cloudflare Free quotas (D1 + R2) via GraphQL Analytics API.
  * Cached ~5 min so admin page refreshes do not burn analytics calls.
+ *
+ * Does **not** touch D1 — safe while Free row quota is exhausted.
  *
  * Token: CF_ANALYTICS_TOKEN (Account Analytics: Read), synced from
  * CLOUDFLARE_RADAR_API_TOKEN by the Pages/Worker deploy workflow.
@@ -11,6 +13,13 @@ export const D1_FREE_LIMITS = {
   rowsWrittenDay: 100_000,
   storageBytesDb: 500 * 1024 * 1024,
   storageBytesAccount: 5 * 1024 * 1024 * 1024,
+} as const;
+
+/** R2 Free monthly allowances (account). */
+export const R2_FREE_LIMITS = {
+  classAMonth: 1_000_000,
+  classBMonth: 10_000_000,
+  storageBytes: 10 * 1024 * 1024 * 1024,
 } as const;
 
 export const D1_QUOTA_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -27,6 +36,18 @@ export type D1DayUsage = {
   state: QuotaState;
 };
 
+export type R2QuotaBlock = {
+  class_a: number;
+  class_b: number;
+  class_a_pct: number;
+  class_b_pct: number;
+  storage_bytes: number;
+  storage_pct: number;
+  state: QuotaState;
+  period_start: string;
+  period_end: string;
+};
+
 export type D1QuotaOk = {
   ok: true;
   plan: "free";
@@ -40,6 +61,9 @@ export type D1QuotaOk = {
     rows_written_day: number;
     storage_bytes_db: number;
     storage_bytes_account: number;
+    r2_class_a_month: number;
+    r2_class_b_month: number;
+    r2_storage_bytes: number;
   };
   today: D1DayUsage;
   storage: {
@@ -51,7 +75,9 @@ export type D1QuotaOk = {
     pct_account: number;
     state: QuotaState;
   };
+  r2: R2QuotaBlock;
   history: D1DayUsage[];
+  warnings?: string[];
 };
 
 export type D1QuotaErr = {
@@ -131,6 +157,57 @@ export function worstState(...states: QuotaState[]): QuotaState {
   return "ok";
 }
 
+/** R2 Class A (mutate) vs Class B (read) — Cloudflare actionType dimension. */
+const R2_CLASS_A = new Set([
+  "ListBuckets",
+  "PutBucket",
+  "ListObjects",
+  "PutObject",
+  "CopyObject",
+  "CompleteMultipartUpload",
+  "CreateMultipartUpload",
+  "LifecycleStorageTierTransition",
+  "ListMultipartUploads",
+  "UploadPart",
+  "UploadPartCopy",
+  "ListParts",
+  "PutBucketEncryption",
+  "PutBucketCors",
+  "PutBucketLifecycleConfiguration",
+]);
+
+const R2_CLASS_B = new Set([
+  "HeadBucket",
+  "HeadObject",
+  "GetObject",
+  "UsageSummary",
+  "GetBucketEncryption",
+  "GetBucketLocation",
+  "GetBucketCors",
+  "GetBucketLifecycleConfiguration",
+]);
+
+export function classifyR2Action(actionType: string): "A" | "B" | "free" {
+  if (R2_CLASS_A.has(actionType)) return "A";
+  if (R2_CLASS_B.has(actionType)) return "B";
+  // DeleteObject / AbortMultipartUpload / unknown → free or ignore
+  return "free";
+}
+
+export function sumR2Ops(
+  rows: Array<{ sum?: { requests?: number }; dimensions?: { actionType?: string } }>,
+): { classA: number; classB: number } {
+  let classA = 0;
+  let classB = 0;
+  for (const row of rows) {
+    const n = Number(row.sum?.requests ?? 0);
+    const kind = classifyR2Action(String(row.dimensions?.actionType || ""));
+    if (kind === "A") classA += n;
+    else if (kind === "B") classB += n;
+  }
+  return { classA, classB };
+}
+
 type GqlDay = {
   sum?: { rowsRead?: number; rowsWritten?: number };
   dimensions?: { date?: string };
@@ -141,43 +218,22 @@ type GqlStorage = {
   dimensions?: { databaseId?: string };
 };
 
-const QUOTA_QUERY = `
-query D1Quota(
-  $accountTag: string!
-  $start: Date!
-  $end: Date!
-  $storageStart: Time!
-  $now: Time!
-) {
-  viewer {
-    accounts(filter: { accountTag: $accountTag }) {
-      daily: d1AnalyticsAdaptiveGroups(
-        limit: 100
-        filter: { date_geq: $start, date_leq: $end }
-        orderBy: [date_ASC]
-      ) {
-        sum { rowsRead rowsWritten }
-        dimensions { date }
-      }
-      storage: d1StorageAdaptiveGroups(
-        limit: 100
-        filter: { datetime_geq: $storageStart, datetime_leq: $now }
-        orderBy: [datetime_DESC]
-      ) {
-        max { databaseSizeBytes }
-        dimensions { databaseId }
-      }
-    }
-  }
-}
-`;
+type GqlR2Op = {
+  sum?: { requests?: number };
+  dimensions?: { actionType?: string };
+};
 
-async function fetchGraphQl(
+type GqlR2Storage = {
+  max?: { payloadSize?: number; metadataSize?: number };
+};
+
+async function graphqlRequest(
   token: string,
+  query: string,
   variables: Record<string, string>,
 ): Promise<{
-  daily: GqlDay[];
-  storage: GqlStorage[];
+  data?: Record<string, unknown>;
+  errors?: Array<{ message?: string }>;
 }> {
   const res = await fetch("https://api.cloudflare.com/client/v4/graphql", {
     method: "POST",
@@ -186,15 +242,12 @@ async function fetchGraphQl(
       "Content-Type": "application/json",
       Accept: "application/json",
     },
-    body: JSON.stringify({ query: QUOTA_QUERY, variables }),
+    body: JSON.stringify({ query, variables }),
+    signal: AbortSignal.timeout(10_000),
   });
   const text = await res.text();
   let body: {
-    data?: {
-      viewer?: {
-        accounts?: Array<{ daily?: GqlDay[]; storage?: GqlStorage[] }>;
-      };
-    };
+    data?: Record<string, unknown>;
     errors?: Array<{ message?: string }>;
   };
   try {
@@ -210,12 +263,81 @@ async function fetchGraphQl(
   if (body.errors?.length) {
     throw new Error(body.errors[0]?.message || "GraphQL error");
   }
-  const account = body.data?.viewer?.accounts?.[0];
-  return {
-    daily: account?.daily ?? [],
-    storage: account?.storage ?? [],
-  };
+  return body;
 }
+
+function accountNode(data: Record<string, unknown> | undefined): Record<string, unknown> | null {
+  const viewer = data?.viewer as
+    | { accounts?: Array<Record<string, unknown>> }
+    | undefined;
+  return viewer?.accounts?.[0] ?? null;
+}
+
+const D1_DAILY_QUERY = `
+query D1Daily($accountTag: string!, $start: Date!, $end: Date!) {
+  viewer {
+    accounts(filter: { accountTag: $accountTag }) {
+      daily: d1AnalyticsAdaptiveGroups(
+        limit: 100
+        filter: { date_geq: $start, date_leq: $end }
+        orderBy: [date_ASC]
+      ) {
+        sum { rowsRead rowsWritten }
+        dimensions { date }
+      }
+    }
+  }
+}
+`;
+
+const D1_STORAGE_QUERY = `
+query D1Storage($accountTag: string!, $storageStart: Time!, $now: Time!) {
+  viewer {
+    accounts(filter: { accountTag: $accountTag }) {
+      storage: d1StorageAdaptiveGroups(
+        limit: 100
+        filter: { datetime_geq: $storageStart, datetime_leq: $now }
+        orderBy: [datetime_DESC]
+      ) {
+        max { databaseSizeBytes }
+        dimensions { databaseId }
+      }
+    }
+  }
+}
+`;
+
+const R2_OPS_QUERY = `
+query R2Ops($accountTag: string!, $start: Time!, $end: Time!) {
+  viewer {
+    accounts(filter: { accountTag: $accountTag }) {
+      ops: r2OperationsAdaptiveGroups(
+        limit: 100
+        filter: { datetime_geq: $start, datetime_leq: $end }
+      ) {
+        sum { requests }
+        dimensions { actionType }
+      }
+    }
+  }
+}
+`;
+
+const R2_STORAGE_QUERY = `
+query R2Storage($accountTag: string!, $start: Time!, $end: Time!) {
+  viewer {
+    accounts(filter: { accountTag: $accountTag }) {
+      storage: r2StorageAdaptiveGroups(
+        limit: 1
+        filter: { datetime_geq: $start, datetime_leq: $end }
+        orderBy: [datetime_DESC]
+      ) {
+        max { payloadSize metadataSize }
+      }
+    }
+  }
+}
+`;
 
 /** Latest size per databaseId from adaptive storage groups. */
 export function latestStorageByDb(
@@ -234,11 +356,13 @@ export function latestStorageByDb(
 function buildOk(
   daily: GqlDay[],
   storageRows: GqlStorage[],
+  r2: { classA: number; classB: number; storageBytes: number; periodStart: string; periodEnd: string },
   opts: {
     databaseId: string;
     databaseName: string;
     now: Date;
     cached: boolean;
+    warnings: string[];
   },
 ): D1QuotaOk {
   const byDate = new Map<string, { read: number; write: number }>();
@@ -275,6 +399,15 @@ function buildOk(
   const pct_account = pctOf(accountBytes, D1_FREE_LIMITS.storageBytesAccount);
   const storageState = worstState(quotaState(pct_db), quotaState(pct_account));
 
+  const class_a_pct = pctOf(r2.classA, R2_FREE_LIMITS.classAMonth);
+  const class_b_pct = pctOf(r2.classB, R2_FREE_LIMITS.classBMonth);
+  const storage_pct = pctOf(r2.storageBytes, R2_FREE_LIMITS.storageBytes);
+  const r2State = worstState(
+    quotaState(class_a_pct),
+    quotaState(class_b_pct),
+    quotaState(storage_pct),
+  );
+
   const reset = nextUtcMidnight(opts.now);
   return {
     ok: true,
@@ -289,6 +422,9 @@ function buildOk(
       rows_written_day: D1_FREE_LIMITS.rowsWrittenDay,
       storage_bytes_db: D1_FREE_LIMITS.storageBytesDb,
       storage_bytes_account: D1_FREE_LIMITS.storageBytesAccount,
+      r2_class_a_month: R2_FREE_LIMITS.classAMonth,
+      r2_class_b_month: R2_FREE_LIMITS.classBMonth,
+      r2_storage_bytes: R2_FREE_LIMITS.storageBytes,
     },
     today,
     storage: {
@@ -300,7 +436,19 @@ function buildOk(
       pct_account,
       state: storageState,
     },
+    r2: {
+      class_a: r2.classA,
+      class_b: r2.classB,
+      class_a_pct,
+      class_b_pct,
+      storage_bytes: r2.storageBytes,
+      storage_pct,
+      state: r2State,
+      period_start: r2.periodStart,
+      period_end: r2.periodEnd,
+    },
     history,
+    ...(opts.warnings.length ? { warnings: opts.warnings } : {}),
   };
 }
 
@@ -356,36 +504,101 @@ export async function getD1Quota(
   );
   const start = utcDateString(startDate);
   const storageStart = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000);
+  const monthStart = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0),
+  );
+  const warnings: string[] = [];
 
+  // Split queries so a single dataset/field error does not blank the whole panel.
+  let daily: GqlDay[] = [];
   try {
-    const { daily, storage } = await fetchGraphQl(token, {
+    const body = await graphqlRequest(token, D1_DAILY_QUERY, {
       accountTag: accountId,
       start,
       end,
-      storageStart: storageStart.toISOString(),
-      now: now.toISOString(),
     });
-    const payload = buildOk(daily, storage, {
-      databaseId,
-      databaseName: DEFAULT_DB_NAME,
-      now,
-      cached: false,
-    });
-    memoryCache = { at: now.getTime(), payload };
-    return payload;
+    const acct = accountNode(body.data);
+    daily = (acct?.daily as GqlDay[]) ?? [];
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (memoryCache) {
-      return {
-        ...memoryCache.payload,
-        cached: true,
-      };
+      return { ...memoryCache.payload, cached: true };
     }
     return {
       ok: false,
       error: "analytics_fetch_failed",
-      message: `Échec GraphQL Analytics: ${msg.slice(0, 200)}`,
+      message: `Échec GraphQL D1 (lectures/écritures): ${msg.slice(0, 200)}`,
       fetched_at: now.toISOString(),
     };
   }
+
+  let storage: GqlStorage[] = [];
+  try {
+    const body = await graphqlRequest(token, D1_STORAGE_QUERY, {
+      accountTag: accountId,
+      storageStart: storageStart.toISOString(),
+      now: now.toISOString(),
+    });
+    const acct = accountNode(body.data);
+    storage = (acct?.storage as GqlStorage[]) ?? [];
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    warnings.push(`D1 stockage: ${msg.slice(0, 120)}`);
+  }
+
+  let classA = 0;
+  let classB = 0;
+  try {
+    const body = await graphqlRequest(token, R2_OPS_QUERY, {
+      accountTag: accountId,
+      start: monthStart.toISOString(),
+      end: now.toISOString(),
+    });
+    const acct = accountNode(body.data);
+    const ops = (acct?.ops as GqlR2Op[]) ?? [];
+    const summed = sumR2Ops(ops);
+    classA = summed.classA;
+    classB = summed.classB;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    warnings.push(`R2 opérations: ${msg.slice(0, 120)}`);
+  }
+
+  let r2StorageBytes = 0;
+  try {
+    const body = await graphqlRequest(token, R2_STORAGE_QUERY, {
+      accountTag: accountId,
+      start: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+      end: now.toISOString(),
+    });
+    const acct = accountNode(body.data);
+    const rows = (acct?.storage as GqlR2Storage[]) ?? [];
+    const row = rows[0];
+    r2StorageBytes =
+      Number(row?.max?.payloadSize ?? 0) + Number(row?.max?.metadataSize ?? 0);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    warnings.push(`R2 stockage: ${msg.slice(0, 120)}`);
+  }
+
+  const payload = buildOk(
+    daily,
+    storage,
+    {
+      classA,
+      classB,
+      storageBytes: r2StorageBytes,
+      periodStart: monthStart.toISOString(),
+      periodEnd: now.toISOString(),
+    },
+    {
+      databaseId,
+      databaseName: DEFAULT_DB_NAME,
+      now,
+      cached: false,
+      warnings,
+    },
+  );
+  memoryCache = { at: now.getTime(), payload };
+  return payload;
 }

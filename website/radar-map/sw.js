@@ -1,5 +1,5 @@
 /* Gaston radar-map service worker — network-first HTML, skipWaiting on update. */
-const CACHE_VERSION = "gaston-radar-v20251226-nav1";
+const CACHE_VERSION = "gaston-radar-v20251226-quota1";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
@@ -32,6 +32,9 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
+  // Never intercept API — avoid caching Access HTML / CF error pages.
+  if (url.pathname.startsWith("/api/")) return;
+
   const isNav =
     req.mode === "navigate" ||
     (req.headers.get("accept") || "").includes("text/html");
@@ -50,15 +53,15 @@ self.addEventListener("fetch", (event) => {
     (async () => {
       const cache = await caches.open(CACHE_VERSION);
       const cached = await cache.match(req);
-      const network = fetch(req)
-        .then((res) => {
-          if (res && res.ok && url.pathname.match(/\.(css|js)$/)) {
-            cache.put(req, res.clone());
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || network;
+      try {
+        const res = await fetch(req);
+        if (res && res.ok && url.pathname.match(/\.(css|js)$/)) {
+          cache.put(req, res.clone());
+        }
+        return res;
+      } catch {
+        return cached || Response.error();
+      }
     })(),
   );
 });

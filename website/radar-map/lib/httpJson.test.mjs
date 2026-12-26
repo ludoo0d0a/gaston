@@ -48,7 +48,8 @@ describe("readResponseJson", () => {
     const fixed = new Response("<html>Access</html>", { status: 302 });
     const data = await readResponseJson(fixed);
     assert.equal(data.ok, false);
-    assert.match(data.message, /Access/);
+    // HTML bodies are never surfaced raw — status-only message.
+    assert.match(data.message, /HTTP 302 \(réponse HTML\)/);
   });
 });
 

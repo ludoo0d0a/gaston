@@ -331,52 +331,78 @@ function renderQuota(data, status = 0) {
   clearPanel(quotaPanel);
   const today = data.today;
   const storage = data.storage;
-  const overall = [today.state, storage.state].includes("blocked")
+  const r2 = data.r2 || {
+    class_a: 0,
+    class_b: 0,
+    class_a_pct: 0,
+    class_b_pct: 0,
+    storage_bytes: 0,
+    storage_pct: 0,
+    state: "ok",
+  };
+  const overall = [today.state, storage.state, r2.state].includes("blocked")
     ? "blocked"
-    : [today.state, storage.state].includes("warning")
+    : [today.state, storage.state, r2.state].includes("warning")
       ? "warning"
       : "ok";
   if (overall !== "ok") quotaCard.classList.add(`is-${overall}`);
   const cached = data.cached ? " · cache" : "";
+  const warn =
+    Array.isArray(data.warnings) && data.warnings.length
+      ? ` · ${data.warnings.length} partial`
+      : "";
   quotaLine.textContent =
     overall === "blocked"
-      ? `Bloqué — reset ${data.reset_at_paris} (Paris)${cached}`
+      ? `Bloqué — reset D1 ${data.reset_at_paris} (Paris)${cached}${warn}`
       : overall === "warning"
-        ? `Attention (≥80%) — reset ${data.reset_at_paris} (Paris)${cached}`
-        : `OK — reset ${data.reset_at_paris} (Paris)${cached}`;
+        ? `Attention (≥80%) — reset D1 ${data.reset_at_paris} (Paris)${cached}${warn}`
+        : `OK — reset D1 ${data.reset_at_paris} (Paris)${cached}${warn}`;
 
   quotaGauges.hidden = false;
+  const lim = data.limits || {};
   quotaGauges.innerHTML = [
     gaugeRow(
-      "Lectures (jour)",
-      `${fmtNum(today.rows_read)} / ${fmtNum(data.limits.rows_read_day)}`,
+      "D1 lectures (jour)",
+      `${fmtNum(today.rows_read)} / ${fmtNum(lim.rows_read_day)}`,
       today.rows_read_pct,
       today.state === "ok" && today.rows_read_pct >= 80 ? "warning" : today.state,
     ),
     gaugeRow(
-      "Écritures (jour)",
-      `${fmtNum(today.rows_written)} / ${fmtNum(data.limits.rows_written_day)}`,
+      "D1 écritures (jour)",
+      `${fmtNum(today.rows_written)} / ${fmtNum(lim.rows_written_day)}`,
       today.rows_written_pct,
       today.state === "ok" && today.rows_written_pct >= 80
         ? "warning"
         : today.state,
     ),
     gaugeRow(
-      `Stockage ${storage.database_name}`,
-      `${fmtBytes(storage.bytes)} / ${fmtBytes(data.limits.storage_bytes_db)}`,
+      `D1 stockage ${storage.database_name}`,
+      `${fmtBytes(storage.bytes)} / ${fmtBytes(lim.storage_bytes_db)}`,
       storage.pct_db,
       storage.state,
     ),
     gaugeRow(
-      "Stockage compte",
-      `${fmtBytes(storage.account_bytes)} / ${fmtBytes(data.limits.storage_bytes_account)}`,
-      storage.pct_account,
-      storage.state,
+      "R2 Class A (mois)",
+      `${fmtNum(r2.class_a)} / ${fmtNum(lim.r2_class_a_month || 1_000_000)}`,
+      r2.class_a_pct,
+      r2.state,
+    ),
+    gaugeRow(
+      "R2 Class B (mois)",
+      `${fmtNum(r2.class_b)} / ${fmtNum(lim.r2_class_b_month || 10_000_000)}`,
+      r2.class_b_pct,
+      r2.state,
+    ),
+    gaugeRow(
+      "R2 stockage",
+      `${fmtBytes(r2.storage_bytes)} / ${fmtBytes(lim.r2_storage_bytes || 10 * 1024 * 1024 * 1024)}`,
+      r2.storage_pct,
+      r2.state,
     ),
   ].join("");
 
   quotaReset.hidden = false;
-  quotaReset.textContent = `Reset quotidien 00:00 UTC = ${data.reset_at_paris} Europe/Paris · TTL cache ${data.cache_ttl_s}s`;
+  quotaReset.textContent = `Reset D1 00:00 UTC = ${data.reset_at_paris} Europe/Paris · R2 = mois civil · TTL cache ${data.cache_ttl_s}s`;
 
   const hist = data.history || [];
   quotaHistory.hidden = hist.length === 0;

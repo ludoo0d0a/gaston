@@ -1,5 +1,5 @@
 /** Register radar-map SW with skipWaiting consumer (controllerchange reload once). */
-const SW_URL = "/sw.js?v=20251226-nav1";
+const SW_URL = "/sw.js?v=20251226-quota1";
 
 export function registerAppServiceWorker() {
   if (!("serviceWorker" in navigator)) return;

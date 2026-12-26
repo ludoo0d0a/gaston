@@ -476,7 +476,9 @@ async function handleAdmin(
   url: URL,
   accessEmail: string,
 ): Promise<Response> {
-  // D1 Free quota (GraphQL Analytics). Cached ~5 min on the Worker.
+  // D1+R2 Free quota (GraphQL Analytics only — never touches D1).
+  // Cached ~5 min. Never return HTTP 502: Pages/CF edge may replace 502
+  // Function responses with an HTML error page ("HTTP 502 (réponse HTML)").
   if (request.method === "GET" && url.pathname === "/v1/admin/d1-quota") {
     const body = await getD1Quota(env);
     const status =
@@ -485,12 +487,12 @@ async function handleAdmin(
         : body.error === "analytics_token_missing" ||
             body.error === "account_id_missing"
           ? 503
-          : 502;
+          : 200;
     return new Response(JSON.stringify(body), {
       status,
       headers: {
         "content-type": "application/json; charset=utf-8",
-        "cache-control": "private, max-age=60",
+        "cache-control": body.ok ? "private, max-age=60" : "no-store",
       },
     });
   }

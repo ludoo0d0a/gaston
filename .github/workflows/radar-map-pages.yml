@@ -228,11 +228,13 @@ jobs:
             printf '%s' "${auds}" | npx --yes wrangler@4.40.0 secret put CF_ACCESS_AUD
             echo "✓ Synced CF_ACCESS_AUD (${auds})"
           fi
-      - name: Verify D1 GraphQL quota + admin Access gate
+      - name: Verify D1+R2 GraphQL quota + admin Access gate
         working-directory: backend
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_ANALYTICS_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set +e
           node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=0 --min-writes-remaining=0
@@ -242,12 +244,47 @@ jobs:
           else
             echo "::warning::GraphQL D1 quota check failed (exit ${gql_rc}) — token may lack Account Analytics: Read"
           fi
+          # Exercise the same getD1Quota() path as the Worker (D1 + R2, no D1 SQL).
+          node --experimental-strip-types <<'NODE'
+          import { getD1Quota } from "./src/d1Quota.ts";
+          const body = await getD1Quota({
+            CF_ANALYTICS_TOKEN: process.env.CF_ANALYTICS_TOKEN,
+            CF_ACCOUNT_ID: process.env.CF_ACCOUNT_ID,
+            D1_DATABASE_ID: "c7cab17b-418e-4f3a-af93-20940801a192",
+          });
+          console.log(JSON.stringify({
+            ok: body.ok,
+            error: body.error,
+            message: body.message,
+            reads: body.ok ? body.today?.rows_read : null,
+            writes: body.ok ? body.today?.rows_written : null,
+            r2_a: body.ok ? body.r2?.class_a : null,
+            r2_b: body.ok ? body.r2?.class_b : null,
+            r2_storage: body.ok ? body.r2?.storage_bytes : null,
+            warnings: body.ok ? body.warnings : null,
+          }, null, 2));
+          if (!body.ok) {
+            console.error("::error::getD1Quota failed — check Account Analytics: Read on CLOUDFLARE_RADAR_API_TOKEN");
+            process.exit(1);
+          }
+          console.log("✓ getD1Quota OK (D1+R2 GraphQL, no D1 dependency)");
+          NODE
+          quota_rc=$?
+          if [ "$quota_rc" -ne 0 ]; then
+            echo "::warning::getD1Quota smoke failed (exit ${quota_rc})"
+          fi
           # Admin routes require Access JWT — unauthenticated must be 401, not 200.
           code="$(curl -sS -o /tmp/d1-quota.json -w '%{http_code}' \
             -H "Accept: application/json" \
             "https://gaston-api.ludovic-valente.workers.dev/v1/admin/d1-quota")"
           echo "Worker d1-quota without JWT HTTP ${code}"
           head -c 300 /tmp/d1-quota.json; echo
+          # Body must stay JSON (never HTML).
+          if head -c 1 /tmp/d1-quota.json | grep -q '{'; then
+            echo "✓ Worker d1-quota returns JSON"
+          else
+            echo "::warning::Worker d1-quota body is not JSON"
+          fi
           if [ "${code}" = "401" ] || [ "${code}" = "503" ]; then
             echo "✓ Admin gate rejects unauthenticated calls (HTTP ${code})"
           else
