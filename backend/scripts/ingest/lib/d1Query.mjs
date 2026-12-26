@@ -74,6 +74,15 @@ export function loadRadarZonesForGeocode({ local = true, country = "all" } = {})
   });
 }
 
+/** Manual overrides (separate table — never wiped by zone re-import). */
+export function loadRadarOverrides({ local = true } = {}) {
+  return queryD1(
+    `SELECT radar_id, bidirectional, direction, disabled, author, note, updated_at
+     FROM radar_overrides`,
+    { local },
+  );
+}
+
 /** Existing props by id for a source — used to preserve address across seed upserts. */
 export function loadZonePropsBySource(source, { local = true } = {}) {
   const rows = queryD1(

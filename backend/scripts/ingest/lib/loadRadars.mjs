@@ -4,7 +4,8 @@
 import { fetchJson, fetchText } from "./fetch.mjs";
 import { saveRawDump } from "./cache.mjs";
 import { dedupeRadars } from "./dedupe.mjs";
-import { loadRadarZonesForGeocode } from "./d1Query.mjs";
+import { loadRadarOverrides, loadRadarZonesForGeocode } from "./d1Query.mjs";
+import { applyRadarOverrides } from "./radarOverrides.mjs";
 import {
   zonesFromPchGeoJson,
   zonesFromOsmElements,
@@ -286,13 +287,27 @@ function radarFromZone(z) {
 export function loadRadarsFromD1({ bbox = null, limit = null, local = false } = {}) {
   try {
     const zones = loadRadarZonesForGeocode({ local, country: "all" });
+    let overrides = [];
+    try {
+      overrides = loadRadarOverrides({ local });
+    } catch (err) {
+      console.log(
+        JSON.stringify({
+          event: "load_radar_overrides_skip",
+          error: String(err?.message || err),
+        }),
+      );
+    }
     const out = [];
     for (const z of zones) {
       if (bbox && !inBbox(z.lat, z.lon, bbox)) continue;
       out.push(radarFromZone(z));
-      if (limit != null && Number.isFinite(limit) && out.length >= limit) break;
     }
-    return out;
+    const withOverrides = applyRadarOverrides(out, overrides);
+    if (limit != null && Number.isFinite(limit)) {
+      return withOverrides.slice(0, limit);
+    }
+    return withOverrides;
   } catch (err) {
     console.log(
       JSON.stringify({

@@ -15,7 +15,7 @@ import { spawnSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { saveRawDump } from "../lib/cache.mjs";
-import { dedupeRadars } from "../lib/dedupe.mjs";
+import { dedupeRadars, orphanRadarIds } from "../lib/dedupe.mjs";
 
 export const id = "luxembourg-radars";
 
@@ -264,7 +264,13 @@ export async function ingest() {
     );
   }
 
-  const rows = dedupeRadars([...pchZones, ...osmZones]);
+  const before = [...pchZones, ...osmZones];
+  const rows = dedupeRadars(before).map((z) => ({
+    ...z,
+    // All LU rows land under one source so replace/upsert + orphan deletes stay consistent.
+    source: id,
+  }));
+  const dropIds = orphanRadarIds(before, rows);
   console.log(
     JSON.stringify({
       event: "luxembourg_radars_built",
@@ -272,8 +278,9 @@ export async function ingest() {
       osm: osmZones.length,
       osm_source: osmSource,
       deduped: rows.length,
+      orphans: dropIds.length,
       fallback_osm_only: pchZones.length === 0,
     }),
   );
-  return { table: "zones", source: id, rows };
+  return { table: "zones", source: id, rows, dropIds };
 }

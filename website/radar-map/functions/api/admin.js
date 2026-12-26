@@ -3,11 +3,13 @@
  *
  * POST body:
  *   action: "reload-radars" | "recompute-corridors" | "complete-addresses"
+ *         | "set-radar-override" | "delete-radar-override" | "get-radar-override"
  *   country: "<code>" | "all"
  *   reset: true → remise à zéro (seed --replace)
  *   Advanced (optional): target, overture
+ *   Override fields: radar_id, bidirectional, direction, disabled, note
  *
- * GET → countries registry + live counts.
+ * GET → countries registry + live counts + is_admin.
  */
 import {
   COUNTRIES,
@@ -21,6 +23,48 @@ const ADMIN = "ludovic.valente@gmail.com";
 const REPO = "ludoo0d0a/gaston";
 const API = "https://gaston-api.ludovic-valente.workers.dev";
 const ACTIONS = `https://github.com/${REPO}/actions`;
+
+function accessEmail(request) {
+  return (
+    request.headers.get("Cf-Access-Authenticated-User-Email") || ""
+  ).toLowerCase();
+}
+
+function isAdminEmail(email) {
+  return email === ADMIN;
+}
+
+async function workerAdmin(env, method, path, body) {
+  const token = env.GASTON_APP_API_KEY || env.APP_API_KEY;
+  const base = (env.GASTON_API_BASE || API).replace(/\/$/, "");
+  if (!token) {
+    return {
+      ok: false,
+      status: 409,
+      error: "app_api_key_missing",
+      message:
+        "Secret Pages GASTON_APP_API_KEY absent — impossible d’écrire l’override sur le Worker.",
+    };
+  }
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      "User-Agent": "gaston-radar-admin",
+    },
+    body: body == null ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { raw: text.slice(0, 400) };
+  }
+  return { ok: res.ok, status: res.status, ...data };
+}
 
 function ghHint(name, inputs) {
   const flags = Object.entries(inputs)
@@ -95,7 +139,8 @@ async function countNear(lat, lon, radiusKm) {
   }
 }
 
-export async function onRequestGet() {
+export async function onRequestGet(context) {
+  const email = accessEmail(context.request);
   const [lorraine, esch, audun] = await Promise.all([
     countNear(49.12, 6.18, 80),
     countNear(49.5, 5.98, 25),
@@ -104,6 +149,8 @@ export async function onRequestGet() {
   return Response.json({
     ok: true,
     ref: REF,
+    is_admin: isAdminEmail(email),
+    admin_email: isAdminEmail(email) ? email : null,
     actions_url: ACTIONS,
     ...countriesForUi(),
     counts: {
@@ -124,10 +171,8 @@ export async function onRequestGet() {
 }
 
 export async function onRequestPost(context) {
-  const email = (
-    context.request.headers.get("Cf-Access-Authenticated-User-Email") || ""
-  ).toLowerCase();
-  if (email !== ADMIN) {
+  const email = accessEmail(context.request);
+  if (!isAdminEmail(email)) {
     return Response.json(
       {
         error: "reserved_admin",
@@ -145,6 +190,61 @@ export async function onRequestPost(context) {
   }
 
   const action = body.action || "reload-radars";
+
+  if (
+    action === "set-radar-override" ||
+    action === "delete-radar-override" ||
+    action === "get-radar-override"
+  ) {
+    const radarId = String(body.radar_id || "").trim();
+    if (!radarId) {
+      return Response.json(
+        { ok: false, error: "bad_radar_id", message: "radar_id requis" },
+        { status: 400 },
+      );
+    }
+    if (action === "get-radar-override") {
+      const got = await workerAdmin(
+        context.env,
+        "GET",
+        `/v1/admin/radar-overrides?radar_id=${encodeURIComponent(radarId)}`,
+      );
+      return Response.json(got, { status: got.ok ? 200 : got.status || 502 });
+    }
+    if (action === "delete-radar-override") {
+      const deleted = await workerAdmin(
+        context.env,
+        "DELETE",
+        `/v1/admin/radar-overrides?radar_id=${encodeURIComponent(radarId)}`,
+      );
+      return Response.json(deleted, {
+        status: deleted.ok ? 200 : deleted.status || 502,
+      });
+    }
+    const saved = await workerAdmin(context.env, "PUT", "/v1/admin/radar-overrides", {
+      radar_id: radarId,
+      author: email,
+      note: body.note == null ? null : String(body.note),
+      disabled: body.disabled === true || body.disabled === "true",
+      bidirectional:
+        body.bidirectional === null || body.bidirectional === "null"
+          ? null
+          : body.bidirectional === undefined
+            ? undefined
+            : body.bidirectional === true ||
+              body.bidirectional === "true" ||
+              body.bidirectional === 1 ||
+              body.bidirectional === "1",
+      direction:
+        body.direction === undefined
+          ? undefined
+          : body.direction == null || body.direction === ""
+            ? null
+            : String(body.direction),
+    });
+    return Response.json(saved, { status: saved.ok ? 200 : saved.status || 502 });
+  }
+
   const country = body.country || "FR";
   const countries = expandCountrySelection(country);
   if (!countries) {
@@ -236,7 +336,7 @@ export async function onRequestPost(context) {
       {
         error: "unknown_action",
         message:
-          "Actions : reload-radars | recompute-corridors | complete-addresses",
+          "Actions : reload-radars | recompute-corridors | complete-addresses | set-radar-override | delete-radar-override | get-radar-override",
       },
       { status: 400 },
     );

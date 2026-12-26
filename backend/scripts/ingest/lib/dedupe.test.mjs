@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { dedupeApproaches, dedupeRadars } from "./dedupe.mjs";
+import {
+  RADAR_MATCH_M,
+  dedupeApproaches,
+  dedupeRadars,
+  orphanRadarIds,
+  radarsMatch,
+} from "./dedupe.mjs";
 
 function approach(partial) {
   return {
@@ -103,6 +109,55 @@ describe("dedupeRadars", () => {
     assert.equal(rows[0].id, "fr_radar_51515");
     const providers = rows[0].props.provenance.map((p) => p.provider).sort();
     assert.deepEqual(providers, ["data.gouv", "osm"]);
+  });
+
+  it("merges PCH and OSM LU cameras within the match radius and keeps both sources", () => {
+    const rows = dedupeRadars([
+      {
+        id: "lu_radar_14",
+        source: "luxembourg-radars",
+        kind: "speed_control",
+        lat: 49.59336,
+        lon: 6.01819,
+        updated_at: "2026-12-26T00:00:00Z",
+        props: {
+          type: "FIXE",
+          provenance: [
+            { provider: "data.public.lu", external_id: "14", imported_at: "2026-12-26T00:00:00Z" },
+          ],
+        },
+      },
+      {
+        id: "osm_node_3983763294",
+        source: "osm",
+        kind: "speed_control",
+        lat: 49.59342,
+        lon: 6.019,
+        updated_at: "2026-12-26T00:00:00Z",
+        props: {
+          type: "FIXE",
+          provenance: [
+            { provider: "osm", external_id: "node/3983763294", imported_at: "2026-12-26T00:00:00Z" },
+          ],
+        },
+      },
+    ]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].id, "lu_radar_14");
+    assert.equal(rows[0].source, "luxembourg-radars");
+    const providers = rows[0].props.provenance.map((p) => p.provider).sort();
+    assert.deepEqual(providers, ["data.public.lu", "osm"]);
+    assert.ok(radarsMatch(rows[0], { id: "x", lat: 49.59336, lon: 6.01819, props: { type: "FIXE" } }));
+    assert.ok(RADAR_MATCH_M >= 100);
+  });
+
+  it("reports orphaned osm ids after merge", () => {
+    const before = [
+      { id: "lu_radar_12", lat: 1, lon: 1 },
+      { id: "osm_node_1", lat: 1, lon: 1 },
+    ];
+    const after = [{ id: "lu_radar_12", lat: 1, lon: 1 }];
+    assert.deepEqual(orphanRadarIds(before, after), ["osm_node_1"]);
   });
 
   it("re-import of the same data.gouv id stays a single provenance entry", () => {

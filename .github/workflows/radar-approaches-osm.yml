@@ -219,21 +219,33 @@ jobs:
           FR_LEGS=$(q "SELECT COUNT(*) AS n FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE z.source = 'france-radars' AND a.provider = 'osm';")
           FR_SINGLE=$(q "SELECT COUNT(*) AS n FROM (SELECT a.radar_id FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE z.source = 'france-radars' AND a.provider = 'osm' GROUP BY a.radar_id HAVING COUNT(*) = 1);")
           FR_DUAL=$(q "SELECT COUNT(*) AS n FROM (SELECT a.radar_id FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE z.source = 'france-radars' AND a.provider = 'osm' GROUP BY a.radar_id HAVING COUNT(*) >= 2);")
-          LU_TOTAL=$(q "SELECT COUNT(*) AS n FROM zones WHERE source = 'luxembourg-radars' OR id LIKE 'osm_node_%';")
-          LU_WITH=$(q "SELECT COUNT(DISTINCT z.id) AS n FROM zones z INNER JOIN radar_approaches a ON a.radar_id = z.id WHERE (z.source = 'luxembourg-radars' OR z.id LIKE 'osm_node_%') AND a.provider = 'osm';")
-          LU_LEGS=$(q "SELECT COUNT(*) AS n FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE (z.source = 'luxembourg-radars' OR z.id LIKE 'osm_node_%') AND a.provider = 'osm';")
-          LU_SINGLE=$(q "SELECT COUNT(*) AS n FROM (SELECT a.radar_id FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE (z.source = 'luxembourg-radars' OR z.id LIKE 'osm_node_%') AND a.provider = 'osm' GROUP BY a.radar_id HAVING COUNT(*) = 1);")
-          LU_DUAL=$(q "SELECT COUNT(*) AS n FROM (SELECT a.radar_id FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE (z.source = 'luxembourg-radars' OR z.id LIKE 'osm_node_%') AND a.provider = 'osm' GROUP BY a.radar_id HAVING COUNT(*) >= 2);")
+          LU_TOTAL=$(q "SELECT COUNT(*) AS n FROM zones WHERE source = 'luxembourg-radars' OR source = 'osm' OR id LIKE 'osm_node_%';")
+          LU_WITH=$(q "SELECT COUNT(DISTINCT z.id) AS n FROM zones z INNER JOIN radar_approaches a ON a.radar_id = z.id WHERE (z.source = 'luxembourg-radars' OR z.source = 'osm' OR z.id LIKE 'osm_node_%') AND a.provider = 'osm';")
+          LU_LEGS=$(q "SELECT COUNT(*) AS n FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE (z.source = 'luxembourg-radars' OR z.source = 'osm' OR z.id LIKE 'osm_node_%') AND a.provider = 'osm';")
+          LU_SINGLE=$(q "SELECT COUNT(*) AS n FROM (SELECT a.radar_id FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE (z.source = 'luxembourg-radars' OR z.source = 'osm' OR z.id LIKE 'osm_node_%') AND a.provider = 'osm' GROUP BY a.radar_id HAVING COUNT(*) = 1);")
+          LU_DUAL=$(q "SELECT COUNT(*) AS n FROM (SELECT a.radar_id FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE (z.source = 'luxembourg-radars' OR z.source = 'osm' OR z.id LIKE 'osm_node_%') AND a.provider = 'osm' GROUP BY a.radar_id HAVING COUNT(*) >= 2);")
+          LU_OSM_ORPHANS=$(q "SELECT COUNT(*) AS n FROM zones WHERE id LIKE 'osm_node_%' AND source = 'osm';")
+          FR_NO=$(q "SELECT COUNT(*) AS n FROM zones z WHERE z.source = 'france-radars' AND NOT EXISTS (SELECT 1 FROM radar_approaches a WHERE a.radar_id = z.id AND a.provider = 'osm');")
+          FR_NO_OVERSEAS=$(q "SELECT COUNT(*) AS n FROM zones z WHERE z.source = 'france-radars' AND NOT (z.lat BETWEEN 41.2 AND 51.2 AND z.lon BETWEEN -5.5 AND 9.8) AND NOT EXISTS (SELECT 1 FROM radar_approaches a WHERE a.radar_id = z.id AND a.provider = 'osm');")
+          FR_NO_METRO=$(node -e "console.log(Math.max(0,${FR_NO}-${FR_NO_OVERSEAS}))")
+          LU_NO=$(q "SELECT COUNT(*) AS n FROM zones z WHERE (z.source = 'luxembourg-radars' OR z.source = 'osm' OR z.id LIKE 'osm_node_%') AND NOT EXISTS (SELECT 1 FROM radar_approaches a WHERE a.radar_id = z.id AND a.provider = 'osm');")
+          OV_51514=$(q "SELECT COUNT(*) AS n FROM radar_overrides WHERE radar_id = 'fr_radar_51514' AND bidirectional = 1;")
           echo "france_radars_total=${FR_TOTAL}"
           echo "france_radars_with_osm_approaches=${FR_WITH}"
           echo "france_osm_approach_rows=${FR_LEGS}"
           echo "france_single_sens=${FR_SINGLE}"
           echo "france_double_sens=${FR_DUAL}"
+          echo "france_without_approaches=${FR_NO}"
+          echo "france_without_approaches_overseas=${FR_NO_OVERSEAS}"
+          echo "france_without_approaches_metro=${FR_NO_METRO}"
           echo "luxembourg_radars_total=${LU_TOTAL}"
           echo "luxembourg_radars_with_osm_approaches=${LU_WITH}"
           echo "luxembourg_osm_approach_rows=${LU_LEGS}"
           echo "luxembourg_single_sens=${LU_SINGLE}"
           echo "luxembourg_double_sens=${LU_DUAL}"
+          echo "luxembourg_without_approaches=${LU_NO}"
+          echo "luxembourg_osm_source_orphans=${LU_OSM_ORPHANS}"
+          echo "override_51514_bidirectional=${OV_51514}"
           {
             echo "### OSM approach coverage"
             echo ""
@@ -244,7 +256,13 @@ jobs:
             echo "| France | ${FR_TOTAL} | ${FR_WITH} | ${FR_LEGS} | ${FR_SINGLE} | ${FR_DUAL} | ${FR_PCT} |"
             echo "| Luxembourg | ${LU_TOTAL} | ${LU_WITH} | ${LU_LEGS} | ${LU_SINGLE} | ${LU_DUAL} | ${LU_PCT} |"
             echo ""
+            echo "### Without approaches"
+            echo ""
+            echo "- France missing: **${FR_NO}** (overseas / hors Geofabrik métropole: **${FR_NO_OVERSEAS}**, métropole snap/autre: **${FR_NO_METRO}**)"
+            echo "- Luxembourg missing: **${LU_NO}** (stale \`source=osm\` orphans: **${LU_OSM_ORPHANS}**)"
+            echo "- Override \`fr_radar_51514\` bidirectional: **${OV_51514}**"
+            echo ""
             echo "Regions in this run: \`${{ needs.plan.outputs.regions }}\`"
             echo ""
-            echo "Stitch policy: A2+C1 unnamed class+turn / B1 name stop / C1+C3 ambiguous+prefer non-link / D1 no roundabout / E1 carriageway / F3+F1 direction else single leg / G2 enforcement from/to."
+            echo "Stitch policy: A2+C1 unnamed class+turn / B1 name stop / C1+C3 ambiguous+prefer non-link / D1 no roundabout / E1 carriageway / F3+F1 direction else single leg / G2 enforcement from/to. SNAP_M=120. Manual overrides take precedence."
           } >> "$GITHUB_STEP_SUMMARY"

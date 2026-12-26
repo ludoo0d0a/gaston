@@ -16,9 +16,14 @@ import {
   ZONE_COLUMNS,
   poiSqlCells,
   replaceSourceRows,
+  runSql,
+  sqlString,
   zoneSqlCells,
 } from "./lib/d1.mjs";
 import { uploadRawToR2 } from "./lib/cache.mjs";
+import { RADAR_MATCH_M } from "./lib/dedupe.mjs";
+import { haversineM } from "./lib/geoMath.mjs";
+import { queryD1 } from "./lib/d1Query.mjs";
 import { dedupeRadarZones } from "./lib/merge.mjs";
 import { readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -95,6 +100,57 @@ function assertRemoteBudget({ sourceId, rowCount, mode, force }) {
         `prefer upsert (default), or pass --force.`,
     );
   }
+}
+
+/**
+ * Stale OSM-only zones that sit on a kept LU/FR radar (or leftover source=osm).
+ * Upserts never delete them by themselves.
+ */
+function loadStaleOsmRadarIds(keptZones, { local }) {
+  let rows = [];
+  try {
+    rows = queryD1(
+      `SELECT id, lat, lon, source FROM zones
+       WHERE id LIKE 'osm_node_%' OR source = 'osm'`,
+      { local },
+    );
+  } catch (err) {
+    console.warn(
+      JSON.stringify({
+        event: "stale_osm_query_skip",
+        error: String(err?.message || err),
+      }),
+    );
+    return [];
+  }
+  const keptIds = new Set(keptZones.map((z) => z.id));
+  const stale = [];
+  for (const row of rows) {
+    if (keptIds.has(row.id)) continue;
+    const near = keptZones.some(
+      (z) => haversineM(z.lat, z.lon, row.lat, row.lon) <= RADAR_MATCH_M,
+    );
+    // Always drop pure source=osm leftovers after a Luxembourg seed; also drop
+    // osm_node_* that match a kept radar within the match radius.
+    if (row.source === "osm" || near) stale.push(row.id);
+  }
+  return stale;
+}
+
+function deleteZoneIds(ids, { local }) {
+  if (!ids.length) return { zones: 0, approaches: 0 };
+  let zones = 0;
+  let approaches = 0;
+  const chunkSize = 40;
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const chunk = ids.slice(i, i + chunkSize);
+    const inList = chunk.map((id) => sqlString(id)).join(", ");
+    runSql(`DELETE FROM radar_approaches WHERE radar_id IN (${inList});`, local);
+    approaches += chunk.length;
+    runSql(`DELETE FROM zones WHERE id IN (${inList});`, local);
+    zones += chunk.length;
+  }
+  return { zones, approaches };
 }
 
 async function runOne(sourceId, { local, replace, force }) {
@@ -229,6 +285,27 @@ async function runOne(sourceId, { local, replace, force }) {
       local,
       mode,
     });
+    // Drop ids collapsed by dedupe (e.g. osm_node_* after merge onto lu_radar_*).
+    // Also drop leftover source='osm' rows that re-imports no longer own.
+    const dropIds = [
+      ...new Set([
+        ...(result.dropIds || []),
+        ...(sourceId === "luxembourg-radars"
+          ? await loadStaleOsmRadarIds(deduped, { local })
+          : []),
+      ]),
+    ];
+    if (dropIds.length) {
+      const deleted = deleteZoneIds(dropIds, { local });
+      console.log(
+        JSON.stringify({
+          event: "radar_orphan_delete",
+          source: sourceId,
+          count: dropIds.length,
+          ...deleted,
+        }),
+      );
+    }
     console.log(JSON.stringify({ event: "ingest_done", source: sourceId, ...written }));
   } else if (result.table === "radar_geocode") {
     if (typeof mod.writeResult !== "function") {

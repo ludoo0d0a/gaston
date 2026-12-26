@@ -69,6 +69,46 @@
       <button type="button" class="m3-btn m3-btn-tonal" id="btnGeocode" title="BAN (FR) / Nominatim (LU) — manquantes seulement">Compléter les adresses</button>
     </section>
 
+    <section class="m3-card">
+      <h2>Override manuel</h2>
+      <p class="m3-hint">Survit aux ré-imports. Prioritaire sur les sources. Provenance « manuel » sur la carte.</p>
+      <div class="m3-field">
+        <label class="m3-label" for="ovRadarId">Radar id</label>
+        <input id="ovRadarId" class="m3-input" type="text" placeholder="fr_radar_51514" autocomplete="off">
+      </div>
+      <div class="m3-field">
+        <label class="m3-label" for="ovBidir">Double sens</label>
+        <select id="ovBidir" class="m3-select">
+          <option value="unset">inchangé (source)</option>
+          <option value="true">oui</option>
+          <option value="false">non</option>
+        </select>
+      </div>
+      <div class="m3-field">
+        <label class="m3-label" for="ovDirection">Direction OSM</label>
+        <input id="ovDirection" class="m3-input" type="text" placeholder="ex. 45 ou NW (vide = inchangé)">
+      </div>
+      <div class="m3-opt-row">
+        <div class="m3-opt-text">
+          <span class="m3-opt-label">Désactivé</span>
+          <span class="m3-opt-hint">masqué carte + approches</span>
+        </div>
+        <label class="m3-switch">
+          <input type="checkbox" id="ovDisabled">
+          <span class="m3-switch-track" aria-hidden="true"></span>
+        </label>
+      </div>
+      <div class="m3-field">
+        <label class="m3-label" for="ovNote">Note</label>
+        <input id="ovNote" class="m3-input" type="text" placeholder="raison">
+      </div>
+      <div class="admin-dialog-actions">
+        <button type="button" class="m3-btn m3-btn-filled" id="btnOverrideSave">Enregistrer</button>
+        <button type="button" class="m3-btn m3-btn-tonal" id="btnOverrideLoad">Lire</button>
+        <button type="button" class="m3-btn m3-btn-tonal" id="btnOverrideDelete">Supprimer</button>
+      </div>
+    </section>
+
     <details class="m3-card admin-advanced">
       <summary>Options avancées</summary>
       <div class="admin-advanced-body">

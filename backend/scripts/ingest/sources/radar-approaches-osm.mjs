@@ -156,7 +156,11 @@ export async function ingest(options = {}) {
       event: "approaches_built",
       provider: PROVIDERS.OSM,
       rows: approaches.length,
+      radars: radars.length,
+      radars_with_approaches: new Set(approaches.map((a) => a.radar_id)).size,
       approx_bytes: bytes,
+      snap_m: approaches.snapM ?? null,
+      skip_reasons: approaches.skipReasons || null,
     }),
   );
 

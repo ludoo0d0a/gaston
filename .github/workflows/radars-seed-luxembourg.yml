@@ -40,6 +40,7 @@ on:
       - "backend/scripts/ingest/sources/luxembourg-radars.mjs"
       - "backend/scripts/ingest/lib/dedupe.mjs"
       - "backend/scripts/ingest/lib/d1.mjs"
+      - "backend/scripts/ingest/run.mjs"
       - "backend/migrations/**"
 
 permissions:

@@ -3,6 +3,12 @@ import { fuelForecast, fuelHistory } from "./fuel";
 import { parseSearchParams } from "./geo";
 import { searchPois } from "./pois";
 import { searchPublicRadarMap } from "./publicRadarMap";
+import {
+  deleteOverride,
+  getOverride,
+  loadOverridesMap,
+  upsertOverride,
+} from "./radarOverrides";
 import { requireWebMapAccess } from "./webMapAuth";
 import { searchRadarRoads } from "./radarRoads";
 import { estimateTollFromEnv } from "./toll";
@@ -145,6 +151,89 @@ export default {
       return json(body);
     }
 
+    // Manual radar overrides (admin). Survives zone re-imports.
+    if (
+      request.method === "GET" &&
+      url.pathname === "/v1/admin/radar-overrides"
+    ) {
+      const radarId = url.searchParams.get("radar_id");
+      if (radarId) {
+        const one = await getOverride(env, radarId);
+        return json({ ok: true, override: one });
+      }
+      const all = [...(await loadOverridesMap(env)).values()];
+      return json({ ok: true, overrides: all });
+    }
+
+    if (
+      request.method === "PUT" &&
+      url.pathname === "/v1/admin/radar-overrides"
+    ) {
+      let body: unknown;
+      try {
+        body = await request.json();
+      } catch {
+        return withCors(jsonError(400, "bad_request", "invalid JSON body"));
+      }
+      const obj = body as {
+        radar_id?: unknown;
+        bidirectional?: unknown;
+        direction?: unknown;
+        disabled?: unknown;
+        author?: unknown;
+        note?: unknown;
+      };
+      const radarId = String(obj.radar_id || "").trim();
+      if (!radarId) {
+        return withCors(jsonError(400, "bad_request", "radar_id required"));
+      }
+      const author = String(obj.author || "").trim();
+      if (!author) {
+        return withCors(jsonError(400, "bad_request", "author required"));
+      }
+      try {
+        const override = await upsertOverride(env, {
+          radar_id: radarId,
+          author,
+          note: obj.note == null ? undefined : String(obj.note),
+          disabled:
+            obj.disabled === undefined ? undefined : Boolean(obj.disabled),
+          bidirectional:
+            obj.bidirectional === undefined
+              ? undefined
+              : obj.bidirectional === null
+                ? null
+                : Boolean(obj.bidirectional),
+          direction:
+            obj.direction === undefined
+              ? undefined
+              : obj.direction === null
+                ? null
+                : String(obj.direction),
+        });
+        return json({ ok: true, override });
+      } catch (err) {
+        return withCors(
+          jsonError(400, "bad_request", String((err as Error)?.message || err)),
+        );
+      }
+    }
+
+    if (
+      request.method === "DELETE" &&
+      url.pathname === "/v1/admin/radar-overrides"
+    ) {
+      const radarId = (
+        url.searchParams.get("radar_id") ||
+        ""
+      ).trim();
+      if (!radarId) {
+        return withCors(jsonError(400, "bad_request", "radar_id required"));
+      }
+      const deleted = await deleteOverride(env, radarId);
+      return json({ ok: true, deleted });
+    }
+
     if (request.method === "POST" && url.pathname === "/v1/toll/estimate") {
       let body: unknown;
       try {
@@ -222,7 +311,7 @@ function geoJson(data: unknown): Response {
 function corsHeaders(): HeadersInit {
   return {
     "access-control-allow-origin": "*",
-    "access-control-allow-methods": "GET, POST, OPTIONS",
+    "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
     "access-control-allow-headers": "Authorization, Content-Type",
   };
 }

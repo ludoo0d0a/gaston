@@ -190,4 +190,63 @@ document.getElementById("btnGeocode").addEventListener("click", async () => {
   });
 });
 
+document.getElementById("btnOverrideSave").addEventListener("click", async () => {
+  const radarId = document.getElementById("ovRadarId").value.trim();
+  if (!radarId) {
+    showResult({ ok: false, message: "radar_id requis", jobs: [] });
+    return;
+  }
+  const bidir = document.getElementById("ovBidir").value;
+  const directionRaw = document.getElementById("ovDirection").value.trim();
+  const payload = {
+    action: "set-radar-override",
+    radar_id: radarId,
+    disabled: document.getElementById("ovDisabled").checked,
+    note: document.getElementById("ovNote").value.trim() || null,
+  };
+  if (bidir === "true") payload.bidirectional = true;
+  else if (bidir === "false") payload.bidirectional = false;
+  else payload.bidirectional = null;
+  payload.direction = directionRaw === "" ? null : directionRaw;
+  const data = await postAction(payload);
+  if (data.ok && data.override) {
+    resultState.textContent = `Override ${data.override.radar_id} enregistré`;
+  }
+});
+
+document.getElementById("btnOverrideLoad").addEventListener("click", async () => {
+  const radarId = document.getElementById("ovRadarId").value.trim();
+  if (!radarId) {
+    showResult({ ok: false, message: "radar_id requis", jobs: [] });
+    return;
+  }
+  const data = await postAction({
+    action: "get-radar-override",
+    radar_id: radarId,
+  });
+  if (data.ok && data.override) {
+    const o = data.override;
+    document.getElementById("ovBidir").value =
+      o.bidirectional === true ? "true" : o.bidirectional === false ? "false" : "unset";
+    document.getElementById("ovDirection").value = o.direction || "";
+    document.getElementById("ovDisabled").checked = Boolean(o.disabled);
+    document.getElementById("ovNote").value = o.note || "";
+    resultState.textContent = `Override ${o.radar_id} chargé`;
+  } else if (data.ok) {
+    resultState.textContent = "Aucun override";
+  }
+});
+
+document.getElementById("btnOverrideDelete").addEventListener("click", async () => {
+  const radarId = document.getElementById("ovRadarId").value.trim();
+  if (!radarId) {
+    showResult({ ok: false, message: "radar_id requis", jobs: [] });
+    return;
+  }
+  await postAction({
+    action: "delete-radar-override",
+    radar_id: radarId,
+  });
+});
+
 void refreshStatus();

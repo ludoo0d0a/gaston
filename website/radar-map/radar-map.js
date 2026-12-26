@@ -626,12 +626,17 @@ function focusRadar(id, { fly = true } = {}) {
     })
     .join("");
   const provHtml = (Array.isArray(provenance) ? provenance : [])
-    .map(
-      (p) =>
-        `<div class="pop-row">${escapeHtml(p.provider || "?")} · ${escapeHtml(p.external_id || "")}` +
+    .map((p) => {
+      const manuel = p.provider === "manuel";
+      return (
+        `<div class="pop-row${manuel ? " pop-manuel" : ""}">` +
+        `${escapeHtml(p.provider || "?")} · ${escapeHtml(p.external_id || "")}` +
+        (manuel && p.author ? ` · ${escapeHtml(p.author)}` : "") +
+        (manuel && p.note ? ` · ${escapeHtml(p.note)}` : "") +
         (p.imported_at ? ` · ${escapeHtml(p.imported_at)}` : "") +
-        `</div>`,
-    )
+        `</div>`
+      );
+    })
     .join("");
 
   const cat = r.category || {};
@@ -640,6 +645,18 @@ function focusRadar(id, { fly = true } = {}) {
     [r.address?.housenumber, r.address?.street, r.address?.postcode, r.address?.city]
       .filter(Boolean)
       .join(" ");
+  const adminForm = window.__gastonIsAdmin
+    ? `<div class="pop-block pop-admin">` +
+      `<em>Override admin</em>` +
+      `<label class="pop-admin-row"><span>Double sens</span>` +
+      `<select id="popOvBidir"><option value="unset">source</option>` +
+      `<option value="true"${r.bidirectional ? " selected" : ""}>oui</option>` +
+      `<option value="false"${!r.bidirectional ? " selected" : ""}>non</option></select></label>` +
+      `<label class="pop-admin-row"><span>Note</span>` +
+      `<input id="popOvNote" type="text" value="${escapeHtml(props.manual_override?.note || "")}"></label>` +
+      `<button type="button" class="pop-clear" id="popOvSave">Sauver override</button>` +
+      `</div>`
+    : "";
   popup
     .setLngLat([r.lon, r.lat])
     .setHTML(
@@ -660,6 +677,7 @@ function focusRadar(id, { fly = true } = {}) {
         (provHtml
           ? `<div class="pop-block"><em>Provenance</em>${provHtml}</div>`
           : "") +
+        adminForm +
         (approachHtml || "<div>Pas d’approche en base</div>") +
         `<button type="button" class="pop-clear" id="popClear">Tout afficher</button>` +
         `</div>`,
@@ -669,6 +687,35 @@ function focusRadar(id, { fly = true } = {}) {
     document.getElementById("popClear")?.addEventListener("click", (ev) => {
       ev.preventDefault();
       clearSelection();
+    });
+    document.getElementById("popOvSave")?.addEventListener("click", async (ev) => {
+      ev.preventDefault();
+      const bidir = document.getElementById("popOvBidir")?.value;
+      const note = document.getElementById("popOvNote")?.value?.trim() || null;
+      const payload = {
+        action: "set-radar-override",
+        radar_id: r.id,
+        note,
+        disabled: false,
+      };
+      if (bidir === "true") payload.bidirectional = true;
+      else if (bidir === "false") payload.bidirectional = false;
+      else payload.bidirectional = null;
+      try {
+        const res = await fetch("/api/admin", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        STATUS.textContent = data.ok
+          ? `Override ${r.id} enregistré`
+          : data.message || "Échec override";
+        if (data.ok) loadMap();
+      } catch (err) {
+        STATUS.textContent = String(err?.message || err);
+      }
     });
   });
 }
@@ -701,6 +748,14 @@ if (!params.has("api") && isLocalHost) {
 const devOn = params.get("dev") === "1" || isLocalHost;
 const devBox = document.getElementById("devSettings");
 if (devBox && !devOn) devBox.hidden = true;
+
+window.__gastonIsAdmin = false;
+void fetch("/api/admin", { credentials: "same-origin" })
+  .then((r) => (r.ok ? r.json() : null))
+  .then((data) => {
+    if (data?.is_admin) window.__gastonIsAdmin = true;
+  })
+  .catch(() => {});
 
 // Deep-link: also center once; viewport fetch on map load covers the bbox.
 if (hasDeepLink) {

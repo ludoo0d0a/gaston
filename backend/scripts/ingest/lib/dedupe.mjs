@@ -10,7 +10,8 @@
  */
 import { haversineM, bearingDeltaDeg } from "./geoMath.mjs";
 
-export const RADAR_MATCH_M = 75;
+/** Same camera across feeds (PCH ↔ OSM, data.gouv ↔ OSM). */
+export const RADAR_MATCH_M = 100;
 export const BEARING_MATCH_DEG = 25;
 
 export function mergeProvenance(lists) {
@@ -157,15 +158,45 @@ function preferRadarId(a, b) {
   return score(a) >= score(b) ? a : b;
 }
 
+/**
+ * Same-camera check: distance within RADAR_MATCH_M.
+ * Optional type hint (FIXE/ETT/…) — different types still merge when ≤40 m
+ * (typical PCH↔OSM offset); beyond that require matching/empty types.
+ */
+export function radarsMatch(a, b, { matchM = RADAR_MATCH_M } = {}) {
+  if (!a || !b) return false;
+  if (a.id && b.id && a.id === b.id) return true;
+  const dist = haversineM(a.lat, a.lon, b.lat, b.lon);
+  if (dist > matchM) return false;
+  if (dist <= 40) return true;
+  const typeOf = (z) =>
+    String(z.props?.type || z.type || "")
+      .trim()
+      .toUpperCase();
+  const ta = typeOf(a);
+  const tb = typeOf(b);
+  if (!ta || !tb) return true;
+  return ta === tb;
+}
+
+/**
+ * Ids present in `before` but not in `after` (dropped by merge).
+ * Used to DELETE stale osm_node_* rows after a Luxembourg/France seed.
+ */
+export function orphanRadarIds(before, after) {
+  const kept = new Set((after || []).map((z) => z.id));
+  const out = [];
+  for (const z of before || []) {
+    if (z?.id && !kept.has(z.id)) out.push(z.id);
+  }
+  return [...new Set(out)];
+}
+
 /** One zone per data.gouv id or per location within RADAR_MATCH_M. */
 export function dedupeRadars(zones) {
   const kept = [];
   for (const zone of zones || []) {
-    const hit = kept.find(
-      (existing) =>
-        existing.id === zone.id ||
-        haversineM(existing.lat, existing.lon, zone.lat, zone.lon) <= RADAR_MATCH_M,
-    );
+    const hit = kept.find((existing) => radarsMatch(existing, zone));
     if (!hit) {
       const copy = {
         ...zone,
@@ -187,7 +218,7 @@ export function dedupeRadars(zones) {
       lon: primary.lon,
       vma: primary.vma ?? secondary.vma ?? null,
       kind: primary.kind || secondary.kind,
-      source: primary.source || secondary.source,
+      source: canonicalRadarSource(keepId, hit.source, zone.source),
       updated_at: later(hit.updated_at, zone.updated_at),
       props: {
         ...(secondary.props || {}),
@@ -202,4 +233,22 @@ export function dedupeRadars(zones) {
     kept[idx] = merged;
   }
   return kept;
+}
+
+function canonicalRadarSource(keepId, ...sources) {
+  const id = String(keepId || "");
+  if (id.startsWith("fr_radar_") || sources.includes("france-radars")) {
+    return "france-radars";
+  }
+  if (
+    id.startsWith("lu_radar_") ||
+    id.startsWith("osm_node_") ||
+    sources.includes("luxembourg-radars")
+  ) {
+    return "luxembourg-radars";
+  }
+  for (const s of sources) {
+    if (s && s !== "osm") return s;
+  }
+  return sources.find(Boolean) || "osm";
 }

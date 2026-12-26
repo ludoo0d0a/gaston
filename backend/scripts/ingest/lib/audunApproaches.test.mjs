@@ -79,6 +79,29 @@ describe("Audun-le-Tiche real fixtures", () => {
     );
   });
 
+  it("A30-curve radar 51514: manual override forces bidirectional when source is uni", async () => {
+    const { applyRadarOverrides } = await import("./radarOverrides.mjs");
+    const r = radarMeta("a30_curve_bidi");
+    const [radar] = applyRadarOverrides(
+      [{ id: r.id, lat: r.lat, lon: r.lon, bidirectional: false, props: {} }],
+      [
+        {
+          radar_id: r.id,
+          bidirectional: 1,
+          disabled: 0,
+          author: "ludovic.valente@gmail.com",
+          note: "D16 courbe",
+          updated_at: "2026-12-26T02:45:00.000Z",
+        },
+      ],
+    );
+    assert.equal(radar.bidirectional, true);
+    const approaches = extractApproachesFromOsmXml(xml, [radar], {
+      datasetVersion: "fixture-audun",
+    });
+    assert.equal(approaches.length, 2);
+  });
+
   it("A30-curve radar 51514: two opposite approaches following the curve", () => {
     const r = radarMeta("a30_curve_bidi");
     const approaches = extractApproachesFromOsmXml(

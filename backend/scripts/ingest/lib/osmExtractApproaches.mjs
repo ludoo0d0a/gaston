@@ -549,13 +549,23 @@ export function matchWaysToRadars(
 ) {
   const now = new Date().toISOString();
   const out = [];
-  const SNAP_M = 80;
+  /** Carriageway centerlines can sit >80 m from gantries / median radars. */
+  const SNAP_M = 120;
   const drivables = ways.filter(
     (w) => DRIVABLE.has(w.tags?.highway) && !isRoundabout(w.tags),
   );
   const wayById = new Map(drivables.map((w) => [w.id, w]));
+  const skipReasons = {
+    no_drivable_snap: 0,
+    empty_legs: 0,
+    disabled_override: 0,
+  };
 
   for (const radar of radars) {
+    if (radar?.override?.disabled || radar?.disabled) {
+      skipReasons.disabled_override += 1;
+      continue;
+    }
     const enforcement = findEnforcementForRadar(
       radar,
       enforcements,
@@ -580,14 +590,20 @@ export function matchWaysToRadars(
       candidates.push({ way, dist, score });
     }
     candidates.sort((a, b) => a.score - b.score || a.dist - b.dist);
-    if (candidates.length === 0) continue;
+    if (candidates.length === 0) {
+      skipReasons.no_drivable_snap += 1;
+      continue;
+    }
 
     const seed = candidates[0].way;
     const chain = chainWaysFromSeed(drivables, seed);
     const roadClass = chain.tags.highway || chain.tags.class || null;
     const maxM = defaultUpstreamMeters(roadClass);
     const legs = splitApproachesAtRadar(chain.coords, radar.lat, radar.lon, maxM);
-    if (legs.length === 0) continue;
+    if (legs.length === 0) {
+      skipReasons.empty_legs += 1;
+      continue;
+    }
 
     const onewayTag = chain.tags.oneway;
     let oneway = null;
@@ -648,6 +664,8 @@ export function matchWaysToRadars(
       }
     }
   }
+  out.skipReasons = skipReasons;
+  out.snapM = SNAP_M;
   return out;
 }
 

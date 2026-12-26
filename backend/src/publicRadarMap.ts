@@ -19,6 +19,11 @@ import {
   type RadarAddress,
   type RadarCategory,
 } from "./radarCategory";
+import {
+  applyOverrideToRadarFields,
+  loadOverridesMap,
+  type RadarOverride,
+} from "./radarOverrides";
 
 export { dangerRadiusMForVma, requireWebMapAccess } from "./webMapAuth";
 export { PUBLIC_MAP_RADAR_LIMIT, selectClosestRadars } from "./publicMapSelect";
@@ -335,9 +340,10 @@ export async function searchPublicRadarMap(
     Math.max(1, query.limit || PUBLIC_MAP_RADAR_LIMIT),
   );
 
-  const [zoneRows, approachRows] = await Promise.all([
+  const [zoneRows, approachRows, overrides] = await Promise.all([
     loadZonesInBox(env, box),
     loadApproachesInBox(env, box, query.provider),
+    loadOverridesMap(env),
   ]);
 
   const zoneById = new Map(zoneRows.map((z) => [z.id, z]));
@@ -357,7 +363,10 @@ export async function searchPublicRadarMap(
     }
   }
 
-  const candidates = [...zoneById.values()];
+  const candidates = [...zoneById.values()].filter((z) => {
+    const o = overrides.get(z.id);
+    return !(o && o.disabled);
+  });
   const { selected, limited, total } = selectClosestRadars(
     candidates,
     query.lat,
@@ -402,17 +411,31 @@ export async function searchPublicRadarMap(
     if (a.attribution) attributions.add(a.attribution);
   }
 
-  const radars = selected.map((z) => {
-    const props = parseProps(z.props_json);
-    const provenance = Array.isArray(props.provenance)
-      ? (props.provenance as unknown[])
+  const radars = selected.flatMap((z) => {
+    const baseProps = parseProps(z.props_json);
+    const baseProvenance = Array.isArray(baseProps.provenance)
+      ? (baseProps.provenance as unknown[])
       : [];
-    let type = typeof props.type === "string" ? props.type : null;
+    let type = typeof baseProps.type === "string" ? baseProps.type : null;
     let bidirectional =
-      props.bidirectional === true || props.bidirectional === "true";
+      baseProps.bidirectional === true || baseProps.bidirectional === "true";
     const radarApproaches = approachesByRadar.get(z.id) || [];
     const approachCount = radarApproaches.length;
     if (approachCount >= 2) bidirectional = true;
+
+    const override: RadarOverride | undefined = overrides.get(z.id);
+    const applied = applyOverrideToRadarFields({
+      id: z.id,
+      bidirectional,
+      props: baseProps,
+      provenance: baseProvenance,
+      override,
+    });
+    if (applied.drop) return [];
+    bidirectional = applied.bidirectional;
+    const props = applied.props;
+    const provenance = applied.provenance;
+
     // Prefer zone VMA; if missing, take maxspeed from snapped road approaches.
     const roadMaxspeeds = radarApproaches
       .map((a) => a.maxspeed)
@@ -438,25 +461,27 @@ export async function searchPublicRadarMap(
       source: z.source,
     });
     const address = parseAddress(props);
-    return {
-      id: z.id,
-      lat: z.lat,
-      lon: z.lon,
-      distance_km: z.distance_km,
-      vma,
-      kind: z.kind,
-      type,
-      country,
-      source: z.source,
-      danger_radius_m: dangerRadiusMForVma(vma),
-      bidirectional,
-      props,
-      provenance,
-      approach_count: approachCount,
-      address,
-      address_label: formatAddressLine(address),
-      category,
-    };
+    return [
+      {
+        id: z.id,
+        lat: z.lat,
+        lon: z.lon,
+        distance_km: z.distance_km,
+        vma,
+        kind: z.kind,
+        type,
+        country,
+        source: z.source,
+        danger_radius_m: dangerRadiusMForVma(vma),
+        bidirectional,
+        props,
+        provenance,
+        approach_count: approachCount,
+        address,
+        address_label: formatAddressLine(address),
+        category,
+      },
+    ];
   });
 
   const danger_corridors = corridorsForApproaches(approaches);
