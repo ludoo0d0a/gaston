@@ -80,39 +80,59 @@ async function dispatchWorkflow(token, file, name, inputs) {
   };
 }
 
-async function countNear(lat, lon, radiusKm) {
+function countryIdMatch(code, id) {
+  const s = String(id || "");
+  if (code === "FR") return s.startsWith("fr_");
+  if (code === "LU") return s.startsWith("lu_") || s.startsWith("osm_node_");
+  return false;
+}
+
+/** Sample count near a country bbox center (API radius capped at 50 km). */
+async function countCountry(country) {
+  const { bbox, code, label, flag } = country;
+  const lat = (bbox.min_lat + bbox.max_lat) / 2;
+  const lon = (bbox.min_lon + bbox.max_lon) / 2;
+  const dLatKm = ((bbox.max_lat - bbox.min_lat) * 111) / 2;
+  const dLonKm = ((bbox.max_lon - bbox.min_lon) * 85) / 2;
+  const radiusKm = Math.min(50, Math.max(12, Math.hypot(dLatKm, dLonKm)));
   try {
-    const url = `${API}/v1/public/radar-map?lat=${lat}&lon=${lon}&radius_km=${radiusKm}&limit=200`;
+    const url =
+      `${API}/v1/public/radar-map?lat=${lat}&lon=${lon}` +
+      `&radius_km=${radiusKm}&limit=200` +
+      `&min_lat=${bbox.min_lat}&max_lat=${bbox.max_lat}` +
+      `&min_lon=${bbox.min_lon}&max_lon=${bbox.max_lon}`;
     const res = await fetch(url, { headers: { Accept: "application/json" } });
-    if (!res.ok) return { ok: false, status: res.status };
+    if (!res.ok) {
+      return { ok: false, code, label, flag, status: res.status };
+    }
     const data = await res.json();
-    const radars = data.radars || [];
-    const fr = radars.filter((r) => String(r.id).startsWith("fr_")).length;
-    const lu = radars.filter(
-      (r) =>
-        String(r.id).startsWith("lu_") || String(r.id).startsWith("osm_node_"),
-    ).length;
+    const radars = (data.radars || []).filter((r) =>
+      countryIdMatch(code, r.id),
+    );
     return {
       ok: true,
-      radars: data.meta?.count_radars ?? radars.length,
+      code,
+      label,
+      flag,
+      radars: radars.length,
       approaches: data.meta?.count_approaches ?? 0,
-      limited: Boolean(data.meta?.limited),
-      total_candidates: data.meta?.total_candidates ?? radars.length,
-      fr,
-      lu,
+      limited: Boolean(data.meta?.limited) || radars.length >= 200,
+      sample_radius_km: radiusKm,
     };
   } catch (err) {
-    return { ok: false, error: String(err?.message || err) };
+    return {
+      ok: false,
+      code,
+      label,
+      flag,
+      error: String(err?.message || err),
+    };
   }
 }
 
 export async function onRequestGet(context) {
   const email = accessEmail(context.request);
-  const [lorraine, esch, audun] = await Promise.all([
-    countNear(49.12, 6.18, 80),
-    countNear(49.5, 5.98, 25),
-    countNear(49.457781, 5.961199, 8),
-  ]);
+  const byCountry = await Promise.all(COUNTRIES.map((c) => countCountry(c)));
   return Response.json({
     ok: true,
     ref: REF,
@@ -120,11 +140,7 @@ export async function onRequestGet(context) {
     admin_email: isAdminEmail(email) ? email : null,
     actions_url: ACTIONS,
     ...countriesForUi(),
-    counts: {
-      lorraine_overview: lorraine,
-      esch_border: esch,
-      audun: audun,
-    },
+    counts_by_country: byCountry,
     workflows: Object.fromEntries(
       COUNTRIES.map((c) => [
         c.code,

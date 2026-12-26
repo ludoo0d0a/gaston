@@ -748,6 +748,8 @@ if (!params.has("api") && isLocalHost) {
 const devOn = params.get("dev") === "1" || isLocalHost;
 const devBox = document.getElementById("devSettings");
 if (devBox && !devOn) devBox.hidden = true;
+const mapDevNav = document.getElementById("mapDevNav");
+if (mapDevNav) mapDevNav.hidden = !devOn;
 
 window.__gastonIsAdmin = false;
 void fetch("/api/admin", { credentials: "same-origin" })

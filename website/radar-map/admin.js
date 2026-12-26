@@ -72,9 +72,10 @@ function syncCountryHint() {
 
 countrySelect.addEventListener("change", syncCountryHint);
 
-function fmtCount(block, label) {
+function fmtCountryCount(block) {
+  const label = `${block?.flag || ""} ${block?.label || block?.code || "?"}`.trim();
   if (!block?.ok) return `<li><span>${label}</span><strong>—</strong></li>`;
-  const lim = block.limited ? ` · max ${block.radars}` : "";
+  const lim = block.limited ? " · échantillon" : "";
   return `<li><span>${label}</span><strong>${block.radars}</strong><em>${block.approaches} app.${lim}</em></li>`;
 }
 
@@ -90,11 +91,15 @@ async function refreshStatus() {
       renderCountrySelect(data.countries, data.all);
     }
     statusLine.textContent = "Live";
-    stats.innerHTML = [
-      fmtCount(data.counts?.lorraine_overview, "Lorraine"),
-      fmtCount(data.counts?.audun, "Audun"),
-      fmtCount(data.counts?.esch_border, "Esch"),
-    ].join("");
+    const rows = data.counts_by_country?.length
+      ? data.counts_by_country
+      : (data.countries || []).map((c) => ({
+          ok: false,
+          code: c.code,
+          label: c.label,
+          flag: c.flag,
+        }));
+    stats.innerHTML = rows.map(fmtCountryCount).join("");
   } catch (err) {
     statusLine.textContent = err.message;
     if (!countries.length) {
