@@ -105,15 +105,7 @@ jobs:
             REGIONS_JSON=""
             if echo "$CHANGED" | grep -q 'run-approaches-regions'; then
               # One region key per line (comments/# and blanks ignored)
-              REGIONS_JSON=$(python3 -c "
-from pathlib import Path
-import json
-keys=[]
-for line in Path('.github/triggers/run-approaches-regions').read_text().splitlines():
-    s=line.split('#',1)[0].strip()
-    if s: keys.append(s)
-print(json.dumps(keys))
-")
+              REGIONS_JSON=$(python3 -c "from pathlib import Path; import json; keys=[ln.split('#',1)[0].strip() for ln in Path('.github/triggers/run-approaches-regions').read_text().splitlines() if ln.split('#',1)[0].strip()]; print(json.dumps(keys))")
             fi
             if echo "$CHANGED" | grep -q 'run-france-approaches'; then
               if [ -n "$REGIONS_JSON" ]; then

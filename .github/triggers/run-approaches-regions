@@ -1,4 +1,4 @@
-# Affected regions for snap-fix + overseas extract coverage (2026-12-26).
+# Affected regions for snap-fix + overseas extract coverage (2026-12-26T04:30Z).
 # Métropole: regions that still had no_drivable_snap after prior ingest, plus
 # Lorraine/Franche-Comté bbox-gap closure. Skip auvergne/corse/nord (0 misses).
 alsace
