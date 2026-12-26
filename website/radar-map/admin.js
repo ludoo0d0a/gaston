@@ -1,10 +1,20 @@
 /**
- * Admin UI — compact M3: reload radars / recompute corridors.
- * Countries come from GET /api/admin (functions/_shared/countries.js).
+ * Admin UI — compact M3: reload radars / recompute corridors / quotas.
+ * Region stats live on /stats.html.
  */
-import { readResponseJson, responseErrorMessage } from "./lib/httpJson.js";
+import { mountAppNav } from "./lib/appNav.js";
+import { classifyLoadError, fetchJson } from "./lib/fetchJson.js";
+import {
+  clearPanel,
+  renderPanelLoading,
+  renderPanelMessage,
+} from "./lib/panelState.js";
+import { responseErrorMessage } from "./lib/httpJson.js";
+
+mountAppNav({ active: "admin", title: "Admin" });
 
 const statusLine = document.getElementById("statusLine");
+const statusPanel = document.getElementById("statusPanel");
 const stats = document.getElementById("stats");
 const manifestMeta = document.getElementById("manifestMeta");
 const actionsLink = document.getElementById("actionsLink");
@@ -17,19 +27,14 @@ const resultRaw = document.getElementById("resultRaw");
 const confirmReset = document.getElementById("confirmReset");
 const quotaCard = document.getElementById("quotaCard");
 const quotaLine = document.getElementById("quotaLine");
+const quotaPanel = document.getElementById("quotaPanel");
 const quotaGauges = document.getElementById("quotaGauges");
 const quotaReset = document.getElementById("quotaReset");
 const quotaHistory = document.getElementById("quotaHistory");
-const regionTableBody = document.getElementById("regionTableBody");
-const regionCards = document.getElementById("regionCards");
-const regionSort = document.getElementById("regionSort");
 
 /** @type {{ code: string, label: string, flag: string, sourceHint?: string, geofabrikRegion?: string }[]} */
 let countries = [];
 let allOption = { code: "all", label: "Tous les pays", flag: "🌍" };
-/** @type {object[]} */
-let regionRows = [];
-let isAdmin = false;
 
 function selectedCountry() {
   return countrySelect.value || "FR";
@@ -44,6 +49,25 @@ function advanced() {
     target: document.getElementById("advTarget").value || "remote",
     overture: document.getElementById("advOverture").checked,
   };
+}
+
+function fallbackCountries() {
+  return [
+    {
+      code: "FR",
+      label: "France",
+      flag: "🇫🇷",
+      sourceHint: "data.gouv",
+      geofabrikRegion: "lorraine",
+    },
+    {
+      code: "LU",
+      label: "Luxembourg",
+      flag: "🇱🇺",
+      sourceHint: "PCH + OSM",
+      geofabrikRegion: "luxembourg",
+    },
+  ];
 }
 
 function renderCountrySelect(list, all) {
@@ -79,38 +103,14 @@ function syncCountryHint() {
     : "";
 }
 
-countrySelect.addEventListener("change", () => {
-  syncCountryHint();
-  renderRegions();
-});
-regionSort?.addEventListener("change", renderRegions);
-document.getElementById("btnRegionsRefresh")?.addEventListener("click", () => {
-  void refreshStatus();
-});
-document.getElementById("regionsCard")?.addEventListener("click", async (ev) => {
-  const btn = ev.target.closest("[data-recompute-region]");
-  if (!btn) return;
-  const region = btn.getAttribute("data-recompute-region");
-  if (!region) return;
-  btn.disabled = true;
-  try {
-    await postAction({
-      action: "recompute-region",
-      region,
-      target: advanced().target,
-    });
-  } finally {
-    btn.disabled = false;
-  }
-});
+countrySelect.addEventListener("change", syncCountryHint);
 
 function fmtCountryCount(block) {
   const label = `${block?.flag || ""} ${block?.label || block?.code || "?"}`.trim();
   if (!block?.ok && block?.radars == null) {
     return `<li><span>${label}</span><strong>—</strong></li>`;
   }
-  const cov =
-    block.coverage_pct != null ? ` · ${block.coverage_pct}%` : "";
+  const cov = block.coverage_pct != null ? ` · ${block.coverage_pct}%` : "";
   const lim = block.limited ? " · échantillon" : "";
   const src = block.source === "r2-manifest" ? "" : lim;
   return `<li><span>${label}</span><strong>${block.radars ?? "—"}</strong><em>${block.approaches ?? 0} avec zone${cov}${src}</em></li>`;
@@ -129,109 +129,35 @@ function fmtWhen(iso) {
   }
 }
 
-function statusClass(s) {
-  const v = String(s || "pending");
-  if (v === "ok") return "is-ok";
-  if (v === "failed") return "is-failed";
-  if (v === "stale") return "is-stale";
-  return "is-pending";
-}
-
-function filteredRegions() {
-  const code = selectedCountry();
-  let rows =
-    code === "all"
-      ? [...regionRows]
-      : regionRows.filter((r) => r.country === code);
-  const sort = regionSort?.value || "region";
-  rows.sort((a, b) => {
-    if (sort === "radars") return (b.radars || 0) - (a.radars || 0);
-    if (sort === "coverage_pct")
-      return (b.coverage_pct || 0) - (a.coverage_pct || 0);
-    if (sort === "status")
-      return String(a.status || "").localeCompare(String(b.status || ""));
-    if (sort === "last_computed_at")
-      return String(b.last_computed_at || "").localeCompare(
-        String(a.last_computed_at || ""),
-      );
-    return String(a.label || a.region).localeCompare(
-      String(b.label || b.region),
-    );
-  });
-  return rows;
-}
-
-function renderRegions() {
-  if (!regionTableBody || !regionCards) return;
-  const rows = filteredRegions();
-  regionTableBody.innerHTML = rows
-    .map((r) => {
-      const run = r.github_run_url
-        ? `<a href="${r.github_run_url}" target="_blank" rel="noopener">run</a>`
-        : "—";
-      const sens = `${r.single_sens ?? 0}/${r.double_sens ?? 0}`;
-      const recalc = isAdmin
-        ? `<button type="button" class="m3-btn m3-btn-tonal m3-btn-sm" data-recompute-region="${r.region}">Recalculer</button>`
-        : "";
-      return `<tr>
-        <td>${r.label || r.region}</td>
-        <td>${r.radars ?? 0}</td>
-        <td>${r.with_approaches ?? 0}</td>
-        <td>${r.coverage_pct ?? 0}%</td>
-        <td>${sens}</td>
-        <td>${r.overrides ?? 0}</td>
-        <td>${r.missing_address ?? 0}</td>
-        <td>${fmtWhen(r.last_computed_at)} · ${run}</td>
-        <td>${r.dataset_version || "—"}</td>
-        <td><span class="status-pill ${statusClass(r.status)}">${r.status || "pending"}</span></td>
-        <td>${recalc}</td>
-      </tr>`;
-    })
-    .join("");
-
-  regionCards.innerHTML = rows
-    .map((r) => {
-      const run = r.github_run_url
-        ? `<a href="${r.github_run_url}" target="_blank" rel="noopener">GitHub run</a>`
-        : "—";
-      const recalc = isAdmin
-        ? `<button type="button" class="m3-btn m3-btn-tonal m3-btn-sm" data-recompute-region="${r.region}">Recalculer</button>`
-        : "";
-      return `<article class="region-card">
-        <div class="region-card-head">
-          <strong>${r.label || r.region}</strong>
-          <span class="status-pill ${statusClass(r.status)}">${r.status || "pending"}</span>
-        </div>
-        <div class="region-card-meta">
-          <span>Radars <b>${r.radars ?? 0}</b></span>
-          <span>Zones danger <b>${r.with_approaches ?? 0}</b> (${r.coverage_pct ?? 0}%)</span>
-          <span>Sens S/D <b>${r.single_sens ?? 0}/${r.double_sens ?? 0}</b></span>
-          <span>Overrides <b>${r.overrides ?? 0}</b></span>
-          <span>Adr. manq. <b>${r.missing_address ?? 0}</b></span>
-          <span>Calcul <b>${fmtWhen(r.last_computed_at)}</b></span>
-          <span>Version <b>${r.dataset_version || "—"}</b></span>
-          <span>${run}</span>
-        </div>
-        <div class="region-card-actions">${recalc}</div>
-      </article>`;
-    })
-    .join("");
-}
-
 async function refreshStatus() {
   statusLine.textContent = "Chargement…";
   stats.innerHTML = "";
   if (manifestMeta) manifestMeta.textContent = "";
+  renderPanelLoading(statusPanel, "Chargement…");
   try {
-    const res = await fetch("/api/admin", { credentials: "same-origin" });
-    const data = await readResponseJson(res);
-    if (!res.ok) throw new Error(responseErrorMessage(data, res.statusText));
+    const { res, data, aborted } = await fetchJson("/api/admin", {
+      credentials: "same-origin",
+      timeoutMs: 12_000,
+    });
+    if (aborted || !res) {
+      const info = classifyLoadError(data || { code: "AbortError" }, 0);
+      statusLine.textContent = info.title;
+      renderPanelMessage(statusPanel, { ...info, retryId: "status" });
+      if (!countries.length) renderCountrySelect(fallbackCountries(), allOption);
+      return;
+    }
+    if (!res.ok) {
+      const info = classifyLoadError(data, res.status);
+      statusLine.textContent = info.title;
+      renderPanelMessage(statusPanel, { ...info, retryId: "status" });
+      if (!countries.length) renderCountrySelect(fallbackCountries(), allOption);
+      return;
+    }
+    clearPanel(statusPanel);
     if (data.actions_url) actionsLink.href = data.actions_url;
     if (data.countries?.length) {
       renderCountrySelect(data.countries, data.all);
     }
-    isAdmin = Boolean(data.is_admin);
-    regionRows = data.regions || [];
     if (data.tiles_manifest?.version) {
       statusLine.textContent = `Manifeste R2 · ${data.tiles_manifest.version}`;
       if (manifestMeta) {
@@ -239,8 +165,14 @@ async function refreshStatus() {
         manifestMeta.textContent = `Généré ${fmtWhen(data.tiles_manifest.generated_at)} · ${c.radars ?? "?"} radars · ${c.tiles ?? "?"} tuiles · 0 D1`;
       }
     } else {
-      statusLine.textContent =
-        "Pas encore de manifeste R2 — échantillon carte (legacy)";
+      statusLine.textContent = "Statistiques pas encore générées";
+      renderPanelMessage(statusPanel, {
+        kind: "empty",
+        title: "Pas de manifeste R2",
+        message:
+          "Première génération après 01:00 (Paris). Voir Stats pour le détail par région.",
+        retryId: "status",
+      });
     }
     const rows = data.counts_by_country?.length
       ? data.counts_by_country
@@ -251,18 +183,11 @@ async function refreshStatus() {
           flag: c.flag,
         }));
     stats.innerHTML = rows.map(fmtCountryCount).join("");
-    renderRegions();
   } catch (err) {
-    statusLine.textContent = err.message;
-    if (!countries.length) {
-      renderCountrySelect(
-        [
-          { code: "FR", label: "France", flag: "🇫🇷", sourceHint: "data.gouv", geofabrikRegion: "lorraine" },
-          { code: "LU", label: "Luxembourg", flag: "🇱🇺", sourceHint: "PCH + OSM", geofabrikRegion: "luxembourg" },
-        ],
-        allOption,
-      );
-    }
+    const info = classifyLoadError({ message: err?.message || String(err) }, 0);
+    statusLine.textContent = info.title;
+    renderPanelMessage(statusPanel, { ...info, retryId: "status" });
+    if (!countries.length) renderCountrySelect(fallbackCountries(), allOption);
   }
 }
 
@@ -295,18 +220,35 @@ function showResult(data, { running = false } = {}) {
 
 async function postAction(payload) {
   showResult({ ok: true, message: "Envoi…", jobs: [] }, { running: true });
-  const res = await fetch("/api/admin", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const data = await readResponseJson(res);
-  if (!data.message && !data.ok) {
-    data.message = responseErrorMessage(data, `HTTP ${res.status}`);
+  try {
+    const { res, data, aborted } = await fetchJson("/api/admin", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      timeoutMs: 20_000,
+    });
+    if (aborted) {
+      showResult({
+        ok: false,
+        message: "Délai dépassé — action peut-être déjà lancée côté GitHub.",
+        jobs: [],
+      });
+      return { ok: false };
+    }
+    if (!data.message && !data.ok) {
+      data.message = responseErrorMessage(data, `HTTP ${res?.status || "?"}`);
+    }
+    showResult(data);
+    return data;
+  } catch (err) {
+    showResult({
+      ok: false,
+      message: err?.message || String(err),
+      jobs: [],
+    });
+    return { ok: false };
   }
-  showResult(data);
-  return data;
 }
 
 async function confirmIfReset() {
@@ -370,30 +312,21 @@ function gaugeRow(label, usedLabel, pct, state) {
   </div>`;
 }
 
-function renderQuota(data) {
+function renderQuota(data, status = 0) {
   quotaCard.classList.remove("is-warning", "is-blocked");
+  quotaGauges.hidden = true;
+  quotaReset.hidden = true;
+  quotaHistory.hidden = true;
   if (!data?.ok) {
-    quotaGauges.hidden = true;
-    quotaReset.hidden = true;
-    quotaHistory.hidden = true;
-    const errCode =
-      typeof data?.error === "string"
-        ? data.error
-        : data?.error?.code || "";
-    quotaLine.textContent = responseErrorMessage(data, "Quota indisponible");
-    if (
-      errCode === "analytics_token_missing" ||
-      errCode === "access_aud_missing" ||
-      errCode === "access_jwt_missing" ||
-      errCode === "analytics_fetch_failed" ||
-      /token|permission|GraphQL|Access|AUD|503|401|502/i.test(
-        quotaLine.textContent,
-      )
-    ) {
+    const info = classifyLoadError(data, status);
+    quotaLine.textContent = info.title;
+    renderPanelMessage(quotaPanel, { ...info, retryId: "quota" });
+    if (info.kind === "d1_quota" || info.kind === "auth" || info.kind === "timeout") {
       quotaCard.classList.add("is-warning");
     }
     return;
   }
+  clearPanel(quotaPanel);
   const today = data.today;
   const storage = data.storage;
   const overall = [today.state, storage.state].includes("blocked")
@@ -459,20 +392,36 @@ function renderQuota(data) {
 
 async function refreshQuota() {
   quotaLine.textContent = "Chargement…";
+  renderPanelLoading(quotaPanel, "Chargement…");
+  quotaGauges.hidden = true;
   try {
-    const res = await fetch("/api/d1-quota", { credentials: "same-origin" });
-    const data = await readResponseJson(res);
+    const { res, data, aborted } = await fetchJson("/api/d1-quota", {
+      credentials: "same-origin",
+      timeoutMs: 12_000,
+    });
+    if (aborted || !res) {
+      renderQuota(data || { ok: false, code: "AbortError" }, 0);
+      return;
+    }
     if (!data.ok && !data.message) {
       data.message = responseErrorMessage(data, `HTTP ${res.status}`);
     }
-    renderQuota(data);
+    renderQuota(data, res.status);
   } catch (err) {
-    renderQuota({ ok: false, message: err.message });
+    renderQuota({ ok: false, message: err.message }, 0);
   }
 }
 
 document.getElementById("btnQuotaRefresh").addEventListener("click", () => {
   void refreshQuota();
+});
+
+document.body.addEventListener("click", (ev) => {
+  const retry = ev.target.closest("[data-panel-retry]");
+  if (!retry) return;
+  const id = retry.getAttribute("data-panel-retry");
+  if (id === "status") void refreshStatus();
+  if (id === "quota") void refreshQuota();
 });
 
 void refreshStatus();

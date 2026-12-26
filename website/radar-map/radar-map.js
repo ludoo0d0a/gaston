@@ -4,13 +4,19 @@
  * Selecting a radar isolates its corridor; Esc / map click / popup close restores.
  * Dev controls (API / clé / Charger) only on localhost or ?dev=1.
  */
+import { mountAppNav } from "./lib/appNav.js";
+import { classifyLoadError, fetchJson } from "./lib/fetchJson.js";
 import { readResponseJson, responseErrorMessage } from "./lib/httpJson.js";
+import {
+  clearPanel,
+  renderPanelMessage,
+} from "./lib/panelState.js";
 import { getAnyTileNear, getTile, putTile } from "./lib/tileCache.js";
 
 const STATUS = document.getElementById("status");
 const LIST = document.getElementById("radarList");
+const LIST_PANEL = document.getElementById("listPanel");
 const ATTR = document.getElementById("attribution");
-const FORM = document.getElementById("controls");
 const LIMITED = document.getElementById("limitedNotice");
 const SHEET = document.getElementById("radarSheet");
 const SHEET_HANDLE = document.getElementById("sheetHandle");
@@ -18,6 +24,27 @@ const LEGEND = document.getElementById("categoryLegend");
 
 const params = new URLSearchParams(location.search);
 const hasDeepLink = params.has("lat");
+
+const isLocalHost =
+  location.hostname === "localhost" ||
+  location.hostname === "127.0.0.1" ||
+  location.protocol === "file:";
+const devOn = params.get("dev") === "1" || isLocalHost;
+
+const tpl = document.getElementById("mapDevControls");
+const trailing = tpl?.content?.cloneNode(true);
+const trailingWrap = document.createElement("div");
+trailingWrap.className = "map-dev-slot";
+if (trailing) trailingWrap.appendChild(trailing);
+if (!devOn) trailingWrap.hidden = true;
+mountAppNav({
+  active: "map",
+  title: "Carte",
+  trailingHtml: trailingWrap.outerHTML,
+});
+const FORM = document.getElementById("controls");
+const DEV_BOX = document.getElementById("devSettings");
+if (DEV_BOX && !devOn) DEV_BOX.hidden = true;
 
 const map = new maplibregl.Map({
   container: "map",
@@ -162,6 +189,16 @@ function setStatus(msg, isError = false) {
 }
 
 function formValues() {
+  if (!FORM) {
+    return {
+      apiBase: "",
+      webKey: "",
+      lat: Number(params.get("lat") || 49.45),
+      lon: Number(params.get("lon") || 5.955),
+      radius: Number(params.get("radius") || params.get("radius_km") || 8),
+      provider: "",
+    };
+  }
   const fd = new FormData(FORM);
   return {
     apiBase: String(fd.get("apiBase") || "").replace(/\/$/, ""),
@@ -231,7 +268,9 @@ function scheduleViewportFetch() {
 async function fetchRadars(query, { fly = false } = {}) {
   if (abortCtrl) abortCtrl.abort();
   abortCtrl = new AbortController();
+  const timeout = setTimeout(() => abortCtrl.abort(), 12_000);
   setStatus("Chargement…");
+  clearPanel(LIST_PANEL);
   const url = radarMapUrl(query.apiBase, query);
   const headers = { Accept: "application/json" };
   if (query.webKey) headers.Authorization = `Bearer ${query.webKey}`;
@@ -269,11 +308,7 @@ async function fetchRadars(query, { fly = false } = {}) {
       data = await readResponseJson(res);
     }
     if (!res.ok && res.status !== 304) {
-      const code =
-        typeof data?.error === "string"
-          ? data.error
-          : data?.error?.code || data?.code || "";
-      const msg = responseErrorMessage(data, `Erreur ${res.status}`);
+      const info = classifyLoadError(data, res.status);
       const stale =
         cached?.data ||
         lastData ||
@@ -283,20 +318,35 @@ async function fetchRadars(query, { fly = false } = {}) {
         lastData = stale;
         renderData(stale);
         applySelectionState();
-        setStatus(`données en cache — ${msg}`, true);
+        setStatus(`données en cache — ${info.message}`, true);
         return;
       }
-      setStatus(
-        code === "d1_quota_exceeded" || /Quota D1|7500|row read/i.test(msg)
-          ? msg ||
-              "Quota D1 gratuit atteint — données de retour à 01:00 (Paris)"
-          : msg,
-        true,
-      );
+      LIST.innerHTML = "";
+      setStatus(info.title, true);
+      renderPanelMessage(LIST_PANEL, {
+        ...info,
+        retryId: "map",
+      });
       return;
     }
   } catch (e) {
-    if (e?.name === "AbortError") return;
+    if (e?.name === "AbortError") {
+      const stale =
+        lastData ||
+        (await getAnyTileNear(query.lat, query.lon, query.provider || ""))
+          ?.data;
+      if (stale?.radars) {
+        renderData(stale);
+        applySelectionState();
+        setStatus("données en cache — délai dépassé", true);
+        return;
+      }
+      LIST.innerHTML = "";
+      const info = classifyLoadError({ code: "AbortError" }, 0);
+      setStatus(info.title, true);
+      renderPanelMessage(LIST_PANEL, { ...info, retryId: "map" });
+      return;
+    }
     const stale =
       lastData ||
       (await getAnyTileNear(query.lat, query.lon, query.provider || ""))?.data;
@@ -306,10 +356,16 @@ async function fetchRadars(query, { fly = false } = {}) {
       setStatus(`données en cache — ${e.message}`, true);
       return;
     }
-    setStatus(`Réseau: ${e.message}`, true);
+    LIST.innerHTML = "";
+    const info = classifyLoadError({ message: e.message }, 0);
+    setStatus(info.title, true);
+    renderPanelMessage(LIST_PANEL, { ...info, retryId: "map" });
     return;
+  } finally {
+    clearTimeout(timeout);
   }
 
+  clearPanel(LIST_PANEL);
   lastData = data;
   const version = data.meta?.dataset_version || versionHint || "1";
   if (data.meta?.dataset_version) {
@@ -773,26 +829,25 @@ function escapeHtml(s) {
     .replaceAll('"', "&quot;");
 }
 
-FORM.addEventListener("submit", loadMap);
-
-if (params.has("lat")) FORM.lat.value = params.get("lat");
-if (params.has("lon")) FORM.lon.value = params.get("lon");
-if (params.has("radius") || params.has("radius_km")) {
-  FORM.radius.value = params.get("radius") || params.get("radius_km");
-}
-if (params.has("api")) FORM.apiBase.value = params.get("api");
-
-const isLocalHost =
-  location.hostname === "localhost" ||
-  location.hostname === "127.0.0.1" ||
-  location.protocol === "file:";
-if (!params.has("api") && isLocalHost) {
-  FORM.apiBase.value = "http://127.0.0.1:8787";
+if (FORM) {
+  FORM.addEventListener("submit", loadMap);
+  if (params.has("lat")) FORM.lat.value = params.get("lat");
+  if (params.has("lon")) FORM.lon.value = params.get("lon");
+  if (params.has("radius") || params.has("radius_km")) {
+    FORM.radius.value = params.get("radius") || params.get("radius_km");
+  }
+  if (params.has("api")) FORM.apiBase.value = params.get("api");
+  if (!params.has("api") && isLocalHost) {
+    FORM.apiBase.value = "http://127.0.0.1:8787";
+  }
 }
 
-const devOn = params.get("dev") === "1" || isLocalHost;
-const devBox = document.getElementById("devSettings");
-if (devBox && !devOn) devBox.hidden = true;
+document.body.addEventListener("click", (ev) => {
+  if (ev.target.closest("[data-panel-retry='map']")) {
+    void fetchRadars(viewportQuery(), { fly: false });
+  }
+});
+
 window.__gastonIsAdmin = false;
 function injectAdminEditLinks() {
   if (!window.__gastonIsAdmin || !LIST) return;
@@ -815,10 +870,9 @@ function injectAdminEditLinks() {
     else li.appendChild(a);
   }
 }
-void fetch("/api/admin", { credentials: "same-origin" })
-  .then((r) => (r.ok ? r.json() : null))
-  .then((data) => {
-    if (data?.is_admin) {
+void fetchJson("/api/admin", { credentials: "same-origin", timeoutMs: 8_000 })
+  .then(({ res, data }) => {
+    if (res?.ok && data?.is_admin) {
       window.__gastonIsAdmin = true;
       injectAdminEditLinks();
     }

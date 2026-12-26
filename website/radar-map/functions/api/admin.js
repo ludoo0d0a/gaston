@@ -138,9 +138,10 @@ async function countCountry(country) {
 
 async function fetchTilesManifest(_context) {
   try {
-    // Public endpoint — no Access JWT / no D1.
+    // Public endpoint — no Access JWT / no D1. Hard timeout so admin never spins.
     const res = await fetch(`${API}/v1/tiles/manifest`, {
       headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) return null;
     const got = await res.json();
@@ -186,26 +187,34 @@ function mergeRegionRows(manifest) {
 export async function onRequestGet(context) {
   const email = accessEmail(context.request);
   const manifest = await fetchTilesManifest(context);
-  // Prefer R2 manifest (0 D1). Only sample the public API when no tiles yet.
-  let byCountry = manifest?.countries || [];
-  if (!manifest) {
-    byCountry = await Promise.all(COUNTRIES.map((c) => countCountry(c)));
-  } else {
-    byCountry = COUNTRIES.map((c) => {
-      const row = (manifest.countries || []).find((x) => x.country === c.code);
+  // Manifest-only (0 D1). Never sample /v1/public/radar-map — that hung admin
+  // on "Chargement…" when D1 Free was exhausted and no R2 tiles yet.
+  const byCountry = COUNTRIES.map((c) => {
+    const row = (manifest?.countries || []).find((x) => x.country === c.code);
+    if (!manifest) {
       return {
-        ok: true,
+        ok: false,
         code: c.code,
         label: c.label,
         flag: c.flag,
-        radars: row?.radars ?? 0,
-        approaches: row?.with_approaches ?? 0,
-        coverage_pct: row?.coverage_pct ?? 0,
-        limited: false,
-        source: "r2-manifest",
+        radars: null,
+        approaches: null,
+        source: "pending-manifest",
+        message: "Statistiques pas encore générées",
       };
-    });
-  }
+    }
+    return {
+      ok: true,
+      code: c.code,
+      label: c.label,
+      flag: c.flag,
+      radars: row?.radars ?? 0,
+      approaches: row?.with_approaches ?? 0,
+      coverage_pct: row?.coverage_pct ?? 0,
+      limited: false,
+      source: "r2-manifest",
+    };
+  });
   return Response.json({
     ok: true,
     ref: REF,

@@ -1,7 +1,16 @@
 /**
  * Dedicated single-radar override editor + optional OSM recompute dispatch.
  */
-import { readResponseJson, responseErrorMessage } from "./lib/httpJson.js";
+import { mountAppNav } from "./lib/appNav.js";
+import { classifyLoadError, fetchJson } from "./lib/fetchJson.js";
+import {
+  clearPanel,
+  renderPanelLoading,
+  renderPanelMessage,
+} from "./lib/panelState.js";
+import { responseErrorMessage } from "./lib/httpJson.js";
+
+mountAppNav({ active: "admin", title: "Modifier" });
 
 const params = new URLSearchParams(location.search);
 const radarId = (params.get("id") || params.get("radar_id") || "").trim();
@@ -9,6 +18,7 @@ const latParam = params.get("lat");
 const lonParam = params.get("lon");
 
 const radarMeta = document.getElementById("radarMeta");
+const editPanel = document.getElementById("editPanel");
 const ovRadarId = document.getElementById("ovRadarId");
 const ovBidir = document.getElementById("ovBidir");
 const ovDirection = document.getElementById("ovDirection");
@@ -19,17 +29,8 @@ const resultCard = document.getElementById("resultCard");
 const resultState = document.getElementById("resultState");
 const resultJobs = document.getElementById("resultJobs");
 const resultRaw = document.getElementById("resultRaw");
-const backMap = document.getElementById("backMap");
 
 ovRadarId.value = radarId;
-
-if (latParam && lonParam) {
-  const lat = Number(latParam);
-  const lon = Number(lonParam);
-  if (Number.isFinite(lat) && Number.isFinite(lon)) {
-    backMap.href = `/?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&radius=8`;
-  }
-}
 
 function showResult(data) {
   resultCard.hidden = false;
@@ -56,14 +57,27 @@ function showResult(data) {
 }
 
 async function postAction(payload) {
-  const res = await fetch("/api/admin", {
+  const { res, data, aborted } = await fetchJson("/api/admin", {
     method: "POST",
     credentials: "same-origin",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
+    timeoutMs: 20_000,
   });
-  const data = await readResponseJson(res);
-  if (!res.ok && data.ok !== false) data.ok = false;
+  if (aborted) {
+    const out = {
+      ok: false,
+      message: "Délai dépassé",
+      code: "AbortError",
+      jobs: [],
+    };
+    showResult(out);
+    return out;
+  }
+  if (!res?.ok && data.ok !== false) data.ok = false;
+  if (!data.message && !data.ok) {
+    data.message = responseErrorMessage(data, `HTTP ${res?.status || "?"}`);
+  }
   showResult(data);
   return data;
 }
@@ -88,26 +102,40 @@ async function load() {
     radarMeta.textContent = "Paramètre id manquant (?id=fr_radar_…)";
     document.getElementById("editCard").hidden = true;
     document.getElementById("btnRecompute").disabled = true;
+    renderPanelMessage(editPanel, {
+      kind: "empty",
+      title: "Radar manquant",
+      message: "Ouvrez cette page depuis la carte (lien Modifier).",
+    });
     return;
   }
   const bits = [radarId];
   if (latParam && lonParam) bits.push(`${latParam}, ${lonParam}`);
   radarMeta.textContent = bits.join(" · ");
+  renderPanelLoading(editPanel, "Chargement de l’override…");
 
   try {
     const data = await postAction({
       action: "get-radar-override",
       radar_id: radarId,
     });
-    if (data.ok && data.override) {
+    if (!data.ok) {
+      const info = classifyLoadError(data, 0);
+      renderPanelMessage(editPanel, { ...info, retryId: "edit" });
+      return;
+    }
+    clearPanel(editPanel);
+    if (data.override) {
       fillOverride(data.override);
       resultState.textContent = `Override chargé · ${data.override.updated_at || ""}`;
-    } else if (data.ok) {
+    } else {
       fillOverride(null);
       resultState.textContent = "Aucun override — valeurs source";
     }
   } catch (err) {
-    showResult({ ok: false, message: String(err?.message || err), jobs: [] });
+    const info = classifyLoadError({ message: err?.message || String(err) }, 0);
+    renderPanelMessage(editPanel, { ...info, retryId: "edit" });
+    showResult({ ok: false, message: info.message, jobs: [] });
   }
 }
 
@@ -153,6 +181,10 @@ document.getElementById("btnRecompute").addEventListener("click", async () => {
     target: "remote",
   };
   await postAction(payload);
+});
+
+document.body.addEventListener("click", (ev) => {
+  if (ev.target.closest("[data-panel-retry='edit']")) void load();
 });
 
 void load();

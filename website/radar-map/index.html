@@ -13,15 +13,35 @@
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
   <link rel="stylesheet" href="radar-map.css">
 </head>
-<body>
-  <header class="bar">
-    <div class="brand">
-      <a href="/">Gaston</a>
-      <span class="sep">/</span>
-      <strong>Carte radars</strong>
-    </div>
+<body class="map-page" data-nav-active="map">
+  <div id="app-nav-root"></div>
+
+  <main class="layout app-main">
+    <div id="map" role="application" aria-label="Carte des radars"></div>
+    <aside
+      class="radar-sheet"
+      id="radarSheet"
+      data-state="peek"
+      aria-label="Liste des radars du cadre"
+    >
+      <div class="sheet-handle" id="sheetHandle" role="separator" aria-orientation="horizontal" tabindex="0" title="Glisser"></div>
+      <div class="sheet-head">
+        <h1>Radars</h1>
+        <p class="sheet-status" id="status">Prêt — déplacez la carte.</p>
+        <p class="limited" id="limitedNotice" hidden></p>
+        <div class="sheet-legend" id="categoryLegend" hidden></div>
+      </div>
+      <div class="sheet-body">
+        <ul id="radarList"></ul>
+        <div id="listPanel"></div>
+        <p class="sheet-attr" id="attribution"></p>
+      </div>
+    </aside>
+  </main>
+
+  <template id="mapDevControls">
     <details class="dev-settings" id="devSettings">
-      <summary>Paramètres développeur</summary>
+      <summary>Paramètres</summary>
       <form class="controls" id="controls">
         <label title="URL du Worker. Vide : proxy same-origin /api/radar-map.">API
           <input name="apiBase" type="text" value="" placeholder="(proxy /api)" spellcheck="false">
@@ -48,30 +68,7 @@
         <button type="submit">Charger</button>
       </form>
     </details>
-    <a class="admin-link" href="/admin.html">Admin</a>
-  </header>
-
-  <main class="layout">
-    <div id="map" role="application" aria-label="Carte des radars"></div>
-    <aside
-      class="radar-sheet"
-      id="radarSheet"
-      data-state="peek"
-      aria-label="Liste des radars du cadre"
-    >
-      <div class="sheet-handle" id="sheetHandle" role="separator" aria-orientation="horizontal" tabindex="0" title="Glisser"></div>
-      <div class="sheet-head">
-        <h1>Radars</h1>
-        <p class="sheet-status" id="status">Prêt — déplacez la carte.</p>
-        <p class="limited" id="limitedNotice" hidden></p>
-        <div class="sheet-legend" id="categoryLegend" hidden></div>
-      </div>
-      <div class="sheet-body">
-        <ul id="radarList"></ul>
-        <p class="sheet-attr" id="attribution"></p>
-      </div>
-    </aside>
-  </main>
+  </template>
 
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script src="radar-map.js" type="module"></script>

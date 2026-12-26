@@ -11,26 +11,16 @@
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/radar-map.css">
 </head>
-<body class="admin-page">
-  <header class="bar admin-bar">
-    <div class="brand">
-      <a href="/">Gaston</a>
-      <span class="sep">/</span>
-      <a href="/">Carte</a>
-      <span class="sep">/</span>
-      <a href="/admin.html">Admin</a>
-      <span class="sep">/</span>
-      <strong>Modifier</strong>
-    </div>
-  </header>
+<body class="admin-page" data-nav-active="admin">
+  <div id="app-nav-root"></div>
 
-  <main class="admin-shell">
+  <main class="admin-shell app-main">
     <header class="admin-hero">
-      <h1>Modifier un radar</h1>
       <p class="m3-hint" id="radarMeta">Chargement…</p>
     </header>
 
     <section class="m3-card" id="editCard">
+      <div id="editPanel"></div>
       <div class="m3-field">
         <label class="m3-label" for="ovRadarId">Radar id</label>
         <input id="ovRadarId" class="m3-input" type="text" readonly autocomplete="off">
@@ -83,11 +73,6 @@
       <ul id="resultJobs" class="admin-job-list"></ul>
       <pre id="resultRaw" class="admin-out" hidden></pre>
     </section>
-
-    <nav class="admin-links">
-      <a href="/" id="backMap">Retour carte</a>
-      <a href="/admin.html">Admin</a>
-    </nav>
   </main>
 
   <script type="module" src="/radar-edit.js"></script>

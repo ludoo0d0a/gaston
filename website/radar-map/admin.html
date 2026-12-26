@@ -11,20 +11,12 @@
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/radar-map.css">
 </head>
-<body class="admin-page">
-  <header class="bar admin-bar">
-    <div class="brand">
-      <a href="/">Gaston</a>
-      <span class="sep">/</span>
-      <a href="/">Carte</a>
-      <span class="sep">/</span>
-      <strong>Admin</strong>
-    </div>
-  </header>
+<body class="admin-page" data-nav-active="admin">
+  <div id="app-nav-root"></div>
 
-  <main class="admin-shell">
+  <main class="admin-shell app-main">
     <header class="admin-hero">
-      <h1>Imports radars</h1>
+      <p class="m3-hint">Imports, quotas et actions pipeline. Stats régions → page Stats.</p>
     </header>
 
     <section class="m3-card admin-status" id="statusCard" aria-live="polite">
@@ -35,6 +27,8 @@
       <p class="admin-status-line" id="statusLine">Chargement…</p>
       <p class="m3-hint" id="manifestMeta"></p>
       <ul class="admin-stats" id="stats"></ul>
+      <div id="statusPanel"></div>
+      <p class="m3-hint"><a href="/stats.html">Voir les stats par région →</a></p>
     </section>
 
     <section class="m3-card admin-quota" id="quotaCard" aria-live="polite">
@@ -43,6 +37,7 @@
         <button type="button" class="m3-text-btn" id="btnQuotaRefresh">Actualiser</button>
       </div>
       <p class="admin-status-line" id="quotaLine">Chargement…</p>
+      <div id="quotaPanel"></div>
       <div class="quota-gauges" id="quotaGauges" hidden></div>
       <p class="m3-hint" id="quotaReset" hidden></p>
       <div class="quota-history" id="quotaHistory" hidden></div>
@@ -54,45 +49,6 @@
         <select id="countrySelect" class="m3-select" aria-describedby="countryHint"></select>
         <p class="m3-hint" id="countryHint"></p>
       </div>
-    </section>
-
-    <section class="m3-card admin-regions" id="regionsCard">
-      <div class="m3-card-head">
-        <h2>Régions</h2>
-        <button type="button" class="m3-text-btn" id="btnRegionsRefresh">Actualiser</button>
-      </div>
-      <p class="m3-hint">Stats depuis le manifeste R2 (0 lecture D1). Recalculer = OSM région + rebuild tiles.</p>
-      <div class="region-toolbar">
-        <label class="m3-label" for="regionSort">Tri</label>
-        <select id="regionSort" class="m3-select m3-select-sm">
-          <option value="region">Région</option>
-          <option value="radars">Radars</option>
-          <option value="coverage_pct">Couverture</option>
-          <option value="status">Statut</option>
-          <option value="last_computed_at">Dernier calcul</option>
-        </select>
-      </div>
-      <div class="region-table-wrap" role="region" aria-label="Stats par région">
-        <table class="region-table" id="regionTable">
-          <thead>
-            <tr>
-              <th>Région</th>
-              <th>Radars</th>
-              <th>Zones danger</th>
-              <th>Couv.</th>
-              <th>Sens</th>
-              <th>Overrides</th>
-              <th>Adr. manq.</th>
-              <th>Calcul</th>
-              <th>Version</th>
-              <th>Statut</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody id="regionTableBody"></tbody>
-        </table>
-      </div>
-      <div class="region-cards" id="regionCards" hidden></div>
     </section>
 
     <section class="m3-card">
@@ -157,10 +113,6 @@
       <ul id="resultJobs" class="admin-job-list"></ul>
       <pre id="resultRaw" class="admin-out" hidden></pre>
     </section>
-
-    <nav class="admin-links">
-      <a href="/">Carte</a>
-    </nav>
   </main>
 
   <dialog id="confirmReset" class="admin-dialog">

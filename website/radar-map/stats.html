@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gaston — Stats régions</title>
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="light dark">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/radar-map.css">
+</head>
+<body class="admin-page" data-nav-active="stats">
+  <div id="app-nav-root"></div>
+
+  <main class="admin-shell app-main">
+    <header class="admin-hero">
+      <p class="m3-hint">Stats par pays et région Geofabrik depuis le manifeste R2 (0 lecture D1).</p>
+    </header>
+
+    <section class="m3-card" id="countryCard">
+      <div class="m3-card-head">
+        <h2>Pays</h2>
+        <button type="button" class="m3-text-btn" id="btnStatsRefresh">Actualiser</button>
+      </div>
+      <div class="m3-field">
+        <label class="m3-label" for="countrySelect">Filtrer</label>
+        <select id="countrySelect" class="m3-select" aria-describedby="countryHint"></select>
+        <p class="m3-hint" id="countryHint"></p>
+      </div>
+      <ul class="admin-stats" id="countryStats"></ul>
+      <div id="countryPanel"></div>
+    </section>
+
+    <section class="m3-card" id="manifestCard" aria-live="polite">
+      <div class="m3-card-head">
+        <h2>Manifeste tiles</h2>
+        <a class="m3-text-btn" id="actionsLink" href="https://github.com/ludoo0d0a/gaston/actions" target="_blank" rel="noopener">Actions</a>
+      </div>
+      <p class="admin-status-line" id="manifestLine">Chargement…</p>
+      <p class="m3-hint" id="manifestMeta"></p>
+      <div id="manifestPanel"></div>
+    </section>
+
+    <section class="m3-card admin-regions" id="regionsCard">
+      <div class="m3-card-head">
+        <h2>Régions</h2>
+      </div>
+      <div class="region-toolbar">
+        <label class="m3-label" for="regionSort">Tri</label>
+        <select id="regionSort" class="m3-select m3-select-sm">
+          <option value="region">Région</option>
+          <option value="radars">Radars</option>
+          <option value="coverage_pct">Couverture</option>
+          <option value="status">Statut</option>
+          <option value="last_computed_at">Dernier calcul</option>
+        </select>
+      </div>
+      <div id="regionsPanel"></div>
+      <div class="region-table-wrap" role="region" aria-label="Stats par région" id="regionTableWrap" hidden>
+        <table class="region-table" id="regionTable">
+          <thead>
+            <tr>
+              <th>Région</th>
+              <th>Radars</th>
+              <th>Zones danger</th>
+              <th>Couv.</th>
+              <th>Sens</th>
+              <th>Overrides</th>
+              <th>Adr. manq.</th>
+              <th>Calcul</th>
+              <th>Version</th>
+              <th>Statut</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="regionTableBody"></tbody>
+        </table>
+      </div>
+      <div class="region-cards" id="regionCards" hidden></div>
+    </section>
+  </main>
+
+  <script type="module" src="/stats.js"></script>
+</body>
+</html>
