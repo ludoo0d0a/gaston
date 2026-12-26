@@ -160,7 +160,7 @@ object BrandRegistry {
         "q8", "agip", "carrefour", "leclerc", "auchan", "intermarche", "casino", "rel", "rel.metz",
         "circle k", "eurogarages", "aral", "jet", "elf", "migrol", "coop", "migros",
         "superu", "systeme u", "match", "supermarche match",
-        "spar", "gulf", "monoprix", "dyneff"
+        "spar", "gulf", "monoprix", "dyneff", "lidl"
     )
 
     /** brand_id (lowercase) -> is electric charging brand. */

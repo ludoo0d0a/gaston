@@ -1,14 +1,21 @@
 /**
  * Server-side POI merge — mirrors shared PoiMerger thresholds:
  * - ≤50 m unconditional
+ * - ≤250 m FR dual fuel feed (GasAPI + DataGouv/Etalab) without conflicting brands
+ * - ≤800 m dual feed + same postcode/street (coarse DataGouv geom)
  * - ≤300 m + same brand (skipped for IRVE↔IRVE)
- * - ≤300 m + complementary gas (prices vs brand/name)
+ * - ≤300 m + complementary gas (prices XOR, or both priced + exactly one brand)
  * - ≤300 m + name token Jaccard ≥ 0.8
+ *
+ * Keep in sync with shared `PoiMergeVersion.CURRENT`.
  */
+export const MERGE_VERSION = 2;
 
 const MERGE_DISTANCE_METERS = 50;
 const MERGE_DISTANCE_WITH_NAME_METERS = 300;
 const MERGE_DISTANCE_WITH_BRAND_METERS = 300;
+const MERGE_DISTANCE_DUAL_FEED_METERS = 250;
+const MERGE_DISTANCE_DUAL_FEED_ADDRESS_METERS = 800;
 const NAME_SIMILARITY_MIN = 0.8;
 
 export function haversineMeters(lat1, lon1, lat2, lon2) {
@@ -68,7 +75,10 @@ function brandKey(poi) {
     "carrefour",
     "intermarche",
     "auchan",
+    "lidl",
   ];
+  // Fake marques invented from pop A/R must not count as brands.
+  if (raw === "route" || raw === "autoroute") return null;
   for (const h of hints) {
     if (raw.includes(h)) return h;
   }
@@ -92,11 +102,93 @@ function hasPrices(poi) {
 
 function isComplementaryGasPair(a, b) {
   if (!isGas(a) || !isGas(b)) return false;
+  const ba = brandKey(a);
+  const bb = brandKey(b);
+  if (ba && bb && ba !== bb) return false;
   const aPrices = hasPrices(a);
   const bPrices = hasPrices(b);
-  if (aPrices === bPrices) return false;
-  const named = (p) => !!(brandKey(p) || (p.name && p.name.length > 3));
-  return (aPrices && named(b)) || (bPrices && named(a));
+  if (aPrices !== bPrices) {
+    const named = (p) => !!(brandKey(p) || (p.name && p.name.length > 3));
+    return (aPrices && named(b)) || (bPrices && named(a));
+  }
+  if (!aPrices) return false;
+  return !!ba !== !!bb;
+}
+
+function isGasApiSource(p) {
+  const s = String(p.source || "");
+  return /gasapi|gas api/i.test(s);
+}
+
+function isDataGouvFuelSource(p) {
+  const s = String(p.source || "");
+  return /datagouv|etalab/i.test(s);
+}
+
+function isFrDualFuelFeedPair(a, b) {
+  if (!isGas(a) || !isGas(b)) return false;
+  return (
+    (isGasApiSource(a) && isDataGouvFuelSource(b)) ||
+    (isGasApiSource(b) && isDataGouvFuelSource(a))
+  );
+}
+
+function brandsConflict(a, b) {
+  const ba = brandKey(a);
+  const bb = brandKey(b);
+  return !!(ba && bb && ba !== bb);
+}
+
+function extractPostcode(raw) {
+  const m = String(raw || "").match(/\b(\d{5})\b/);
+  return m ? m[1] : null;
+}
+
+function streetTokens(address) {
+  const stop = new Set([
+    "rue",
+    "avenue",
+    "av",
+    "bd",
+    "boulevard",
+    "route",
+    "rte",
+    "chemin",
+    "impasse",
+    "place",
+    "allee",
+    "voie",
+    "za",
+    "zac",
+    "zi",
+    "cedex",
+    "france",
+  ]);
+  return new Set(
+    foldName(address)
+      .split(" ")
+      .filter(
+        (t) =>
+          t.length >= 2 && !stop.has(t) && !/^\d+$/.test(t) && !/^\d{5}$/.test(t),
+      ),
+  );
+}
+
+function sameFuelSiteAddress(a, b) {
+  const postA =
+    extractPostcode(a.props?.postcode) ||
+    extractPostcode(a.props?.address) ||
+    extractPostcode(a.address);
+  const postB =
+    extractPostcode(b.props?.postcode) ||
+    extractPostcode(b.props?.address) ||
+    extractPostcode(b.address);
+  if (!postA || !postB || postA !== postB) return false;
+  const ta = streetTokens(a.props?.address || a.address || a.name);
+  const tb = streetTokens(b.props?.address || b.address || b.name);
+  if (ta.size === 0 || tb.size === 0) return false;
+  for (const t of ta) if (tb.has(t)) return true;
+  return false;
 }
 
 export function isSamePoi(a, b) {
@@ -106,16 +198,40 @@ export function isSamePoi(a, b) {
     if (a.category === b.category) return true;
   }
 
+  const dualFeed = isFrDualFuelFeedPair(a, b);
+  const dualFeedMax =
+    dualFeed && sameFuelSiteAddress(a, b)
+      ? MERGE_DISTANCE_DUAL_FEED_ADDRESS_METERS
+      : dualFeed
+        ? MERGE_DISTANCE_DUAL_FEED_METERS
+        : 0;
+
+  const maxDist = Math.max(
+    MERGE_DISTANCE_WITH_NAME_METERS,
+    MERGE_DISTANCE_WITH_BRAND_METERS,
+    dualFeedMax,
+  );
   const latDelta = Math.abs(a.lat - b.lat) * 111_000;
-  if (latDelta > MERGE_DISTANCE_WITH_NAME_METERS * 1.2) return false;
+  if (latDelta > maxDist * 1.2) return false;
   const lonDelta =
     Math.abs(a.lon - b.lon) *
     111_000 *
     Math.cos(((a.lat + b.lat) / 2) * (Math.PI / 180));
-  if (lonDelta > MERGE_DISTANCE_WITH_NAME_METERS * 1.2) return false;
+  if (lonDelta > maxDist * 1.2) return false;
 
   const dist = haversineMeters(a.lat, a.lon, b.lat, b.lon);
   if (dist <= MERGE_DISTANCE_METERS) return true;
+
+  if (dualFeed && !brandsConflict(a, b)) {
+    if (dist <= MERGE_DISTANCE_DUAL_FEED_METERS) return true;
+    if (
+      dist <= MERGE_DISTANCE_DUAL_FEED_ADDRESS_METERS &&
+      sameFuelSiteAddress(a, b)
+    ) {
+      return true;
+    }
+  }
+
   if (
     dist > MERGE_DISTANCE_WITH_NAME_METERS &&
     dist > MERGE_DISTANCE_WITH_BRAND_METERS
