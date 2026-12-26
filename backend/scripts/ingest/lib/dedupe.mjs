@@ -213,10 +213,15 @@ export function mergeOsmFallbackWithExistingLu(incoming, existingLu) {
 
 /** osm_node_* that sit on a canonical lu_radar_* (same camera). */
 export function osmIdsMatchingLuRadars(osmRows, luRows) {
+  // Only compare against official LU ids. Passing kept osm_node_* rows would
+  // match a camera to itself and delete unmatched OSM complement radars.
+  const lu = (luRows || []).filter((z) =>
+    String(z?.id || "").startsWith("lu_radar_"),
+  );
   const stale = [];
   for (const osm of osmRows || []) {
     if (!osm?.id) continue;
-    if ((luRows || []).some((lu) => radarsMatch(lu, osm))) stale.push(osm.id);
+    if (lu.some((row) => radarsMatch(row, osm))) stale.push(osm.id);
   }
   return [...new Set(stale)];
 }

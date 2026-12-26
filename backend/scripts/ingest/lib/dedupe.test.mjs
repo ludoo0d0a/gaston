@@ -203,6 +203,14 @@ describe("dedupeRadars", () => {
       [{ id: "lu_radar_68", lat: 49.613748873437885, lon: 6.120465985298601, props: { type: "FIXE" } }],
     );
     assert.deepEqual(stale, ["osm_node_8536558559"]);
+    const unmatched = osmIdsMatchingLuRadars(
+      [{ id: "osm_node_122372115", lat: 49.4779779, lon: 6.3604736 }],
+      [
+        { id: "lu_radar_15", lat: 49.55, lon: 6.25, props: { type: "FIXE" } },
+        { id: "osm_node_122372115", lat: 49.4779779, lon: 6.3604736 },
+      ],
+    );
+    assert.deepEqual(unmatched, []);
   });
 
   it("reports orphaned osm ids after merge", () => {

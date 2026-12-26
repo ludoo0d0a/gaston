@@ -113,10 +113,18 @@ function loadStaleOsmRadarIds(keptZones, { local }) {
   let rows = [];
   try {
     rows = queryD1(
-      `SELECT id, lat, lon, source FROM zones
+      `SELECT id, lat, lon, source, props_json FROM zones
        WHERE id LIKE 'osm_node_%' OR source = 'osm'`,
       { local },
-    );
+    ).map((row) => {
+      let props = {};
+      try {
+        props = JSON.parse(row.props_json || "{}");
+      } catch {
+        props = {};
+      }
+      return { ...row, props };
+    });
   } catch (err) {
     console.warn(
       JSON.stringify({
@@ -129,9 +137,17 @@ function loadStaleOsmRadarIds(keptZones, { local }) {
   let luRows = [];
   try {
     luRows = queryD1(
-      `SELECT id, lat, lon, source FROM zones WHERE id LIKE 'lu_radar_%'`,
+      `SELECT id, lat, lon, source, props_json FROM zones WHERE id LIKE 'lu_radar_%'`,
       { local },
-    );
+    ).map((row) => {
+      let props = {};
+      try {
+        props = JSON.parse(row.props_json || "{}");
+      } catch {
+        props = {};
+      }
+      return { ...row, props };
+    });
   } catch {
     luRows = [];
   }
