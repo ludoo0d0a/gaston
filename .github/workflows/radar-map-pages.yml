@@ -89,39 +89,6 @@ jobs:
           workingDirectory: website/radar-map
           command: pages deploy . --project-name=gaston-radars --branch=main --commit-dirty=true
 
-      # Admin override writes (Pages → Worker) need Pages secret GASTON_APP_API_KEY
-      # equal to Worker APP_API_KEY. When the owner adds GH secret GASTON_APP_API_KEY,
-      # this step copies it onto Pages (also accepts APP_API_KEY / GASTON_API_KEY).
-      - name: Sync GASTON_APP_API_KEY onto Pages (from GH secret if present)
-        env:
-          CANDIDATE_PAGES: ${{ secrets.GASTON_APP_API_KEY }}
-          CANDIDATE_APP: ${{ secrets.APP_API_KEY }}
-          CANDIDATE_GASTON: ${{ secrets.GASTON_API_KEY }}
-        run: |
-          set -euo pipefail
-          src=""
-          key=""
-          if [ -n "${CANDIDATE_PAGES}" ]; then
-            src="GASTON_APP_API_KEY"
-            key="${CANDIDATE_PAGES}"
-          elif [ -n "${CANDIDATE_APP}" ]; then
-            src="APP_API_KEY"
-            key="${CANDIDATE_APP}"
-          elif [ -n "${CANDIDATE_GASTON}" ]; then
-            src="GASTON_API_KEY"
-            key="${CANDIDATE_GASTON}"
-          fi
-          echo "candidate_presence pages=$([ -n "${CANDIDATE_PAGES}" ] && echo yes || echo no) app=$([ -n "${CANDIDATE_APP}" ] && echo yes || echo no) gaston=$([ -n "${CANDIDATE_GASTON}" ] && echo yes || echo no)"
-          if [ -z "${key}" ]; then
-            echo "::warning::No GitHub Actions secret holds the Worker APP_API_KEY (checked GASTON_APP_API_KEY, APP_API_KEY, GASTON_API_KEY). Pages admin override writes will fail until the owner runs the one-liner below."
-            echo "OWNER_MINIMAL_STEP: from a shell that knows Worker APP_API_KEY and CLOUDFLARE_RADAR_API_TOKEN:"
-            echo "  printf '%s' \"\$APP_API_KEY\" | CLOUDFLARE_API_TOKEN=\"\$CLOUDFLARE_RADAR_API_TOKEN\" CLOUDFLARE_ACCOUNT_ID=\"\$CLOUDFLARE_ACCOUNT_ID\" npx --yes wrangler@4.40.0 pages secret put GASTON_APP_API_KEY --project-name=gaston-radars"
-            echo "Alternatively: gh secret set APP_API_KEY  # paste Worker APP_API_KEY, then re-run this workflow."
-            exit 0
-          fi
-          printf '%s' "${key}" | npx --yes wrangler@4.40.0 pages secret put GASTON_APP_API_KEY --project-name=gaston-radars
-          echo "✓ Synced Pages secret GASTON_APP_API_KEY from GitHub secret ${src}"
-
       - name: Attach custom domain
         if: ${{ github.event_name == 'push' || inputs.attach_domain != false }}
         run: |
@@ -234,10 +201,10 @@ jobs:
           workingDirectory: backend
           wranglerVersion: "4.40.0"
           command: deploy
-      # Admin D1 quota panel needs GraphQL Account Analytics: Read on the token.
-      # Owner adds that permission to CLOUDFLARE_RADAR_API_TOKEN; we sync it onto
-      # Worker secrets CF_ANALYTICS_TOKEN + CF_ACCOUNT_ID (degrades clearly if absent).
-      - name: Sync CF_ANALYTICS_TOKEN + CF_ACCOUNT_ID onto Worker
+      # Sync Worker secrets from CLOUDFLARE_RADAR_API_TOKEN alone (no owner one-liners):
+      # - CF_ANALYTICS_TOKEN + CF_ACCOUNT_ID → D1 GraphQL quota (needs Account Analytics: Read)
+      # - CF_ACCESS_AUD → Access JWT gate for /v1/admin/* (AUD tags from Access apps)
+      - name: Sync Worker secrets (analytics + Access AUD)
         working-directory: backend
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
@@ -245,48 +212,46 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${CLOUDFLARE_API_TOKEN}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID}" ]; then
-            echo "::warning::Cannot sync CF_ANALYTICS_TOKEN — CLOUDFLARE_RADAR_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing"
+            echo "::warning::Cannot sync Worker secrets — CLOUDFLARE_RADAR_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing"
             exit 0
           fi
           printf '%s' "${CLOUDFLARE_API_TOKEN}" | npx --yes wrangler@4.40.0 secret put CF_ANALYTICS_TOKEN
           printf '%s' "${CLOUDFLARE_ACCOUNT_ID}" | npx --yes wrangler@4.40.0 secret put CF_ACCOUNT_ID
-          echo "✓ Synced Worker secrets CF_ANALYTICS_TOKEN + CF_ACCOUNT_ID (token needs Account Analytics: Read)"
-      - name: Verify D1 GraphQL quota (Account Analytics Read)
+          echo "✓ Synced CF_ANALYTICS_TOKEN + CF_ACCOUNT_ID"
+          # Collect AUD tags for radar-map Access apps (custom domain + pages.dev hosts).
+          apps_json="$(curl -sS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/access/apps?per_page=100")"
+          auds="$(printf '%s' "${apps_json}" | python3 -c 'import json,sys; hosts={"gaston-radars.geoking.fr","gaston-radars.pages.dev","*.gaston-radars.pages.dev"}; data=json.load(sys.stdin); print(",".join(dict.fromkeys(a for app in (data.get("result") or []) for a in [app.get("aud") or ""] if a and ((app.get("domain") or "") in hosts or "gaston-radars" in (app.get("domain") or "")))))')"
+          if [ -z "${auds}" ]; then
+            echo "::warning::No Access AUD found for gaston-radars hosts — admin JWT gate will return access_aud_missing until Access apps exist"
+          else
+            printf '%s' "${auds}" | npx --yes wrangler@4.40.0 secret put CF_ACCESS_AUD
+            echo "✓ Synced CF_ACCESS_AUD (${auds})"
+          fi
+      - name: Verify D1 GraphQL quota + admin Access gate
+        working-directory: backend
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CANDIDATE_PAGES: ${{ secrets.GASTON_APP_API_KEY }}
-          CANDIDATE_APP: ${{ secrets.APP_API_KEY }}
-          CANDIDATE_GASTON: ${{ secrets.GASTON_API_KEY }}
         run: |
           set +e
-          # GraphQL path (same token as CF_ANALYTICS_TOKEN) — prints today's reads/writes.
           node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=0 --min-writes-remaining=0
           gql_rc=$?
           if [ "$gql_rc" -eq 0 ] || [ "$gql_rc" -eq 2 ]; then
-            echo "✓ GraphQL D1 analytics reachable (exit ${gql_rc}; 2 = over Free cap, expected today)"
+            echo "✓ GraphQL D1 analytics reachable (exit ${gql_rc}; 2 = over Free cap)"
           else
             echo "::warning::GraphQL D1 quota check failed (exit ${gql_rc}) — token may lack Account Analytics: Read"
           fi
-          # Worker admin endpoint needs APP_API_KEY; try GH candidates if present.
-          key=""
-          if [ -n "${CANDIDATE_PAGES}" ]; then key="${CANDIDATE_PAGES}"
-          elif [ -n "${CANDIDATE_APP}" ]; then key="${CANDIDATE_APP}"
-          elif [ -n "${CANDIDATE_GASTON}" ]; then key="${CANDIDATE_GASTON}"
-          fi
-          if [ -z "${key}" ]; then
-            echo "Worker /v1/admin/d1-quota smoke skipped — no GH APP_API_KEY candidate (admin Pages proxy also needs GASTON_APP_API_KEY)"
-            exit 0
-          fi
+          # Admin routes require Access JWT — unauthenticated must be 401, not 200.
           code="$(curl -sS -o /tmp/d1-quota.json -w '%{http_code}' \
-            -H "Authorization: Bearer ${key}" -H "Accept: application/json" \
+            -H "Accept: application/json" \
             "https://gaston-api.ludovic-valente.workers.dev/v1/admin/d1-quota")"
-          echo "Worker d1-quota HTTP ${code}"
-          head -c 500 /tmp/d1-quota.json; echo
-          if [ "${code}" = "200" ] && grep -q '"ok":true' /tmp/d1-quota.json; then
-            echo "✓ Worker /v1/admin/d1-quota returns ok with APP_API_KEY candidate"
+          echo "Worker d1-quota without JWT HTTP ${code}"
+          head -c 300 /tmp/d1-quota.json; echo
+          if [ "${code}" = "401" ] || [ "${code}" = "503" ]; then
+            echo "✓ Admin gate rejects unauthenticated calls (HTTP ${code})"
           else
-            echo "::warning::Worker d1-quota not OK with GH APP_API_KEY candidate (HTTP ${code})"
+            echo "::warning::Expected 401/503 without Access JWT, got HTTP ${code}"
           fi
       - name: Smoke public radar-map (workers.dev, bypasses Access)
         run: |
@@ -427,5 +392,3 @@ jobs:
           OVERTURE_FIXTURE: "0"
           RADAR_REGION: lorraine
         run: node scripts/ingest/run.mjs --source=radar-approaches-overture --remote
-
-# redeploy 2026-12-26T10:08:10Z (quota token + optional GASTON_APP_API_KEY sync; no ingest)

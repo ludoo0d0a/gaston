@@ -1,5 +1,6 @@
 /**
  * Admin radar actions (Access email gate for writes).
+ * Worker admin calls use Cloudflare Access JWT (no shared APP_API_KEY).
  *
  * POST body:
  *   action: "reload-radars" | "recompute-corridors" | "complete-addresses"
@@ -17,6 +18,10 @@ import {
   getCountry,
   countriesForUi,
 } from "../_shared/countries.js";
+import {
+  accessEmail,
+  workerAdmin,
+} from "../_shared/workerAdmin.js";
 
 const REF = "cursor/radar-road-geometry-api-7005";
 const ADMIN = "ludovic.valente@gmail.com";
@@ -24,46 +29,8 @@ const REPO = "ludoo0d0a/gaston";
 const API = "https://gaston-api.ludovic-valente.workers.dev";
 const ACTIONS = `https://github.com/${REPO}/actions`;
 
-function accessEmail(request) {
-  return (
-    request.headers.get("Cf-Access-Authenticated-User-Email") || ""
-  ).toLowerCase();
-}
-
 function isAdminEmail(email) {
   return email === ADMIN;
-}
-
-async function workerAdmin(env, method, path, body) {
-  const token = env.GASTON_APP_API_KEY || env.APP_API_KEY;
-  const base = (env.GASTON_API_BASE || API).replace(/\/$/, "");
-  if (!token) {
-    return {
-      ok: false,
-      status: 409,
-      error: "app_api_key_missing",
-      message:
-        "Secret Pages GASTON_APP_API_KEY absent — impossible d’écrire l’override sur le Worker.",
-    };
-  }
-  const res = await fetch(`${base}${path}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
-      "Content-Type": "application/json",
-      "User-Agent": "gaston-radar-admin",
-    },
-    body: body == null ? undefined : JSON.stringify(body),
-  });
-  const text = await res.text();
-  let data = {};
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    data = { raw: text.slice(0, 400) };
-  }
-  return { ok: res.ok, status: res.status, ...data };
 }
 
 function ghHint(name, inputs) {
@@ -206,6 +173,7 @@ export async function onRequestPost(context) {
     if (action === "get-radar-override") {
       const got = await workerAdmin(
         context.env,
+        context.request,
         "GET",
         `/v1/admin/radar-overrides?radar_id=${encodeURIComponent(radarId)}`,
       );
@@ -214,6 +182,7 @@ export async function onRequestPost(context) {
     if (action === "delete-radar-override") {
       const deleted = await workerAdmin(
         context.env,
+        context.request,
         "DELETE",
         `/v1/admin/radar-overrides?radar_id=${encodeURIComponent(radarId)}`,
       );
@@ -221,27 +190,33 @@ export async function onRequestPost(context) {
         status: deleted.ok ? 200 : deleted.status || 502,
       });
     }
-    const saved = await workerAdmin(context.env, "PUT", "/v1/admin/radar-overrides", {
-      radar_id: radarId,
-      author: email,
-      note: body.note == null ? null : String(body.note),
-      disabled: body.disabled === true || body.disabled === "true",
-      bidirectional:
-        body.bidirectional === null || body.bidirectional === "null"
-          ? null
-          : body.bidirectional === undefined
-            ? undefined
-            : body.bidirectional === true ||
-              body.bidirectional === "true" ||
-              body.bidirectional === 1 ||
-              body.bidirectional === "1",
-      direction:
-        body.direction === undefined
-          ? undefined
-          : body.direction == null || body.direction === ""
+    const saved = await workerAdmin(
+      context.env,
+      context.request,
+      "PUT",
+      "/v1/admin/radar-overrides",
+      {
+        radar_id: radarId,
+        author: email,
+        note: body.note == null ? null : String(body.note),
+        disabled: body.disabled === true || body.disabled === "true",
+        bidirectional:
+          body.bidirectional === null || body.bidirectional === "null"
             ? null
-            : String(body.direction),
-    });
+            : body.bidirectional === undefined
+              ? undefined
+              : body.bidirectional === true ||
+                body.bidirectional === "true" ||
+                body.bidirectional === 1 ||
+                body.bidirectional === "1",
+        direction:
+          body.direction === undefined
+            ? undefined
+            : body.direction == null || body.direction === ""
+              ? null
+              : String(body.direction),
+      },
+    );
     return Response.json(saved, { status: saved.ok ? 200 : saved.status || 502 });
   }
 

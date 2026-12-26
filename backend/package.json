@@ -32,5 +32,8 @@
     "@types/node": "^22.18.6",
     "typescript": "^5.9.2",
     "wrangler": "^4.40.0"
+  },
+  "dependencies": {
+    "jose": "^5.10.0"
   }
 }

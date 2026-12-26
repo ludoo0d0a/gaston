@@ -1,3 +1,4 @@
+import { requireAccessAdmin } from "./accessAuth";
 import { jsonError, requireApiKey } from "./auth";
 import { getD1Quota } from "./d1Quota";
 import { fuelForecast, fuelHistory } from "./fuel";
@@ -76,6 +77,13 @@ export default {
       return json(body);
     }
 
+    // Admin (Access JWT + email allowlist). Not APP_API_KEY — that stays for the mobile app.
+    if (url.pathname.startsWith("/v1/admin/")) {
+      const access = await requireAccessAdmin(request, env);
+      if (access instanceof Response) return withCors(access);
+      return withCors(await handleAdmin(request, env, url, access.email));
+    }
+
     const authError = requireApiKey(request, env);
     if (authError) {
       return withCors(authError);
@@ -152,110 +160,6 @@ export default {
       return json(body);
     }
 
-    // D1 Free quota (GraphQL Analytics). Cached ~5 min on the Worker.
-    if (request.method === "GET" && url.pathname === "/v1/admin/d1-quota") {
-      const body = await getD1Quota(env);
-      const status =
-        body.ok
-          ? 200
-          : body.error === "analytics_token_missing" ||
-              body.error === "account_id_missing"
-            ? 503
-            : 502;
-      return withCors(
-        new Response(JSON.stringify(body), {
-          status,
-          headers: {
-            "content-type": "application/json; charset=utf-8",
-            "cache-control": "private, max-age=60",
-          },
-        }),
-      );
-    }
-
-    // Manual radar overrides (admin). Survives zone re-imports.
-    if (
-      request.method === "GET" &&
-      url.pathname === "/v1/admin/radar-overrides"
-    ) {
-      const radarId = url.searchParams.get("radar_id");
-      if (radarId) {
-        const one = await getOverride(env, radarId);
-        return json({ ok: true, override: one });
-      }
-      const all = [...(await loadOverridesMap(env)).values()];
-      return json({ ok: true, overrides: all });
-    }
-
-    if (
-      request.method === "PUT" &&
-      url.pathname === "/v1/admin/radar-overrides"
-    ) {
-      let body: unknown;
-      try {
-        body = await request.json();
-      } catch {
-        return withCors(jsonError(400, "bad_request", "invalid JSON body"));
-      }
-      const obj = body as {
-        radar_id?: unknown;
-        bidirectional?: unknown;
-        direction?: unknown;
-        disabled?: unknown;
-        author?: unknown;
-        note?: unknown;
-      };
-      const radarId = String(obj.radar_id || "").trim();
-      if (!radarId) {
-        return withCors(jsonError(400, "bad_request", "radar_id required"));
-      }
-      const author = String(obj.author || "").trim();
-      if (!author) {
-        return withCors(jsonError(400, "bad_request", "author required"));
-      }
-      try {
-        const override = await upsertOverride(env, {
-          radar_id: radarId,
-          author,
-          note: obj.note == null ? undefined : String(obj.note),
-          disabled:
-            obj.disabled === undefined ? undefined : Boolean(obj.disabled),
-          bidirectional:
-            obj.bidirectional === undefined
-              ? undefined
-              : obj.bidirectional === null
-                ? null
-                : Boolean(obj.bidirectional),
-          direction:
-            obj.direction === undefined
-              ? undefined
-              : obj.direction === null
-                ? null
-                : String(obj.direction),
-        });
-        return json({ ok: true, override });
-      } catch (err) {
-        return withCors(
-          jsonError(400, "bad_request", String((err as Error)?.message || err)),
-        );
-      }
-    }
-
-    if (
-      request.method === "DELETE" &&
-      url.pathname === "/v1/admin/radar-overrides"
-    ) {
-      const radarId = (
-        url.searchParams.get("radar_id") ||
-        ""
-      ).trim();
-      if (!radarId) {
-        return withCors(jsonError(400, "bad_request", "radar_id required"));
-      }
-      const deleted = await deleteOverride(env, radarId);
-      return json({ ok: true, deleted });
-    }
-
     if (request.method === "POST" && url.pathname === "/v1/toll/estimate") {
       let body: unknown;
       try {
@@ -306,6 +210,126 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
+async function handleAdmin(
+  request: Request,
+  env: Env,
+  url: URL,
+  accessEmail: string,
+): Promise<Response> {
+  // D1 Free quota (GraphQL Analytics). Cached ~5 min on the Worker.
+  if (request.method === "GET" && url.pathname === "/v1/admin/d1-quota") {
+    const body = await getD1Quota(env);
+    const status =
+      body.ok
+        ? 200
+        : body.error === "analytics_token_missing" ||
+            body.error === "account_id_missing"
+          ? 503
+          : 502;
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "private, max-age=60",
+      },
+    });
+  }
+
+  // Manual radar overrides. Survives zone re-imports.
+  if (
+    request.method === "GET" &&
+    url.pathname === "/v1/admin/radar-overrides"
+  ) {
+    const radarId = url.searchParams.get("radar_id");
+    if (radarId) {
+      const one = await getOverride(env, radarId);
+      return jsonBare({ ok: true, override: one });
+    }
+    const all = [...(await loadOverridesMap(env)).values()];
+    return jsonBare({ ok: true, overrides: all });
+  }
+
+  if (
+    request.method === "PUT" &&
+    url.pathname === "/v1/admin/radar-overrides"
+  ) {
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonError(400, "bad_request", "invalid JSON body");
+    }
+    const obj = body as {
+      radar_id?: unknown;
+      bidirectional?: unknown;
+      direction?: unknown;
+      disabled?: unknown;
+      author?: unknown;
+      note?: unknown;
+    };
+    const radarId = String(obj.radar_id || "").trim();
+    if (!radarId) {
+      return jsonError(400, "bad_request", "radar_id required");
+    }
+    const author = String(obj.author || accessEmail || "").trim();
+    if (!author) {
+      return jsonError(400, "bad_request", "author required");
+    }
+    try {
+      const override = await upsertOverride(env, {
+        radar_id: radarId,
+        author,
+        note: obj.note == null ? undefined : String(obj.note),
+        disabled:
+          obj.disabled === undefined ? undefined : Boolean(obj.disabled),
+        bidirectional:
+          obj.bidirectional === undefined
+            ? undefined
+            : obj.bidirectional === null
+              ? null
+              : Boolean(obj.bidirectional),
+        direction:
+          obj.direction === undefined
+            ? undefined
+            : obj.direction === null
+              ? null
+              : String(obj.direction),
+      });
+      return jsonBare({ ok: true, override });
+    } catch (err) {
+      return jsonError(
+        400,
+        "bad_request",
+        String((err as Error)?.message || err),
+      );
+    }
+  }
+
+  if (
+    request.method === "DELETE" &&
+    url.pathname === "/v1/admin/radar-overrides"
+  ) {
+    const radarId = (url.searchParams.get("radar_id") || "").trim();
+    if (!radarId) {
+      return jsonError(400, "bad_request", "radar_id required");
+    }
+    const deleted = await deleteOverride(env, radarId);
+    return jsonBare({ ok: true, deleted });
+  }
+
+  return jsonError(404, "not_found", `No admin route for ${url.pathname}`);
+}
+
+function jsonBare(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+    },
+  });
+}
+
 function json(data: unknown, status = 200): Response {
   return withCors(
     new Response(JSON.stringify(data), {
@@ -334,7 +358,8 @@ function corsHeaders(): HeadersInit {
   return {
     "access-control-allow-origin": "*",
     "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
-    "access-control-allow-headers": "Authorization, Content-Type",
+    "access-control-allow-headers":
+      "Authorization, Content-Type, Cf-Access-Jwt-Assertion",
   };
 }
 

@@ -121,10 +121,11 @@ Le site marketing `gaston.geoking.fr` **n’inclut pas** `website/radar-map/` (e
 
 Auth carte :
 
-| Secret | Rôle |
+| Secret / gate | Rôle |
 |--------|------|
-| `APP_API_KEY` | App mobile / outils — **jamais** dans le front public |
-| `WEB_MAP_API_KEY` | Optionnel. Si défini, `GET /v1/public/radar-map` exige `Authorization: Bearer …` ou `?key=` ; si absent, accès lecture ouvert (dev local). Sur Pages, le proxy peut injecter la clé via secret Pages `WEB_MAP_API_KEY`. |
+| Cloudflare Access | Gate du site `gaston-radars.*` (team `scora.cloudflareaccess.com`). Admin (`/admin.html`, overrides, quota D1) : JWT Access vérifié sur le Worker (`CF_ACCESS_AUD`) + email admin. |
+| `APP_API_KEY` | App mobile / outils (`/v1/radar-roads`, …) — **jamais** dans le front public ni pour l’admin |
+| `WEB_MAP_API_KEY` | Optionnel. Si défini, `GET /v1/public/radar-map` exige `Authorization: Bearer …` ou `?key=` ; si absent, accès lecture ouvert (dev local). |
 
 ```bash
 # Terminal 1 — API

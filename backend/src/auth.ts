@@ -1,5 +1,6 @@
 /**
- * Bearer token check. Missing or wrong key → 401.
+ * Bearer token check for the mobile app / tools (e.g. /v1/radar-roads).
+ * Admin routes use Cloudflare Access JWT instead — never APP_API_KEY.
  * Configure APP_API_KEY via wrangler secret (prod) or backend/.dev.vars (local).
  */
 export function requireApiKey(request: Request, env: Env): Response | null {
