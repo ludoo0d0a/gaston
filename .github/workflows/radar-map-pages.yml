@@ -251,7 +251,7 @@ jobs:
           printf '%s' "${CLOUDFLARE_API_TOKEN}" | npx --yes wrangler@4.40.0 secret put CF_ANALYTICS_TOKEN
           printf '%s' "${CLOUDFLARE_ACCOUNT_ID}" | npx --yes wrangler@4.40.0 secret put CF_ACCOUNT_ID
           echo "✓ Synced Worker secrets CF_ANALYTICS_TOKEN + CF_ACCOUNT_ID (token needs Account Analytics: Read)"
-      - name: Verify D1 GraphQL quota (Account Analytics: Read)
+      - name: Verify D1 GraphQL quota (Account Analytics Read)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
