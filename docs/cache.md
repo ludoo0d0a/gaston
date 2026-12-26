@@ -257,7 +257,7 @@ APIs:
 
 ### Supermarket brand enrich
 
-Unbranded Gas stations can inherit a nearby supermarket brand within **300 m** (`enrichBrandsFromSupermarkets`).
+Unbranded Gas stations can inherit a nearby supermarket brand within **100 m** (`enrichBrandsFromSupermarkets`). Farther shops in the same commercial park are ignored (avoids Lidl→Super U false stamps). Overpass **errors** do not mark the enrich region covered (retries until a successful empty/non-empty response).
 
 - **Memory** (`supermarketEnrichCache` / `supermarketEnrichRegions`) + **Room** (`poi_cache` for supermarket POIs, `supermarket_enrich_region` for coverage circles).
 - **Negative cache**: an empty Overpass result still records the region so the same zone is not re-queried within **7 days**.
@@ -278,7 +278,7 @@ Unbranded Gas stations can inherit a nearby supermarket brand within **300 m** (
 | Event | Effect |
 | --- | --- |
 | Provider set key changes | Clear `loadedRegions` only |
-| **`PoiMergeVersion` bump** | Clear memory + Room `poi_cache` (+ supermarket / OSM-fuel enrich regions) once per install when merge/brand rules change (`needsPoiMergeVersionBump` → clear → `markPoiMergeVersionCurrent`; mirrored as `MERGE_VERSION` / `/v1/pois` `meta.merge_version`) |
+| **`PoiMergeVersion` bump** | Clear memory + Room `poi_cache` (+ supermarket / OSM-fuel enrich regions) once per install when merge/brand rules change (`needsPoiMergeVersionBump` → clear → `markPoiMergeVersionCurrent`; mirrored as `MERGE_VERSION` / `/v1/pois` `meta.merge_version`). Current: **3**. |
 | `clearCache()` | Memory + Room + each provider’s own cache |
 | Hourly job | Delete Room POI rows older than **1 month**; supermarket enrich regions older than **7 days** |
 | Memory over 1200 / 12 regions | Drop farthest POIs / regions |

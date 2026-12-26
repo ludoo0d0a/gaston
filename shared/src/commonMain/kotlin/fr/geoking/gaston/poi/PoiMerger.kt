@@ -34,8 +34,13 @@ object PoiMerger {
      * Only used when [isFrDualFuelFeedPair] and [sameFuelSiteAddress] both hold.
      */
     private const val MERGE_DISTANCE_DUAL_FEED_ADDRESS_METERS = 800.0
-    /** Max distance to inherit brand from a nearby supermarket. */
-    const val SUPERMARKET_BRAND_ENRICH_METERS = 300.0
+    /**
+     * Max distance to inherit brand from a nearby supermarket pump island.
+     * Kept tight so a Lidl in the same Zone commerciale (~170 m) cannot stamp
+     * Super U Talange when GasAPI is down; adjacent hypermarket pumps (~20 m)
+     * still match.
+     */
+    const val SUPERMARKET_BRAND_ENRICH_METERS = 100.0
     private const val NAME_TOKEN_MIN_LENGTH = 2
     private const val NAME_SIMILARITY_MIN = 0.8
 
@@ -710,31 +715,38 @@ object PoiMerger {
         if (supermarkets.isEmpty()) return pois
         return pois.map { poi ->
             if (poi.poiCategory == PoiCategory.Gas && hasNoBrand(poi)) {
-                var closestSupermarket: Poi? = null
-                var minDistance = Double.MAX_VALUE
+                val nearby = mutableListOf<Pair<Poi, Double>>()
                 for (supermarket in supermarkets) {
-                    val distM = haversineMeters(poi.latitude, poi.longitude, supermarket.latitude, supermarket.longitude)
-                    if (distM <= SUPERMARKET_BRAND_ENRICH_METERS && distM < minDistance) {
-                        minDistance = distM
-                        closestSupermarket = supermarket
+                    val distM = haversineMeters(
+                        poi.latitude, poi.longitude,
+                        supermarket.latitude, supermarket.longitude,
+                    )
+                    if (distM <= SUPERMARKET_BRAND_ENRICH_METERS) {
+                        nearby.add(supermarket to distM)
                     }
                 }
-                if (closestSupermarket != null) {
-                    val brandName = closestSupermarket.brand?.takeIf { it.isNotBlank() }
-                        ?: closestSupermarket.name.takeIf { it.isNotBlank() }
-                    if (brandName != null) {
-                        poi.copy(
-                            brand = brandName,
-                            name = if (isGenericStationName(poi.name)) brandName else poi.name,
-                            siteName = when {
-                                poi.siteName.isNullOrBlank() -> poi.siteName
-                                isGenericStationName(poi.siteName) -> brandName
-                                else -> poi.siteName
-                            },
-                        )
-                    } else {
-                        poi
-                    }
+                if (nearby.isEmpty()) return@map poi
+
+                // Several distinct GMS brands in the same commercial park → skip
+                // (e.g. Lidl + Super U in Zone commerciale du Triangle).
+                val distinctBrands = nearby.mapNotNull { (market, _) ->
+                    BrandRegistry.findBrand(market.name, market.brand)
+                }.map { it.lowercase() }.toSet()
+                if (distinctBrands.size > 1) return@map poi
+
+                val closestSupermarket = nearby.minBy { it.second }.first
+                val brandName = closestSupermarket.brand?.takeIf { it.isNotBlank() }
+                    ?: closestSupermarket.name.takeIf { it.isNotBlank() }
+                if (brandName != null) {
+                    poi.copy(
+                        brand = brandName,
+                        name = if (isGenericStationName(poi.name)) brandName else poi.name,
+                        siteName = when {
+                            poi.siteName.isNullOrBlank() -> poi.siteName
+                            isGenericStationName(poi.siteName) -> brandName
+                            else -> poi.siteName
+                        },
+                    )
                 } else {
                     poi
                 }
@@ -745,7 +757,7 @@ object PoiMerger {
     }
 
     /**
-     * Sync fill of [Poi.brand] from name / site / operator via [BrandRegistry].
+     * Sync fill of [Poi.brand] from name / site / operator / address via [BrandRegistry].
      * Cheap and offline — run on every emission so map/widget logos appear immediately
      * without waiting for supermarket Overpass enrich.
      */
@@ -754,7 +766,7 @@ object PoiMerger {
         var changed = false
         val out = pois.map { poi ->
             if (!isEnergyStation(poi) || !brandMissingOrGeneric(poi)) return@map poi
-            val haystack = listOfNotNull(poi.name, poi.siteName, poi.operator)
+            val haystack = listOfNotNull(poi.name, poi.siteName, poi.operator, poi.address)
                 .filter { it.isNotBlank() }
                 .joinToString(" ")
             val detected = BrandRegistry.findBrand(haystack, poi.brand) ?: return@map poi

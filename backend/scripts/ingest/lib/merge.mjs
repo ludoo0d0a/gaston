@@ -9,7 +9,7 @@
  *
  * Keep in sync with shared `PoiMergeVersion.CURRENT`.
  */
-export const MERGE_VERSION = 2;
+export const MERGE_VERSION = 3;
 
 const MERGE_DISTANCE_METERS = 50;
 const MERGE_DISTANCE_WITH_NAME_METERS = 300;

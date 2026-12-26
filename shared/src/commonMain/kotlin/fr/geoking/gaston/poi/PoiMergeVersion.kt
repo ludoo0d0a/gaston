@@ -8,8 +8,14 @@ package fr.geoking.gaston.poi
  * Mirrored by backend ingest `MERGE_VERSION` in `scripts/ingest/lib/merge.mjs`.
  */
 object PoiMergeVersion {
-    /** Current merge + brand-resolution schema. */
-    const val CURRENT: Int = 2
+    /**
+     * Current merge + brand-resolution schema.
+     * v3: do not stamp supermarket brands across commercial parks when the
+     * nearest shop is farther than [PoiMerger.SUPERMARKET_BRAND_ENRICH_METERS]
+     * adjacency (was wrongly branding Super U Talange as Lidl); clear poisoned
+     * empty Overpass supermarket-enrich regions that blocked retries for 7 days.
+     */
+    const val CURRENT: Int = 3
 
     /** SharedPreferences / ingest_meta key. */
     const val PREFS_KEY: String = "poi_merge_version"

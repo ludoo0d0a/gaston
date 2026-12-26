@@ -1,0 +1,67 @@
+{
+  "snapshot_date": "2026-12-26",
+  "etalab": [
+    {
+      "id": "57525001",
+      "adresse": "Zone commerciale du Triangle",
+      "ville": "Talange",
+      "cp": "57525",
+      "marque": null,
+      "pop": "R",
+      "lat": 49.241211869693,
+      "lon": 6.1720329781475,
+      "gazole": 1.909
+    },
+    {
+      "id": "57280001",
+      "adresse": "VOIE ROMAINE",
+      "ville": "Maizières-lès-Metz",
+      "cp": "57280",
+      "marque": null,
+      "pop": "R",
+      "lat": 49.199,
+      "lon": 6.15,
+      "gazole": 1.944
+    }
+  ],
+  "gasapi": [
+    {
+      "id": "02148f81-9289-4022-ac6e-1709896ac564",
+      "name": "CENTRE COMMERCIAL",
+      "brand": "Auchan hypermarché",
+      "address": "VOIE ROMAINE",
+      "city": "SEMéCOURT",
+      "postCode": "57280",
+      "lat": 49.199,
+      "lon": 6.15
+    },
+    {
+      "id": "c3b03aba-8489-4cdc-83da-3b3160ae4e0e",
+      "name": "Super U Talange",
+      "brand": "Système U",
+      "address": "Zone commerciale du Triangle",
+      "city": "Talange",
+      "postCode": "57525",
+      "lat": 49.241212,
+      "lon": 6.172033
+    }
+  ],
+  "osm_supermarkets": [
+    {
+      "id": "osm:way:134759237",
+      "name": "Lidl",
+      "brand": "Lidl",
+      "lat": 49.24265,
+      "lon": 6.1711379,
+      "category": "Supermarket"
+    },
+    {
+      "id": "osm:node:5467200318",
+      "name": "Auchan",
+      "brand": "Auchan",
+      "lat": 49.1946182,
+      "lon": 6.1465251,
+      "category": "Supermarket"
+    }
+  ]
+}

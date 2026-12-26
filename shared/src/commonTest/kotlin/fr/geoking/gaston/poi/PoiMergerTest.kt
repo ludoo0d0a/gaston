@@ -395,15 +395,15 @@ class PoiMergerTest {
         val lat = 48.85
         val lon = 2.35
 
-        // ~100m away (0.0009 lat)
+        // ~55m away (0.0005 lat) — within SUPERMARKET_BRAND_ENRICH_METERS (100m)
         val stationNear = Poi("gas-near", "Gazole Station", "Address", lat, lon, brand = null, poiCategory = PoiCategory.Gas)
         val stationGeneric = Poi("gas-generic", "Station Paris", "Address", lat, lon, brand = null, poiCategory = PoiCategory.Gas)
-        // ~2220m away (0.02 lat) — beyond SUPERMARKET_BRAND_ENRICH_METERS (300m)
+        // ~2220m away (0.02 lat) — beyond SUPERMARKET_BRAND_ENRICH_METERS (100m)
         val stationFar = Poi("gas-far", "Gazole Station 2", "Address", lat + 0.02, lon, brand = "sans enseigne", poiCategory = PoiCategory.Gas)
         // Already branded
         val stationBranded = Poi("gas-branded", "Gazole Station 3", "Address", lat, lon, brand = "Esso", poiCategory = PoiCategory.Gas)
 
-        val supermarket1 = Poi("market-1", "Auchan Supermarché", "Address", lat + 0.0009, lon, brand = "Auchan", poiCategory = PoiCategory.Supermarket)
+        val supermarket1 = Poi("market-1", "Auchan Supermarché", "Address", lat + 0.0005, lon, brand = "Auchan", poiCategory = PoiCategory.Supermarket)
         val supermarket2 = Poi("market-2", "E.Leclerc", "Address", lat + 0.005, lon, brand = null, poiCategory = PoiCategory.Supermarket)
 
         val enriched = PoiMerger.enrichBrandsFromSupermarkets(
@@ -422,7 +422,7 @@ class PoiMergerTest {
         assertEquals("Auchan", enrichedGeneric.name, "Generic Station Paris title should become Auchan")
 
         val enrichedFar = enriched.find { it.id == "gas-far" }!!
-        assertEquals("sans enseigne", enrichedFar.brand, "Should NOT enrich brand from far supermarket (>300m)")
+        assertEquals("sans enseigne", enrichedFar.brand, "Should NOT enrich brand from far supermarket (>100m)")
 
         val enrichedBranded = enriched.find { it.id == "gas-branded" }!!
         assertEquals("Esso", enrichedBranded.brand, "Should NOT overwrite already branded station")
@@ -446,7 +446,7 @@ class PoiMergerTest {
             id = "market",
             name = "Carrefour",
             address = "Address",
-            latitude = lat + 0.0009,
+            latitude = lat + 0.0005,
             longitude = lon,
             brand = "Carrefour",
             poiCategory = PoiCategory.Supermarket,
