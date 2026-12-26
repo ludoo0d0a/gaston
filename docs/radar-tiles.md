@@ -83,6 +83,8 @@ Admin **Recalculer** on a region dispatches OSM approaches for that region + til
 
 Key radar-road cache entries by **`tile cell + dataset_version`** (header `x-gaston-dataset-version` / `meta.dataset_version`). Invalidate when version changes. Survives process death like other Gaston Room caches.
 
+Mobile fetches **`/v1/tiles/manifest`** + **`/v1/tiles/{cell}`** with **`APP_API_KEY`** (Bearer), ETag/304, offline-first Room fallback, ≤200 radars closest to the user. `/v1/radar-roads` remains a secondary fallback (also APP_API_KEY). Feature flag **`RADAR_DEBUG`** opens the Material 3 radar debug control screen.
+
 ## Tests
 
 - `backend/scripts/tiles/buildTiles.test.mjs` — scheme, split, region stats, hash diff plan

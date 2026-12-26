@@ -327,14 +327,41 @@ val mapModule = module {
         )
     }
     single {
+        fr.geoking.gaston.api.radars.GastonRadarTilesApiClient(
+            client = get(),
+            baseUrl = BuildConfig.GASTON_API_BASE_URL,
+            apiKey = BuildConfig.GASTON_API_KEY,
+        )
+    }
+    single {
+        fr.geoking.gaston.road.RoomRadarTileStore(
+            dao = get<fr.geoking.gaston.persistence.AppDatabase>().radarTileDao(),
+        )
+    }
+    single {
+        fr.geoking.gaston.road.RadarTileRepository(
+            apiClient = get(),
+            store = get<fr.geoking.gaston.road.RoomRadarTileStore>(),
+        )
+    }
+    single {
+        fr.geoking.gaston.road.TileRoadGeometrySource(
+            tileRepository = get(),
+        )
+    }
+    single {
         fr.geoking.gaston.road.BackendRoadGeometrySource(
             apiClient = get(),
         )
     }
     single<fr.geoking.gaston.road.RoadGeometrySource>(named("compositeRoadGeometry")) {
+        // Prefer Worker geohash tiles (Room by cell+version); fall back to /v1/radar-roads then Overpass.
         fr.geoking.gaston.road.CompositeRoadGeometrySource(
-            primary = get<fr.geoking.gaston.road.BackendRoadGeometrySource>(),
-            fallback = get<fr.geoking.gaston.road.RoadGeometryRepository>(),
+            primary = get<fr.geoking.gaston.road.TileRoadGeometrySource>(),
+            fallback = fr.geoking.gaston.road.CompositeRoadGeometrySource(
+                primary = get<fr.geoking.gaston.road.BackendRoadGeometrySource>(),
+                fallback = get<fr.geoking.gaston.road.RoadGeometryRepository>(),
+            ),
         )
     }
     single {

@@ -24,7 +24,7 @@ import {
   loadOverridesMap,
   upsertOverride,
 } from "./radarOverrides";
-import { requireWebMapAccess } from "./webMapAuth";
+import { requireAppOrWebMapAccess, requireWebMapAccess } from "./webMapAuth";
 import { searchRadarRoads } from "./radarRoads";
 import {
   getRadarCellTile,
@@ -192,14 +192,19 @@ async function handleFetch(
   }
 
   // Tile manifest / single cell (0 D1 when R2 present).
+  // Auth: APP_API_KEY (mobile) or WEB_MAP_API_KEY / open (web).
   if (request.method === "GET" && url.pathname === "/v1/tiles/manifest") {
-    const webAuth = requireWebMapAccess(request, env);
-    if (webAuth) return withCors(webAuth);
+    const tileAuth = requireAppOrWebMapAccess(request, env);
+    if (tileAuth) return withCors(tileAuth);
     const manifest = await getRadarTilesManifest(env);
     if (!manifest) {
       return withCors(
         jsonError(404, "no_manifest", "Radar tiles manifest not published yet"),
       );
+    }
+    const etag = `W/"manifest:${manifest.version}"`;
+    if (etagMatches(request.headers.get("if-none-match"), etag)) {
+      return withCors(notModifiedResponse(etag, manifest.version));
     }
     return withCors(
       new Response(JSON.stringify(manifest), {
@@ -207,6 +212,7 @@ async function handleFetch(
         headers: {
           "content-type": "application/json; charset=utf-8",
           "cache-control": "public, max-age=60",
+          etag,
           "x-gaston-dataset-version": manifest.version,
           "x-gaston-cache": "r2-manifest",
         },
@@ -215,8 +221,8 @@ async function handleFetch(
   }
 
   if (request.method === "GET" && url.pathname.startsWith("/v1/tiles/")) {
-    const webAuth = requireWebMapAccess(request, env);
-    if (webAuth) return withCors(webAuth);
+    const tileAuth = requireAppOrWebMapAccess(request, env);
+    if (tileAuth) return withCors(tileAuth);
     const cell = decodeURIComponent(url.pathname.slice("/v1/tiles/".length));
     if (!cell || cell.includes("/")) {
       return withCors(jsonError(400, "bad_cell", "Expected /v1/tiles/{geohash}"));
@@ -224,6 +230,10 @@ async function handleFetch(
     const manifest = await getRadarTilesManifest(env);
     if (!manifest?.version) {
       return withCors(jsonError(404, "no_manifest", "No tile manifest"));
+    }
+    const etag = `W/"${manifest.version}:${cell}"`;
+    if (etagMatches(request.headers.get("if-none-match"), etag)) {
+      return withCors(notModifiedResponse(etag, manifest.version));
     }
     const tile = await getRadarCellTile(env, manifest.version, cell);
     if (!tile) {
@@ -235,7 +245,7 @@ async function handleFetch(
         headers: {
           "content-type": "application/json; charset=utf-8",
           "cache-control": "public, max-age=60, stale-while-revalidate=600",
-          etag: `W/"${manifest.version}:${cell}"`,
+          etag,
           "x-gaston-dataset-version": manifest.version,
         },
       }),

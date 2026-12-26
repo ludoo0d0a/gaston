@@ -1,4 +1,6 @@
-/** Web map gate — never uses APP_API_KEY. */
+import { hasValidAppApiKey } from "./auth.ts";
+
+/** Web map gate — never uses APP_API_KEY alone for public map. */
 
 /** Same thresholds as shared DangerZoneDistances. */
 export function dangerRadiusMForVma(vma: number | null): number {
@@ -36,4 +38,16 @@ export function requireWebMapAccess(
     );
   }
   return null;
+}
+
+/**
+ * Tile endpoints for the web map **or** the mobile app (APP_API_KEY).
+ * Accepts Bearer APP_API_KEY first, then falls back to [requireWebMapAccess].
+ */
+export function requireAppOrWebMapAccess(
+  request: Request,
+  env: Env,
+): Response | null {
+  if (hasValidAppApiKey(request, env)) return null;
+  return requireWebMapAccess(request, env);
 }

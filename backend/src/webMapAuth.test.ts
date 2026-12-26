@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { dangerRadiusMForVma, requireWebMapAccess } from "./webMapAuth.ts";
+import {
+  dangerRadiusMForVma,
+  requireAppOrWebMapAccess,
+  requireWebMapAccess,
+} from "./webMapAuth.ts";
 
 describe("web map auth", () => {
   it("maps VMA to danger radius like the app", () => {
@@ -38,5 +42,29 @@ describe("web map auth", () => {
       headers: { Authorization: "Bearer web-secret" },
     });
     assert.equal(requireWebMapAccess(ok, env), null);
+  });
+
+  it("requireAppOrWebMapAccess accepts APP_API_KEY for tiles", () => {
+    const env = {
+      APP_API_KEY: "mobile-secret",
+      WEB_MAP_API_KEY: "web-secret",
+    } as Env;
+    const ok = new Request("http://localhost/v1/tiles/manifest", {
+      headers: { Authorization: "Bearer mobile-secret" },
+    });
+    assert.equal(requireAppOrWebMapAccess(ok, env), null);
+  });
+
+  it("requireAppOrWebMapAccess rejects wrong key when WEB_MAP set", () => {
+    const env = {
+      APP_API_KEY: "mobile-secret",
+      WEB_MAP_API_KEY: "web-secret",
+    } as Env;
+    const bad = new Request("http://localhost/v1/tiles/u0", {
+      headers: { Authorization: "Bearer wrong" },
+    });
+    const res = requireAppOrWebMapAccess(bad, env);
+    assert.ok(res);
+    assert.equal(res!.status, 401);
   });
 });

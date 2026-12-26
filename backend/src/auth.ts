@@ -16,6 +16,15 @@ export function requireApiKey(request: Request, env: Env): Response | null {
   return null;
 }
 
+/** True when Authorization Bearer matches APP_API_KEY (mobile app). */
+export function hasValidAppApiKey(request: Request, env: Env): boolean {
+  const expected = env.APP_API_KEY;
+  if (!expected) return false;
+  const header = request.headers.get("Authorization") ?? "";
+  const match = /^Bearer\s+(.+)$/i.exec(header);
+  return !!match && match[1] === expected;
+}
+
 export function jsonError(
   status: number,
   code: string,

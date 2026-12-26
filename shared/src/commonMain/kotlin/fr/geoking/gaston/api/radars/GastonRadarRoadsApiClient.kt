@@ -89,4 +89,6 @@ data class RadarRoadsMeta(
     @SerialName("count_approaches") val countApproaches: Int = 0,
     val attribution: List<String> = emptyList(),
     val note: String? = null,
+    @SerialName("dataset_version") val datasetVersion: String? = null,
+    val source: String? = null,
 )
