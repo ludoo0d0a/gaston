@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Gaston — Carte radars &amp; approches</title>
   <meta name="description" content="Visualisation locale des radars et de leurs approches amont (API Gaston).">
   <meta name="robots" content="noindex">
@@ -11,10 +11,22 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
-  <link rel="stylesheet" href="radar-map.css">
+  <link rel="stylesheet" href="/radar-map.css?v=20251226-nav1">
 </head>
 <body class="map-page" data-nav-active="map">
-  <div id="app-nav-root"></div>
+  <!-- Static shell so the bar paints before JS; mountAppNav replaces contents. -->
+  <div id="app-nav-root">
+    <header class="app-top-bar" role="banner">
+      <button type="button" class="app-icon-btn app-nav-open" aria-label="Ouvrir le menu" aria-controls="app-nav-drawer" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg>
+      </button>
+      <div class="app-top-titles">
+        <a class="app-brand" href="/">Gaston</a>
+        <h1 class="app-page-title">Carte</h1>
+      </div>
+      <div class="app-top-trailing"></div>
+    </header>
+  </div>
 
   <main class="layout app-main">
     <div id="map" role="application" aria-label="Carte des radars"></div>
@@ -71,6 +83,6 @@
   </template>
 
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-  <script src="radar-map.js" type="module"></script>
+  <script src="/radar-map.js?v=20251226-nav1" type="module"></script>
 </body>
 </html>

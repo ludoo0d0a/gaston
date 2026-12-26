@@ -32,6 +32,7 @@
   --approach: #006a6a;
   --border: var(--md-sys-color-outline-variant);
   --display: var(--font);
+  --app-top-bar-height: 3.5rem;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -916,12 +917,13 @@ body {
 .app-top-bar {
   position: sticky;
   top: 0;
-  z-index: 20;
+  z-index: 1000;
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  min-height: 3.5rem;
+  min-height: var(--app-top-bar-height);
   padding: 0.35rem 0.65rem 0.35rem 0.35rem;
+  padding-top: max(0.35rem, env(safe-area-inset-top, 0px));
   background: var(--md-sys-color-surface-container-lowest);
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
 }
@@ -976,12 +978,12 @@ body {
 .app-nav-scrim {
   position: fixed;
   inset: 0;
-  z-index: 30;
+  z-index: 1100;
   background: rgba(0, 0, 0, 0.4);
 }
 .app-nav-drawer {
   position: fixed;
-  z-index: 31;
+  z-index: 1101;
   top: 0;
   left: 0;
   bottom: 0;
@@ -991,6 +993,7 @@ body {
   display: flex;
   flex-direction: column;
   padding: 0.5rem;
+  padding-top: max(0.5rem, env(safe-area-inset-top, 0px));
   transform: translateX(0);
 }
 .app-nav-drawer[hidden],
@@ -1040,19 +1043,46 @@ body.has-app-nav {
 body.has-app-nav #app-nav-root {
   grid-column: 1;
   grid-row: 1;
+  position: relative;
+  z-index: 1000;
 }
 body.has-app-nav .app-main {
   grid-column: 1;
   grid-row: 2;
   min-height: 0;
   min-width: 0;
+  position: relative;
+  z-index: 0;
 }
+/*
+ * Map page: never let .layout { height:100% } overflow the 1fr cell and paint
+ * over the auto nav row (mobile Safari / 100vh chrome). On narrow viewports pin
+ * the top bar with position:fixed so the map canvas cannot cover it.
+ */
 body.has-app-nav.map-page {
-  height: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
   overflow: hidden;
 }
 body.has-app-nav.map-page .layout {
-  height: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: 100%;
+  flex: none;
+}
+
+@media (max-width: 959px) {
+  body.map-page .app-top-bar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 1000;
+  }
+  body.map-page.has-app-nav #app-nav-root {
+    /* Keep grid row height while bar is fixed out of flow */
+    min-height: calc(var(--app-top-bar-height) + env(safe-area-inset-top, 0px));
+  }
 }
 
 @media (min-width: 960px) {
@@ -1078,6 +1108,8 @@ body.has-app-nav.map-page .layout {
     padding: 0.75rem 0.35rem;
     background: var(--md-sys-color-surface-container-lowest);
     border-right: 1px solid var(--md-sys-color-outline-variant);
+    position: relative;
+    z-index: 1000;
   }
   .app-nav-item.rail {
     flex-direction: column;

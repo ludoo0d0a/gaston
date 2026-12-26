@@ -11,7 +11,10 @@ import {
   clearPanel,
   renderPanelMessage,
 } from "./lib/panelState.js";
+import { registerAppServiceWorker } from "./lib/registerSw.js";
 import { getAnyTileNear, getTile, putTile } from "./lib/tileCache.js";
+
+registerAppServiceWorker();
 
 const STATUS = document.getElementById("status");
 const LIST = document.getElementById("radarList");

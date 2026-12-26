@@ -10,7 +10,9 @@ import {
   renderPanelMessage,
 } from "./lib/panelState.js";
 import { responseErrorMessage } from "./lib/httpJson.js";
+import { registerAppServiceWorker } from "./lib/registerSw.js";
 
+registerAppServiceWorker();
 mountAppNav({ active: "admin", title: "Admin" });
 
 const statusLine = document.getElementById("statusLine");

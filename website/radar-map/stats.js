@@ -8,6 +8,9 @@ import {
   renderPanelLoading,
   renderPanelMessage,
 } from "./lib/panelState.js";
+import { registerAppServiceWorker } from "./lib/registerSw.js";
+
+registerAppServiceWorker();
 mountAppNav({ active: "stats", title: "Stats" });
 
 const countrySelect = document.getElementById("countrySelect");
