@@ -1,0 +1,799 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gaston — prototype navigable</title>
+  <style>
+    :root {
+      --bg: #0b1016;
+      --panel: #141c26;
+      --card: #1a2430;
+      --text: #e8eef4;
+      --muted: #8b9aab;
+      --accent: #3d9ead;
+      --hot: rgba(61, 158, 173, 0.35);
+      --hot-border: #5ec4d4;
+      --orange: #e07a3a;
+      --border: #2a3848;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+    }
+    header.appbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+      z-index: 20;
+    }
+    header.appbar h1 {
+      font-size: 1rem;
+      margin: 0;
+      font-weight: 650;
+      margin-right: auto;
+    }
+    .modes { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+    .modes button, .tool btn, button.tool {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 0.4rem 0.85rem;
+      font-size: 0.82rem;
+      cursor: pointer;
+    }
+    .modes button.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #062028;
+      font-weight: 650;
+    }
+    .hint { color: var(--muted); font-size: 0.78rem; width: 100%; }
+
+    main { flex: 1; min-height: 0; position: relative; }
+
+    /* —— Storyboard —— */
+    #view-storyboard {
+      position: absolute; inset: 0;
+      overflow: auto;
+      padding: 1rem;
+    }
+    .board-wrap {
+      position: relative;
+      width: 1680px;
+      height: 1180px;
+      margin: 0 auto;
+    }
+    .board-svg {
+      position: absolute; inset: 0;
+      width: 100%; height: 100%;
+      pointer-events: none;
+      overflow: visible;
+    }
+    .board-svg path {
+      fill: none;
+      stroke: var(--accent);
+      stroke-width: 2;
+      opacity: 0.75;
+      stroke-linecap: round;
+    }
+    .board-svg path.aa { stroke: var(--orange); }
+    .board-svg marker path { fill: var(--accent); }
+    .sb-node {
+      position: absolute;
+      width: 132px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      cursor: pointer;
+      transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+    }
+    .sb-node:hover, .sb-node.focus {
+      border-color: var(--hot-border);
+      transform: translateY(-2px);
+      box-shadow: 0 10px 24px rgba(0,0,0,0.45);
+    }
+    .sb-node img {
+      display: block;
+      width: 100%;
+      height: 220px;
+      object-fit: cover;
+      object-position: top;
+      background: #111;
+    }
+    .sb-node .cap {
+      padding: 0.4rem 0.5rem 0.55rem;
+      font-size: 0.72rem;
+      line-height: 1.25;
+    }
+    .sb-node .cap strong { display: block; font-size: 0.76rem; }
+    .sb-node .cap span { color: var(--muted); }
+    .sb-legend {
+      position: absolute;
+      left: 16px; bottom: 16px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.65rem 0.8rem;
+      font-size: 0.75rem;
+      color: var(--muted);
+      max-width: 280px;
+    }
+    .sb-legend b { color: var(--text); }
+
+    /* —— Prototype —— */
+    #view-prototype {
+      display: none;
+      position: absolute; inset: 0;
+      grid-template-columns: 220px 1fr 240px;
+    }
+    #view-prototype.on { display: grid; }
+    #view-storyboard.off { display: none; }
+
+    .rail {
+      border-right: 1px solid var(--border);
+      background: var(--panel);
+      overflow: auto;
+      padding: 0.6rem;
+    }
+    .rail h2, .inspector h2 {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 0.4rem 0 0.5rem;
+    }
+    .rail button {
+      display: block;
+      width: 100%;
+      text-align: left;
+      margin-bottom: 0.3rem;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text);
+      border-radius: 8px;
+      padding: 0.45rem 0.55rem;
+      font-size: 0.78rem;
+      cursor: pointer;
+    }
+    .rail button:hover { background: var(--card); }
+    .rail button.active {
+      background: var(--card);
+      border-color: var(--accent);
+    }
+
+    .stage {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+      overflow: auto;
+      background:
+        radial-gradient(ellipse at center, #15202b 0%, var(--bg) 70%);
+    }
+    .phone-frame {
+      position: relative;
+      width: min(390px, 92vw);
+      border-radius: 28px;
+      border: 1px solid var(--border);
+      background: #000;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+      overflow: hidden;
+      aspect-ratio: 9 / 16;
+    }
+    .phone-frame.aa {
+      width: min(820px, 94vw);
+      aspect-ratio: 16 / 9;
+      border-radius: 16px;
+    }
+    .phone-frame img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      object-position: center;
+      user-select: none;
+      pointer-events: none;
+      background: #0a0a0a;
+    }
+    .hotspots {
+      position: absolute;
+      /* sized/positioned in JS to match object-fit:contain image box */
+      left: 0; top: 0; width: 100%; height: 100%;
+      pointer-events: none;
+    }
+    .hotspot {
+      position: absolute;
+      border: 2px solid transparent;
+      border-radius: 10px;
+      cursor: pointer;
+      pointer-events: auto;
+      transition: background 0.12s, border-color 0.12s, box-shadow 0.12s;
+    }
+    .hotspots.show .hotspot {
+      background: var(--hot);
+      border-color: var(--hot-border);
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,0.15);
+    }
+    .hotspots.show .hotspot:hover,
+    .hotspot:hover {
+      background: rgba(61, 158, 173, 0.5);
+      border-color: #9ee7f2;
+    }
+    .hotspot .tip {
+      display: none;
+      position: absolute;
+      left: 50%;
+      bottom: calc(100% + 6px);
+      transform: translateX(-50%);
+      background: #0d1520;
+      border: 1px solid var(--hot-border);
+      color: var(--text);
+      font-size: 0.68rem;
+      padding: 0.2rem 0.45rem;
+      border-radius: 6px;
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 2;
+    }
+    .hotspots.show .hotspot:hover .tip { display: block; }
+
+    .chrome-note { display: none; }
+
+    .inspector {
+      border-left: 1px solid var(--border);
+      background: var(--panel);
+      padding: 0.75rem;
+      overflow: auto;
+      font-size: 0.82rem;
+    }
+    .inspector .title { font-weight: 650; margin-bottom: 0.35rem; }
+    .inspector .meta { color: var(--muted); margin-bottom: 0.85rem; }
+    .inspector ul { margin: 0; padding-left: 1.1rem; color: var(--muted); }
+    .inspector li { margin: 0.25rem 0; }
+    .inspector li code { color: var(--hot-border); font-size: 0.76rem; }
+    .toggle-row {
+      display: flex; align-items: center; gap: 0.5rem;
+      margin: 0.75rem 0 1rem;
+      color: var(--muted); font-size: 0.8rem;
+    }
+    .nav-btns { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+    .nav-btns button {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 0.4rem 0.65rem;
+      cursor: pointer;
+      font-size: 0.78rem;
+    }
+
+    .rules {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 0.5rem;
+      margin-top: 0.75rem;
+    }
+    .rule {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.6rem 0.7rem;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+    .rule b { color: var(--text); display: block; margin-bottom: 0.2rem; }
+  </style>
+</head>
+<body>
+  <header class="appbar">
+    <h1>Gaston — prototype UX</h1>
+    <div class="modes">
+      <button type="button" id="btn-story" class="active">Storyboard</button>
+      <button type="button" id="btn-proto">Prototype cliquable</button>
+    </div>
+    <label class="toggle-row" id="hotspot-toggle" style="display:none;margin:0">
+      <input type="checkbox" id="show-hotspots" checked />
+      Surligner zones cliquables
+    </label>
+    <p class="hint">Chrome homogène : TopAppBar + retour · bottom nav sur hubs · sticky Enregistrer / FAB sur écrans secondaires.</p>
+  </header>
+
+  <main>
+    <!-- STORYBOARD -->
+    <section id="view-storyboard">
+      <div class="board-wrap" id="board">
+        <svg class="board-svg" id="wires" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+              <path d="M0,0 L6,3 L0,6 Z" fill="#3d9ead" />
+            </marker>
+            <marker id="arrow-aa" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+              <path d="M0,0 L6,3 L0,6 Z" fill="#e07a3a" />
+            </marker>
+          </defs>
+        </svg>
+        <div class="sb-legend">
+          <b>Navigation</b><br/>
+          Courbes bleues = phone · orange = Android Auto.<br/>
+          Clic nœud → ouvre le prototype.<br/>
+          <div class="rules">
+            <div class="rule"><b>Hubs</b>TopAppBar + bottom nav (Accueil / Carte / Garage / Plus)</div>
+            <div class="rule"><b>Détail / formulaire</b>TopAppBar + ← · sticky Enregistrer ou FAB +</div>
+            <div class="rule"><b>AA</b>Header host BACK · pas de Naviguer parked</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PROTOTYPE -->
+    <section id="view-prototype">
+      <aside class="rail" id="screen-list"></aside>
+      <div class="stage">
+        <div class="phone-frame" id="frame">
+          <img id="screen-img" alt="" draggable="false" />
+          <div class="hotspots show" id="hotspots"></div>
+          <div class="chrome-note" id="chrome-note"></div>
+        </div>
+      </div>
+      <aside class="inspector">
+        <h2>Écran</h2>
+        <div class="title" id="info-title">—</div>
+        <div class="meta" id="info-meta">—</div>
+        <div class="nav-btns">
+          <button type="button" id="btn-back">← Retour</button>
+          <button type="button" id="btn-home">Dashboard</button>
+        </div>
+        <h2 style="margin-top:1rem">Zones → cibles</h2>
+        <ul id="info-links"></ul>
+      </aside>
+    </section>
+  </main>
+
+  <script>
+    /** @typedef {{ id: string, title: string, file: string, chrome: string, aa?: boolean, x: number, y: number, hotspots: Array<{label:string, target:string, t:number, l:number, w:number, h:number}> }} Screen */
+
+    /** @type {Screen[]} */
+    const SCREENS = [
+      {
+        id: "01", title: "Dashboard", file: "01-phone-dashboard.png",
+        chrome: "TopAppBar Gaston · bottom nav Accueil",
+        x: 40, y: 40,
+        hotspots: [
+          { label: "Réglages", target: "14", t: 4.5, l: 88, w: 10, h: 5.5 },
+          { label: "Itinéraire", target: "06", t: 11, l: 5, w: 90, h: 5.5 },
+          { label: "Mode Essence", target: "02", t: 17.5, l: 4, w: 22, h: 4.5 },
+          { label: "Mode IRVE", target: "03", t: 17.5, l: 27, w: 18, h: 4.5 },
+          { label: "Mode Lieux", target: "04", t: 17.5, l: 68, w: 20, h: 4.5 },
+          { label: "Stations (liste)", target: "02", t: 40, l: 5, w: 90, h: 16 },
+          { label: "Radars", target: "04", t: 60, l: 52, w: 43, h: 10 },
+          { label: "Estimation prix", target: "20", t: 71, l: 5, w: 43, h: 10 },
+          { label: "Urgence / Accident", target: "12", t: 71, l: 52, w: 43, h: 10 },
+          { label: "Garage Stationné", target: "07", t: 82, l: 5, w: 90, h: 6.5 },
+          { label: "Tab Accueil", target: "01", t: 91.5, l: 2, w: 23, h: 7.5 },
+          { label: "Tab Carte", target: "05", t: 91.5, l: 26, w: 23, h: 7.5 },
+          { label: "Tab Garage", target: "07", t: 91.5, l: 51, w: 23, h: 7.5 },
+          { label: "Tab Plus", target: "14", t: 91.5, l: 75, w: 23, h: 7.5 },
+        ],
+      },
+      {
+        id: "02", title: "Essence", file: "02-phone-essence.png",
+        chrome: "TopAppBar ← · retour hub",
+        x: 220, y: 40,
+        hotspots: [
+          { label: "Retour", target: "01", t: 4, l: 2, w: 14, h: 6 },
+          { label: "1ʳᵉ station → carte", target: "05", t: 28, l: 4, w: 92, h: 12 },
+          { label: "Voir carte / CTA", target: "05", t: 88, l: 8, w: 84, h: 7 },
+        ],
+      },
+      {
+        id: "03", title: "IRVE", file: "03-phone-irve.png",
+        chrome: "TopAppBar ← · chips kW",
+        x: 400, y: 40,
+        hotspots: [
+          { label: "Retour", target: "01", t: 4, l: 2, w: 14, h: 6 },
+          { label: "1ʳᵉ borne → carte", target: "05", t: 30, l: 4, w: 92, h: 12 },
+          { label: "Carte", target: "05", t: 88, l: 8, w: 84, h: 7 },
+        ],
+      },
+      {
+        id: "04", title: "Lieux / Radars", file: "04-phone-radars-lieux.png",
+        chrome: "TopAppBar ← · amenités",
+        x: 580, y: 40,
+        hotspots: [
+          { label: "Retour", target: "01", t: 4, l: 2, w: 14, h: 6 },
+          { label: "Carte radars", target: "05", t: 55, l: 5, w: 90, h: 22 },
+        ],
+      },
+      {
+        id: "05", title: "Carte stations", file: "05-phone-carte-stations.png",
+        chrome: "TopAppBar ← · bottom nav Carte · FAB",
+        x: 400, y: 320,
+        hotspots: [
+          { label: "Retour", target: "01", t: 3.5, l: 2, w: 12, h: 6 },
+          { label: "Pin prix → itinéraire", target: "06", t: 42, l: 38, w: 22, h: 10 },
+          { label: "FAB localize", target: "05", t: 78, l: 78, w: 16, h: 8 },
+          { label: "Tab Accueil", target: "01", t: 91, l: 5, w: 28, h: 8 },
+          { label: "Tab Carte", target: "05", t: 91, l: 36, w: 28, h: 8 },
+          { label: "Tab Garage", target: "07", t: 91, l: 68, w: 28, h: 8 },
+        ],
+      },
+      {
+        id: "06", title: "Itinéraire & péage", file: "06-phone-itineraire-peage.png",
+        chrome: "TopAppBar ← · sticky CTA",
+        x: 580, y: 320,
+        hotspots: [
+          { label: "Retour", target: "05", t: 4, l: 2, w: 14, h: 6 },
+          { label: "Démarrer / CTA", target: "05", t: 88, l: 8, w: 84, h: 8 },
+        ],
+      },
+      {
+        id: "20", title: "Estimation prix", file: "20-phone-estimation-prix.png",
+        chrome: "TopAppBar ←",
+        x: 220, y: 320,
+        hotspots: [
+          { label: "Retour", target: "01", t: 4, l: 2, w: 14, h: 6 },
+        ],
+      },
+      {
+        id: "14", title: "Réglages", file: "14-phone-settings-sources.png",
+        chrome: "TopAppBar ← · liste",
+        x: 40, y: 320,
+        hotspots: [
+          { label: "Retour", target: "01", t: 4, l: 2, w: 14, h: 6 },
+          { label: "Véhicule / Garage", target: "07", t: 22, l: 4, w: 92, h: 8 },
+          { label: "Sources", target: "14", t: 40, l: 4, w: 92, h: 8 },
+          { label: "Péages", target: "06", t: 49, l: 4, w: 92, h: 8 },
+        ],
+      },
+      {
+        id: "07", title: "Hub Garage", file: "07-phone-garage-hub.png",
+        chrome: "TopAppBar ← · bottom nav Garage",
+        x: 820, y: 40,
+        hotspots: [
+          { label: "Retour", target: "01", t: 4, l: 2, w: 14, h: 6 },
+          { label: "Identité", target: "08", t: 48, l: 5, w: 43, h: 16 },
+          { label: "Assurance", target: "09", t: 48, l: 52, w: 43, h: 16 },
+          { label: "Carnet", target: "10", t: 66, l: 5, w: 43, h: 16 },
+          { label: "Stationné 18:42", target: "11", t: 66, l: 52, w: 43, h: 16 },
+          { label: "Tab Accueil", target: "01", t: 91.5, l: 2, w: 23, h: 7.5 },
+          { label: "Tab Carte", target: "05", t: 91.5, l: 26, w: 23, h: 7.5 },
+          { label: "Tab Garage", target: "07", t: 91.5, l: 51, w: 23, h: 7.5 },
+          { label: "Tab Plus", target: "14", t: 91.5, l: 75, w: 23, h: 7.5 },
+        ],
+      },
+      {
+        id: "08", title: "Identité & énergie", file: "08-phone-garage-identity.png",
+        chrome: "TopAppBar ← · sticky Enregistrer · chips",
+        x: 1000, y: 40,
+        hotspots: [
+          { label: "Retour", target: "07", t: 4, l: 2, w: 14, h: 6 },
+          { label: "Enregistrer", target: "07", t: 91, l: 6, w: 88, h: 7 },
+        ],
+      },
+      {
+        id: "09", title: "Assurance", file: "09-phone-garage-insurance.png",
+        chrome: "TopAppBar ← · sticky Enregistrer · assistance + bureaux",
+        x: 1180, y: 40,
+        hotspots: [
+          { label: "Retour", target: "07", t: 4, l: 2, w: 14, h: 6 },
+          { label: "Enregistrer", target: "07", t: 91, l: 6, w: 88, h: 7 },
+        ],
+      },
+      {
+        id: "10", title: "Carnet d’entretien", file: "10-phone-garage-maintenance.png",
+        chrome: "TopAppBar ← · FAB +",
+        x: 1000, y: 320,
+        hotspots: [
+          { label: "Retour", target: "07", t: 4, l: 2, w: 14, h: 6 },
+          { label: "FAB +", target: "10", t: 84, l: 78, w: 16, h: 9 },
+        ],
+      },
+      {
+        id: "11", title: "Stationnement", file: "11-phone-stationnement.png",
+        chrome: "TopAppBar ← · actions contenu",
+        x: 1180, y: 320,
+        hotspots: [
+          { label: "Retour", target: "07", t: 4, l: 2, w: 14, h: 6 },
+        ],
+      },
+      {
+        id: "12", title: "Assistance accident", file: "12-phone-accident-hub.png",
+        chrome: "TopAppBar ←",
+        x: 820, y: 600,
+        hotspots: [
+          { label: "Retour", target: "01", t: 5, l: 2, w: 14, h: 7 },
+          { label: "Aide constat", target: "13", t: 58, l: 5, w: 90, h: 8 },
+          { label: "Urgence", target: "12", t: 68, l: 5, w: 90, h: 8 },
+        ],
+      },
+      {
+        id: "13", title: "Aide constat", file: "13-phone-constat-aide.png",
+        chrome: "TopAppBar ← · sticky Précédent / Copier",
+        x: 1000, y: 600,
+        hotspots: [
+          { label: "Retour", target: "12", t: 4, l: 2, w: 14, h: 6 },
+          { label: "Précédent / Copier", target: "12", t: 90, l: 5, w: 90, h: 8 },
+        ],
+      },
+      {
+        id: "15", title: "AA Root", file: "15-aa-dashboard.png",
+        chrome: "GridTemplate 6 tuiles · host chrome",
+        aa: true, x: 1400, y: 40,
+        hotspots: [
+          { label: "Essence", target: "16", t: 22, l: 4, w: 30, h: 32 },
+          { label: "IRVE", target: "03", t: 22, l: 35, w: 30, h: 32 },
+          { label: "Lieux", target: "04", t: 22, l: 66, w: 30, h: 32 },
+          { label: "Urgence", target: "12", t: 56, l: 4, w: 30, h: 32 },
+          { label: "Ma voiture", target: "17", t: 56, l: 35, w: 30, h: 32 },
+          { label: "Plus", target: "14", t: 56, l: 66, w: 30, h: 32 },
+        ],
+      },
+      {
+        id: "16", title: "AA Essence", file: "16-aa-essence.png",
+        chrome: "Grid types · BACK host",
+        aa: true, x: 1400, y: 320,
+        hotspots: [
+          { label: "Retour", target: "15", t: 78, l: 2, w: 16, h: 14 },
+          { label: "Gazole → carte", target: "05", t: 25, l: 8, w: 25, h: 35 },
+        ],
+      },
+      {
+        id: "17", title: "AA Ma voiture", file: "17-aa-ma-voiture.png",
+        chrome: "Grid · Stationné · pas Naviguer",
+        aa: true, x: 1400, y: 600,
+        hotspots: [
+          { label: "Retour", target: "15", t: 78, l: 2, w: 16, h: 14 },
+          { label: "Entretien", target: "19", t: 30, l: 8, w: 40, h: 40 },
+          { label: "Stationnement", target: "18", t: 30, l: 52, w: 40, h: 40 },
+        ],
+      },
+      {
+        id: "18", title: "AA Stationnement", file: "18-aa-stationnement.png",
+        chrome: "List · Mémoriser seul",
+        aa: true, x: 1540, y: 780,
+        hotspots: [
+          { label: "Retour", target: "17", t: 78, l: 2, w: 16, h: 14 },
+        ],
+      },
+      {
+        id: "19", title: "AA Entretien", file: "19-aa-entretien-ro.png",
+        chrome: "List lecture seule",
+        aa: true, x: 1400, y: 860,
+        hotspots: [
+          { label: "Retour", target: "17", t: 78, l: 2, w: 16, h: 14 },
+        ],
+      },
+    ];
+
+    /** Edges for bezier wires: [fromId, toId, aa?] */
+    const EDGES = [
+      ["01", "02"], ["01", "03"], ["01", "04"], ["01", "05"], ["01", "06"],
+      ["01", "07"], ["01", "12"], ["01", "14"], ["01", "20"],
+      ["02", "05"], ["03", "05"], ["04", "05"], ["05", "06"],
+      ["07", "08"], ["07", "09"], ["07", "10"], ["07", "11"],
+      ["12", "13"], ["14", "07"],
+      ["15", "16", true], ["15", "17", true], ["17", "18", true], ["17", "19", true],
+    ];
+
+    const byId = Object.fromEntries(SCREENS.map((s) => [s.id, s]));
+    let mode = "storyboard";
+    let currentId = "01";
+    const history = [];
+
+    const board = document.getElementById("board");
+    const wires = document.getElementById("wires");
+    const viewSb = document.getElementById("view-storyboard");
+    const viewProto = document.getElementById("view-prototype");
+    const frame = document.getElementById("frame");
+    const screenImg = document.getElementById("screen-img");
+    const hotspotsEl = document.getElementById("hotspots");
+    const chromeNote = document.getElementById("chrome-note");
+    const infoTitle = document.getElementById("info-title");
+    const infoMeta = document.getElementById("info-meta");
+    const infoLinks = document.getElementById("info-links");
+    const screenList = document.getElementById("screen-list");
+    const showHotspots = document.getElementById("show-hotspots");
+    const hotspotToggle = document.getElementById("hotspot-toggle");
+
+    function nodeCenter(s) {
+      return { x: s.x + 66, y: s.y + 120 };
+    }
+
+    function bezier(a, b) {
+      const dx = Math.max(60, Math.abs(b.x - a.x) * 0.45);
+      const c1x = a.x + (b.x >= a.x ? dx : -dx);
+      const c2x = b.x + (b.x >= a.x ? -dx : dx);
+      return `M ${a.x} ${a.y} C ${c1x} ${a.y}, ${c2x} ${b.y}, ${b.x} ${b.y}`;
+    }
+
+    function buildStoryboard() {
+      SCREENS.forEach((s) => {
+        const el = document.createElement("button");
+        el.type = "button";
+        el.className = "sb-node";
+        el.id = `node-${s.id}`;
+        el.style.left = `${s.x}px`;
+        el.style.top = `${s.y}px`;
+        el.innerHTML = `<img src="${s.file}" alt="${s.title}" loading="lazy" /><div class="cap"><strong>${s.id} · ${s.title}</strong><span>${s.chrome}</span></div>`;
+        el.addEventListener("click", () => {
+          openPrototype(s.id, true);
+        });
+        board.appendChild(el);
+      });
+
+      EDGES.forEach(([from, to, aa]) => {
+        const a = byId[from];
+        const b = byId[to];
+        if (!a || !b) return;
+        const p1 = nodeCenter(a);
+        const p2 = nodeCenter(b);
+        // aim at edge of node roughly
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", bezier(p1, p2));
+        path.setAttribute("marker-end", aa ? "url(#arrow-aa)" : "url(#arrow)");
+        if (aa) path.classList.add("aa");
+        wires.appendChild(path);
+      });
+    }
+
+    function buildRail() {
+      screenList.innerHTML = "<h2>Écrans</h2>";
+      SCREENS.forEach((s) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = `${s.id} · ${s.title}`;
+        b.dataset.id = s.id;
+        b.addEventListener("click", () => go(s.id, true));
+        screenList.appendChild(b);
+      });
+    }
+
+    /** Align hotspot layer to the letterboxed image (object-fit: contain). */
+    function syncHotspotBox() {
+      const nw = screenImg.naturalWidth || 0;
+      const nh = screenImg.naturalHeight || 0;
+      const fw = frame.clientWidth;
+      const fh = frame.clientHeight;
+      if (!nw || !nh || !fw || !fh) {
+        hotspotsEl.style.left = "0";
+        hotspotsEl.style.top = "0";
+        hotspotsEl.style.width = "100%";
+        hotspotsEl.style.height = "100%";
+        return;
+      }
+      const imageAspect = nw / nh;
+      const frameAspect = fw / fh;
+      let displayW, displayH, offsetX, offsetY;
+      if (imageAspect > frameAspect) {
+        displayW = fw;
+        displayH = fw / imageAspect;
+        offsetX = 0;
+        offsetY = (fh - displayH) / 2;
+      } else {
+        displayH = fh;
+        displayW = fh * imageAspect;
+        offsetX = (fw - displayW) / 2;
+        offsetY = 0;
+      }
+      hotspotsEl.style.left = `${offsetX}px`;
+      hotspotsEl.style.top = `${offsetY}px`;
+      hotspotsEl.style.width = `${displayW}px`;
+      hotspotsEl.style.height = `${displayH}px`;
+    }
+
+    function renderHotspots(screen) {
+      hotspotsEl.innerHTML = "";
+      screen.hotspots.forEach((h) => {
+        const d = document.createElement("button");
+        d.type = "button";
+        d.className = "hotspot";
+        d.style.top = `${h.t}%`;
+        d.style.left = `${h.l}%`;
+        d.style.width = `${h.w}%`;
+        d.style.height = `${h.h}%`;
+        d.title = `${h.label} → ${h.target}`;
+        d.innerHTML = `<span class="tip">${h.label} → ${h.target}</span>`;
+        d.addEventListener("click", (e) => {
+          e.stopPropagation();
+          go(h.target, true);
+        });
+        hotspotsEl.appendChild(d);
+      });
+      syncHotspotBox();
+    }
+
+    function go(id, pushHist) {
+      const screen = byId[id];
+      if (!screen) return;
+      if (pushHist && currentId && currentId !== id) history.push(currentId);
+      currentId = id;
+
+      const onReady = () => {
+        renderHotspots(screen);
+      };
+      screenImg.onload = onReady;
+      screenImg.src = screen.file;
+      screenImg.alt = screen.title;
+      if (screenImg.complete) onReady();
+
+      frame.classList.toggle("aa", !!screen.aa);
+      chromeNote.textContent = screen.chrome;
+      infoTitle.textContent = `${screen.id} · ${screen.title}`;
+      infoMeta.textContent = screen.chrome;
+      infoLinks.innerHTML = screen.hotspots
+        .map((h) => `<li><code>${h.label}</code> → <strong>${h.target}</strong> ${byId[h.target] ? byId[h.target].title : ""}</li>`)
+        .join("");
+
+      screenList.querySelectorAll("button").forEach((b) => {
+        b.classList.toggle("active", b.dataset.id === id);
+      });
+      document.querySelectorAll(".sb-node").forEach((n) => {
+        n.classList.toggle("focus", n.id === `node-${id}`);
+      });
+    }
+
+    window.addEventListener("resize", () => {
+      if (mode === "prototype") syncHotspotBox();
+    });
+
+    function openPrototype(id, fromStory) {
+      mode = "prototype";
+      document.getElementById("btn-proto").classList.add("active");
+      document.getElementById("btn-story").classList.remove("active");
+      viewSb.classList.add("off");
+      viewProto.classList.add("on");
+      hotspotToggle.style.display = "flex";
+      if (fromStory) history.length = 0;
+      go(id, false);
+    }
+
+    function openStoryboard() {
+      mode = "storyboard";
+      document.getElementById("btn-story").classList.add("active");
+      document.getElementById("btn-proto").classList.remove("active");
+      viewSb.classList.remove("off");
+      viewProto.classList.remove("on");
+      hotspotToggle.style.display = "none";
+    }
+
+    document.getElementById("btn-story").addEventListener("click", openStoryboard);
+    document.getElementById("btn-proto").addEventListener("click", () => openPrototype(currentId || "01", false));
+    document.getElementById("btn-home").addEventListener("click", () => go("01", true));
+    document.getElementById("btn-back").addEventListener("click", () => {
+      const prev = history.pop();
+      if (prev) go(prev, false);
+      else go("01", false);
+    });
+    showHotspots.addEventListener("change", () => {
+      hotspotsEl.classList.toggle("show", showHotspots.checked);
+    });
+
+    buildStoryboard();
+    buildRail();
+
+    // Deep link ?screen=07&mode=proto
+    const params = new URLSearchParams(location.search);
+    const start = params.get("screen") || "01";
+    if (params.get("mode") === "proto") openPrototype(start, true);
+    else {
+      currentId = byId[start] ? start : "01";
+      document.querySelector(`#node-${currentId}`)?.classList.add("focus");
+    }
+  </script>
+</body>
+</html>
