@@ -68,6 +68,9 @@ curl -s -H "$AUTH" \
   "http://127.0.0.1:8787/v1/pois?lat=50.85&lon=4.35&radius_km=5&source=belgium-nap&limit=5"
 
 curl -s -H "$AUTH" \
+  "http://127.0.0.1:8787/v1/radar-roads?lat=48.69&lon=6.18&radius_km=15&provider=osm"
+
+curl -s -H "$AUTH" \
   "http://127.0.0.1:8787/v1/fuel/history?country=FR&fuel=gazole&from=2026-09-01"
 
 curl -s -H "$AUTH" \
@@ -83,6 +86,9 @@ curl -s -H "$AUTH" -H "Content-Type: application/json" \
 | `GET /health` | no | |
 | `GET /v1/pois?lat&lon&radius_km&source&limit` | Bearer | GeoJSON |
 | `GET /v1/zones?...` | Bearer | GeoJSON radars |
+| `GET /v1/radar-roads?lat&lon&radius_km&provider&limit` | Bearer `APP_API_KEY` | Radars + upstream road approaches (OSM/Overture) |
+| `GET /v1/public/radar-map?...` | Access JWT or `WEB_MAP_API_KEY` | Read-only map payload (never `APP_API_KEY`; never open) |
+| `GET /v1/tiles/manifest` + `/v1/tiles/{cell}` | `APP_API_KEY` or Access JWT / `WEB_MAP_API_KEY` | R2 radar tiles (0 D1) |
 | `GET /v1/fuel/history?country&fuel&from` | Bearer | National daily averages |
 | `GET /v1/fuel/forecast?country&fuel` | Bearer | History + trend + market score |
 | `POST /v1/toll/estimate` | Bearer | OpenTollData entry→exit estimate (R2) |
@@ -107,8 +113,17 @@ npm run ingest -- --source=open-toll-data --remote
 | `dotnl` | pois | NL IRVE — **1 row/station** (Free write budget) |
 | `gireve` / `qualicharge` / `merged-irve` | pois | FR IRVE |
 | `minetur` / `mimit` | pois | ES / IT fuel |
-| `france-radars` / `luxembourg-radars` | zones | AAC |
+| `france-radars` | zones | AAC data.gouv — workflow **Radars seed France** only (not Backend ingest) |
+| `luxembourg-radars` | zones | PCH / data.public.lu CC0 (+ OSM complément) — **Radars seed Luxembourg** only |
+| `radar-approaches-osm` | radar_approaches | Geofabrik region → upstream roads (see [`docs/radar-approaches.md`](../docs/radar-approaches.md)) |
+| `radar-approaches-overture` | radar_approaches | Overture GeoParquet via DuckDB bbox |
 | `open-toll-data` | R2 only | Merges `toll_price_*.json` → `toll/open_toll_data.json` |
+
+```bash
+# Sample (no PBF / no DuckDB download):
+OSM_FIXTURE=1 npm run ingest -- --source=radar-approaches-osm --local
+OVERTURE_FIXTURE=1 npm run ingest -- --source=radar-approaches-overture --local
+```
 
 Prefer **one heavy dump per day** on Free (~100k D1 writes/day, resets **00:00 UTC**).
 Default ingest is **upsert** (no full DELETE). `--replace` costs ≈2× writes and can
@@ -119,4 +134,5 @@ npm run ingest -- --source=dotnl --remote          # upsert (~75k writes)
 npm run ingest -- --source=dotnl --remote --replace # avoid on Free
 ```
 
-GHA schedule `0 3 * * *`: `luxembourg-radars` + `fuel-history` remote.
+GHA schedule `0 3 * * *` (Backend ingest): `fuel-history` remote only.
+French fixed radars: **Radars seed France**. Luxembourg: **Radars seed Luxembourg** (PCH GeoJSON + OSM).

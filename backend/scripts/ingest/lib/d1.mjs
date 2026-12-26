@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { encodeGeohash } from "./geohash.mjs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -33,8 +34,9 @@ export function replaceSourceRows({
   local = true,
   batchSize = 40,
   mode = "upsert",
+  sourceColumn = "source",
 }) {
-  if (table !== "pois" && table !== "zones") {
+  if (table !== "pois" && table !== "zones" && table !== "radar_approaches") {
     throw new Error(`unsupported table ${table}`);
   }
   mkdirSync(CACHE_SQL, { recursive: true });
@@ -43,7 +45,7 @@ export function replaceSourceRows({
   let deleteWrites = 0;
 
   if (mode === "replace") {
-    const deleteSql = `DELETE FROM ${table} WHERE source = ${sqlString(source)};`;
+    const deleteSql = `DELETE FROM ${table} WHERE ${sourceColumn} = ${sqlString(source)};`;
     const deleteFile = join(CACHE_SQL, `${source}_delete_${stamp}.sql`);
     writeFileSync(deleteFile, deleteSql, "utf8");
     files.push(deleteFile);
@@ -97,6 +99,21 @@ ON CONFLICT(source) DO UPDATE SET
   return { written, deleteWrites, mode };
 }
 
+export function runSql(sql, local) {
+  const file = join(CACHE_SQL, `adhoc_${Date.now()}_${Math.random().toString(16).slice(2)}.sql`);
+  mkdirSync(CACHE_SQL, { recursive: true });
+  writeFileSync(file, sql, "utf8");
+  try {
+    runWranglerSqlFile(file, local);
+  } finally {
+    try {
+      rmSync(file);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 function runWranglerSqlFile(file, local) {
   const args = [
     "wrangler",
@@ -108,15 +125,21 @@ function runWranglerSqlFile(file, local) {
     file,
     "--yes",
   ];
-  const result = spawnSync("npx", args, {
-    cwd: BACKEND_ROOT,
-    encoding: "utf8",
-    maxBuffer: 20 * 1024 * 1024,
-  });
-  if (result.status !== 0) {
-    const err = (result.stderr || result.stdout || "").slice(0, 2000);
-    throw new Error(`wrangler d1 execute failed (${file}): ${err}`);
+  let lastErr = "";
+  for (let attempt = 1; attempt <= 6; attempt++) {
+    const result = spawnSync("npx", args, {
+      cwd: BACKEND_ROOT,
+      encoding: "utf8",
+      maxBuffer: 20 * 1024 * 1024,
+    });
+    if (result.status === 0) return;
+    lastErr = (result.stderr || result.stdout || "").slice(0, 2000);
+    const busy = /long-running import|Cannot start another import/i.test(lastErr);
+    if (!busy || attempt === 6) break;
+    const waitMs = attempt * 15000;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
   }
+  throw new Error(`wrangler d1 execute failed (${file}): ${lastErr}`);
 }
 
 /** Build SQL-ready cell map for a pois row. */
@@ -163,6 +186,10 @@ export function zoneSqlCells(zone) {
     vma: sqlNum(zone.vma),
     props_json: sqlString(JSON.stringify(zone.props ?? {})),
     updated_at: sqlString(zone.updated_at),
+    cell:
+      Number.isFinite(Number(zone.lat)) && Number.isFinite(Number(zone.lon))
+        ? sqlString(encodeGeohash(Number(zone.lat), Number(zone.lon), 5))
+        : "NULL",
   };
 }
 
@@ -176,4 +203,53 @@ export const ZONE_COLUMNS = [
   "vma",
   "props_json",
   "updated_at",
+  "cell",
+];
+
+export function approachSqlCells(row) {
+  return {
+    id: sqlString(row.id),
+    radar_id: sqlString(row.radar_id),
+    provider: sqlString(row.provider),
+    provider_feature_id: sqlString(row.provider_feature_id),
+    road_class: sqlString(row.road_class),
+    name: sqlString(row.name),
+    ref: sqlString(row.ref),
+    maxspeed: sqlNum(row.maxspeed),
+    oneway: sqlNum(row.oneway),
+    direction: sqlString(row.direction),
+    approach_bearing_deg: sqlNum(row.approach_bearing_deg),
+    distance_m: sqlNum(row.distance_m),
+    geom_json: sqlString(row.geom_json),
+    cell: sqlString(row.cell),
+    radar_lat: sqlNum(row.radar_lat),
+    radar_lon: sqlNum(row.radar_lon),
+    dataset_version: sqlString(row.dataset_version),
+    attribution: sqlString(row.attribution),
+    updated_at: sqlString(row.updated_at),
+    provenance_json: sqlString(row.provenance_json || "[]"),
+  };
+}
+
+export const APPROACH_SQL_COLUMNS = [
+  "id",
+  "radar_id",
+  "provider",
+  "provider_feature_id",
+  "road_class",
+  "name",
+  "ref",
+  "maxspeed",
+  "oneway",
+  "direction",
+  "approach_bearing_deg",
+  "distance_m",
+  "geom_json",
+  "cell",
+  "radar_lat",
+  "radar_lon",
+  "dataset_version",
+  "attribution",
+  "updated_at",
+  "provenance_json",
 ];

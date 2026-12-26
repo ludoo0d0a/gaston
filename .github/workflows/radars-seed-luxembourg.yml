@@ -1,0 +1,232 @@
+# Seed Luxembourg fixed radars (PCH / data.public.lu CC0) into D1 zones.
+# Single place for source `luxembourg-radars` — not Backend ingest (fuel / other dumps).
+# OSM speed_camera is merged as complement (fallback if PCH is down).
+# Push on this PR branch runs it before merge (workflow_dispatch needs the file on the default branch).
+
+name: Radars seed Luxembourg
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "D1 target"
+        required: true
+        default: "remote"
+        type: choice
+        options:
+          - remote
+          - local
+      reset:
+        description: "Remise à zéro (DELETE source rows puis INSERT) — sinon upsert"
+        required: false
+        default: false
+        type: boolean
+  workflow_call:
+    inputs:
+      target:
+        description: "D1 target (remote or local)"
+        required: false
+        type: string
+        default: "remote"
+      reset:
+        description: "Full replace instead of upsert"
+        required: false
+        type: boolean
+        default: false
+  push:
+    branches: [main, cursor/radar-road-geometry-api-7005]
+    paths:
+      # Do NOT trigger on migrations/** — meta migrations must not re-seed remote D1.
+      - ".github/workflows/radars-seed-luxembourg.yml"
+      - "backend/scripts/ingest/sources/luxembourg-radars.mjs"
+      - "backend/scripts/ingest/lib/dedupe.mjs"
+      - "backend/scripts/ingest/lib/d1.mjs"
+      - "backend/scripts/ingest/run.mjs"
+
+permissions:
+  contents: read
+
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    outputs:
+      skip_seed: ${{ steps.quota.outputs.skip_seed }}
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install
+        run: npm ci
+      - id: quota
+        name: Preflight D1 Free quota (soft-skip seed if exhausted)
+        if: ${{ github.event_name == 'push' || inputs.target != 'local' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +e
+          node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=100000 --min-writes-remaining=5000 --allow-missing
+          rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::warning::D1 Free quota too low — skipping seed until 00:00 UTC"
+            echo "skip_seed=1" >> "$GITHUB_ENV"
+            echo "skip_seed=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "skip_seed=0" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+      - name: Apply D1 migrations
+        if: ${{ env.skip_seed != '1' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "workflow_call" ]; then
+            if [ "${{ inputs.target }}" = "local" ]; then
+              npx wrangler d1 migrations apply gaston-pois --local
+              exit 0
+            fi
+          fi
+          set +e
+          out="$(npx wrangler d1 migrations apply gaston-pois --remote 2>&1)"
+          rc=$?
+          echo "$out"
+          if [ "$rc" -eq 0 ]; then exit 0; fi
+          if echo "$out" | grep -qE 'daily row read limit|code: 7500'; then
+            echo "::warning::D1 Free daily read cap — skipping migrations/seed until 00:00 UTC"
+            echo "skip_seed=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          exit "$rc"
+      - name: Seed luxembourg-radars (PCH + OSM complement)
+        if: ${{ env.skip_seed != '1' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          FLAG=--remote
+          if [ "${{ github.event_name }}" != "push" ] && [ "${{ inputs.target }}" = "local" ]; then
+            FLAG=--local
+          fi
+          EXTRA=""
+          if [ "${{ github.event_name }}" != "push" ] && [ "${{ inputs.reset }}" = "true" ]; then
+            EXTRA=--replace
+          fi
+          node scripts/ingest/run.mjs --source=luxembourg-radars $FLAG $EXTRA
+      - name: Complete addresses (Nominatim)
+        if: ${{ env.skip_seed != '1' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GEOCODE_COUNTRY: LU
+          GEOCODE_FORCE: "0"
+        run: |
+          FLAG=--remote
+          if [ "${{ github.event_name }}" != "push" ] && [ "${{ inputs.target }}" = "local" ]; then
+            FLAG=--local
+          fi
+          node scripts/ingest/run.mjs --source=radar-geocode $FLAG
+      - name: Upload GeoJSON dump
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: luxembourg-radars-dump
+          path: backend/.cache/dumps/luxembourg-radars/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Geofabrik europe/luxembourg is small enough for the same push; approaches
+  # need the zones above (and FR border radars) so this job runs after seed.
+  approaches-osm:
+    needs: seed
+    # Never burn D1 when seed soft-skipped for Free quota.
+    if: ${{ needs.seed.outputs.skip_seed != '1' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install Node deps
+        run: npm ci
+      - name: Preflight D1 Free quota (soft-skip approaches if exhausted)
+        if: ${{ github.event_name == 'push' || inputs.target != 'local' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +e
+          node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=100000 --min-writes-remaining=5000 --allow-missing
+          rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::warning::D1 Free quota too low — skipping LU approaches until 00:00 UTC"
+            echo "skip_approaches=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          exit "$rc"
+      - name: Install osmium-tool
+        if: ${{ env.skip_approaches != '1' }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osmium-tool
+          osmium --version
+      - name: OSM approaches (luxembourg)
+        if: ${{ env.skip_approaches != '1' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RADAR_REGION: luxembourg
+          OSM_FIXTURE: "0"
+        run: |
+          FLAG=--remote
+          if [ "${{ github.event_name }}" != "push" ] && [ "${{ inputs.target }}" = "local" ]; then
+            FLAG=--local
+          fi
+          node scripts/ingest/run.mjs --source=radar-approaches-osm $FLAG
+      - name: Upload approaches dump
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: radar-approaches-osm-luxembourg
+          path: backend/.cache/dumps/radar-approaches-osm/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Verify Esch / Audun border (D1 + optional WEB_MAP)
+        env:
+          WEB_MAP_API_KEY: ${{ secrets.WEB_MAP_API_KEY }}
+        run: |
+          set -e
+          if [[ -n "${WEB_MAP_API_KEY}" ]]; then
+            base="https://gaston-api.ludovic-valente.workers.dev"
+            code="$(curl -sS -o /tmp/lu.json -w '%{http_code}' \
+              -H "Authorization: Bearer ${WEB_MAP_API_KEY}" \
+              "${base}/v1/public/radar-map?lat=49.50&lon=5.98&radius_km=20&limit=200")"
+            echo "HTTP ${code}"
+            jq '{radars:(.meta.count_radars), approaches:(.meta.count_approaches), ids:[.radars[].id], countries:[.radars[].country]}' /tmp/lu.json
+            [[ "${code}" == "200" ]]
+            lu="$(jq '[.radars[] | select(.id|test("^(lu_|osm_node_)"))] | length' /tmp/lu.json)"
+            echo "lu_or_osm_near_esch=${lu}"
+            if [[ "${lu}" == "0" ]]; then
+              echo "::warning::No LU/OSM radar near Esch yet — check seed artifact counts"
+            fi
+          else
+            echo "WEB_MAP_API_KEY unset — verify LU radars via D1 (map API locked)"
+            npx wrangler d1 execute gaston-pois --remote --json --command \
+              "SELECT COUNT(*) AS n FROM radars WHERE id LIKE 'lu_%'" | tee /tmp/d1-lu.json
+            n="$(jq -r '.[0].results[0].n // .[0].results[0].N // empty' /tmp/d1-lu.json 2>/dev/null || true)"
+            echo "lu_radars_d1=${n}"
+            if [[ -z "${n}" || "${n}" == "0" || "${n}" == "null" ]]; then
+              echo "::warning::No lu_% radars in D1 yet — check seed artifact counts"
+            fi
+          fi

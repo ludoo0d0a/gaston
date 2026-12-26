@@ -104,6 +104,7 @@ enum class SettingsScreenPage {
     About,
     Developer,
     FeatureFlags,
+    RadarDebug,
 }
 
 @Composable
@@ -288,6 +289,7 @@ fun SettingsScreen(
                             SettingsScreenPage.MapConfig -> stringResource(R.string.screen_map)
                             SettingsScreenPage.Developer -> stringResource(R.string.screen_developer)
                             SettingsScreenPage.FeatureFlags -> stringResource(R.string.screen_feature_flags)
+                            SettingsScreenPage.RadarDebug -> stringResource(R.string.dev_radar_debug_title)
                         }
                     )
                 },
@@ -368,6 +370,15 @@ fun SettingsScreen(
                         FeatureFlagOverridesStore.persist(context)
                         // Re-coerce map backends / clear gated layers against the new flags.
                         save(settingsManager, settingsManager.settings.value)
+                    },
+                )
+                SettingsScreenPage.RadarDebug -> fr.geoking.gaston.ui.radar.RadarDebugScreen(
+                    onBack = {
+                        if (screenStack.size > 1) {
+                            screenStack = screenStack.dropLast(1)
+                        } else {
+                            onDismiss()
+                        }
                     },
                 )
             }
@@ -3046,6 +3057,13 @@ private fun DeveloperSection(
                                 .get<fr.geoking.gaston.radar.DangerZoneAlertTester>()
                                 .trigger()
                         }
+                    )
+                }
+                if (FeatureFlag.RADAR_DEBUG) {
+                    SettingsItem(
+                        label = stringResource(R.string.dev_radar_debug_title),
+                        value = stringResource(R.string.dev_radar_debug_subtitle),
+                        onClick = { onNavigate(SettingsScreenPage.RadarDebug) },
                     )
                 }
                 SettingsItem(

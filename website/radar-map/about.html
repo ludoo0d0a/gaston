@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Gaston — À propos</title>
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="dark light">
+  <script>(function(){try{var k="gaston-theme",v=localStorage.getItem(k);if(v!=="light"&&v!=="system"&&v!=="dark")v="dark";var r=v==="light"?"light":v==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):"dark";document.documentElement.setAttribute("data-theme",r);document.documentElement.style.colorScheme=r;}catch(e){document.documentElement.setAttribute("data-theme","dark");document.documentElement.style.colorScheme="dark";}})();</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/radar-map.css?v=20251226-theme3">
+</head>
+<body class="admin-page" data-nav-active="about">
+  <div id="app-nav-root"></div>
+
+  <main class="about-shell app-main">
+    <section class="m3-card">
+      <h2>Projet</h2>
+      <p>
+        <strong>Gaston radars</strong> visualise les radars fixes (FR / LU) et leurs
+        approches amont pour alimenter l’app mobile (zones de danger sur route)
+        et cette carte web. Les géométries lourdes sont précalculées hors ligne ;
+        D1 ne garde que le mutable (overrides, statut d’import).
+      </p>
+    </section>
+
+    <section class="m3-card">
+      <h2>Sources &amp; licences</h2>
+      <ul>
+        <li><strong>data.gouv.fr</strong> — radars France (conditions data.gouv / producteurs)</li>
+        <li><strong>PCH data.public.lu</strong> — radars Luxembourg (CC0)</li>
+        <li><strong>OpenStreetMap</strong> — géométries de routes / approches (ODbL)</li>
+        <li><strong>Overture Maps</strong> — approches complémentaires (licence Overture)</li>
+        <li><strong>BAN</strong> — géocodage adresses France</li>
+        <li><strong>Nominatim</strong> — géocodage de secours (usage policy OSMF)</li>
+        <li><strong>OpenFreeMap</strong> — fond de carte sombre (MapLibre, tuiles libres)</li>
+        <li><strong>OpenStreetMap raster</strong> — fond clair (© OpenStreetMap contributors)</li>
+      </ul>
+    </section>
+
+    <section class="m3-card">
+      <h2>Version / build</h2>
+      <dl class="about-meta" id="buildMeta">
+        <dt>Git SHA</dt>
+        <dd id="metaSha">…</dd>
+        <dt>Déployé</dt>
+        <dd id="metaDeploy">…</dd>
+        <dt>Dataset (tiles)</dt>
+        <dd id="metaDataset">…</dd>
+      </dl>
+    </section>
+
+    <section class="m3-card">
+      <h2>Workflows GitHub Actions (manuel)</h2>
+      <p class="m3-hint">
+        Liste générée depuis <code>data/workflows.json</code>.
+        Évitez les jobs marqués D1-heavy tant que le Free D1 est saturé (reset 00:00 UTC).
+      </p>
+      <div id="workflowList" class="admin-job-list" style="display:grid;gap:0.65rem"></div>
+    </section>
+  </main>
+
+  <script src="/about.js?v=20251226-theme3" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Gaston — Admin radars</title>
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="dark light">
+  <script>(function(){try{var k="gaston-theme",v=localStorage.getItem(k);if(v!=="light"&&v!=="system"&&v!=="dark")v="dark";var r=v==="light"?"light":v==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):"dark";document.documentElement.setAttribute("data-theme",r);document.documentElement.style.colorScheme=r;}catch(e){document.documentElement.setAttribute("data-theme","dark");document.documentElement.style.colorScheme="dark";}})();</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/radar-map.css?v=20251226-theme3">
+</head>
+<body class="admin-page" data-nav-active="admin">
+  <div id="app-nav-root"></div>
+
+  <main class="admin-shell app-main">
+    <header class="admin-hero">
+      <p class="m3-hint">Imports, quotas et actions pipeline. Stats régions → page Stats.</p>
+    </header>
+
+    <section class="m3-card admin-status" id="statusCard" aria-live="polite">
+      <div class="m3-card-head">
+        <h2>État tiles</h2>
+        <a class="m3-text-btn" id="actionsLink" href="https://github.com/ludoo0d0a/gaston/actions" target="_blank" rel="noopener">Actions</a>
+      </div>
+      <p class="admin-status-line" id="statusLine">Chargement…</p>
+      <p class="m3-hint" id="manifestMeta"></p>
+      <ul class="admin-stats" id="stats"></ul>
+      <div id="statusPanel"></div>
+      <p class="m3-hint"><a href="/stats.html">Voir les stats par région →</a></p>
+    </section>
+
+    <section class="m3-card admin-quota" id="quotaCard" aria-live="polite">
+      <div class="m3-card-head">
+        <h2>Quotas Free (D1 + R2)</h2>
+        <button type="button" class="m3-text-btn" id="btnQuotaRefresh">Actualiser</button>
+      </div>
+      <p class="admin-status-line" id="quotaLine">Chargement…</p>
+      <div id="quotaPanel"></div>
+      <div class="quota-gauges" id="quotaGauges" hidden></div>
+      <p class="m3-hint" id="quotaReset" hidden></p>
+      <div class="quota-history" id="quotaHistory" hidden></div>
+    </section>
+
+    <section class="m3-card">
+      <div class="m3-field">
+        <label class="m3-label" for="countrySelect">Pays</label>
+        <select id="countrySelect" class="m3-select" aria-describedby="countryHint"></select>
+        <p class="m3-hint" id="countryHint"></p>
+      </div>
+    </section>
+
+    <section class="m3-card">
+      <h2>Recharger les radars</h2>
+      <div class="m3-seg" role="radiogroup" aria-label="Mode de rechargement">
+        <label class="m3-seg-item">
+          <input type="radio" name="reloadMode" value="update" checked>
+          <span>Mise à jour</span>
+        </label>
+        <label class="m3-seg-item">
+          <input type="radio" name="reloadMode" value="reset">
+          <span>Remise à zéro</span>
+        </label>
+      </div>
+      <button type="button" class="m3-btn m3-btn-filled" id="btnReload">Recharger les radars</button>
+    </section>
+
+    <section class="m3-card">
+      <h2>Zones de danger</h2>
+      <button type="button" class="m3-btn m3-btn-tonal" id="btnCorridors">Recalculer les zones de danger</button>
+    </section>
+
+    <section class="m3-card">
+      <h2>Adresses</h2>
+      <button type="button" class="m3-btn m3-btn-tonal" id="btnGeocode" title="BAN (FR) / Nominatim (LU) — manquantes seulement">Compléter les adresses</button>
+    </section>
+
+    <section class="m3-card">
+      <h2>Modifier un radar</h2>
+      <p class="m3-hint">Overrides et recalcul d’approaches : ouvrir un radar sur la carte, puis le lien « Modifier ».</p>
+    </section>
+
+    <details class="m3-card admin-advanced">
+      <summary>Options avancées</summary>
+      <div class="admin-advanced-body">
+        <div class="m3-opt-row">
+          <div class="m3-opt-text">
+            <span class="m3-opt-label">Cible D1</span>
+            <span class="m3-opt-hint">remote = production</span>
+          </div>
+          <select id="advTarget" class="m3-select m3-select-sm">
+            <option value="remote" selected>remote</option>
+            <option value="local">local</option>
+          </select>
+        </div>
+        <div class="m3-opt-row">
+          <div class="m3-opt-text">
+            <span class="m3-opt-label">Overture</span>
+            <span class="m3-opt-hint">en plus d’OSM</span>
+          </div>
+          <label class="m3-switch">
+            <input type="checkbox" id="advOverture">
+            <span class="m3-switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+      </div>
+    </details>
+
+    <section class="m3-card admin-result" id="resultCard" hidden>
+      <h2>Dernière action</h2>
+      <p id="resultState" class="admin-result-state"></p>
+      <ul id="resultJobs" class="admin-job-list"></ul>
+      <pre id="resultRaw" class="admin-out" hidden></pre>
+    </section>
+  </main>
+
+  <dialog id="confirmReset" class="admin-dialog">
+    <form method="dialog">
+      <h3>Remise à zéro ?</h3>
+      <p>Efface puis réécrit les radars du pays choisi.</p>
+      <div class="admin-dialog-actions">
+        <button value="cancel" class="m3-btn m3-btn-text">Annuler</button>
+        <button value="ok" class="m3-btn m3-btn-danger">Confirmer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/admin.js?v=20251226-theme3"></script>
+</body>
+</html>

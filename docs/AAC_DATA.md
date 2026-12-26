@@ -10,6 +10,8 @@
 
 ## Luxembourg fixed radars (data.public.lu)
 
+Backend D1 seed: workflow **Radars seed Luxembourg** (`.github/workflows/radars-seed-luxembourg.yml`) — PCH GeoJSON CC0 + OSM `highway=speed_camera` complement. Not Backend ingest.
+
 - Dataset: [PCH : Emplacement des radars fixes](https://data.public.lu/fr/datasets/pch-emplacement-des-radars-fixes/) (CC0)
 - GeoJSON: `https://data.geoportail.lu/radar` via `LuxembourgRadarsClient` (memory + disk TTL 24 h)
 - ~39 fixed cameras; fields: ID, TRANCON, DIR / DIR_, YEAR (no VMA in feed)

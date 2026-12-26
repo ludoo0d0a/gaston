@@ -32,11 +32,24 @@ npx netlify-cli dev --dir website
 | Path | Description |
 |------|-------------|
 | `index.html` | Landing page (FR/EN toggle) |
+| `radar-map/` | MapLibre demo — radars + approches (API publique Worker) |
 | `privacy.html` | Privacy policy |
 | `terms.html` | Terms of service |
 | `assets/` | Icon, OG image, Play Store screenshots |
 | `css/styles.css` | Styles (brand colors from `playstore-assets/README.md`) |
 | `js/main.js` | i18n, slideshow, scroll effects |
+
+### Radar map (local)
+
+Needs the Worker (`wrangler dev`) with seeded approaches. See [`docs/radar-approaches.md`](../docs/radar-approaches.md).
+
+```bash
+cd backend && node scripts/ingest/seed-audun-demo.mjs --local && npx wrangler dev --local --port 8787
+cd website && python3 -m http.server 8080
+# open http://localhost:8080/radar-map/?lat=49.45&lon=5.955&radius_km=8
+```
+
+Do **not** put `APP_API_KEY` in the front-end. Web data needs Access JWT (Pages proxy) or Worker/Pages secret `WEB_MAP_API_KEY` — never open on workers.dev.
 
 Screenshots are generated from real app Compose UI, wrapped in a rounded device chassis on a brand-purple backdrop (`MarketingScreenshotFrame`; see `scripts/regenerate_screenshots.sh`). After updating store assets:
 

@@ -61,8 +61,8 @@ data class DangerZone(
     val osmNodeId: Long? = null,
     val matchedDistanceMeters: Double? = null,
     /**
-     * OSM road-following polygons (one per approach direction, length = [radiusMeters] along the
-     * road). When non-empty they replace the sector / circle for hit-testing; empty = no road
+     * Road-following polygons (one per approach direction, length = [radiusMeters] along the
+     * road). When non-empty they replace the sector / circle for map overlays; empty = no road
      * geometry known (sector / circle fallback).
      */
     val corridorRings: List<List<Pair<Double, Double>>> = emptyList(),
@@ -71,11 +71,22 @@ data class DangerZone(
      * for a later Overpass upgrade.
      */
     val corridorIsSynthetic: Boolean = false,
+    /**
+     * Approach centerlines ordered **toward** the radar tip (from backend `/v1/radar-roads` or
+     * OSM walk). When non-empty, alert hit-testing uses road matching (distance to polyline +
+     * heading along the path) instead of a disc / sector.
+     */
+    val approachPaths: List<List<Pair<Double, Double>>> = emptyList(),
 ) {
     fun withRoadCorridor(
         rings: List<List<Pair<Double, Double>>>,
         synthetic: Boolean = false,
-    ): DangerZone = copy(corridorRings = rings, corridorIsSynthetic = synthetic)
+        paths: List<List<Pair<Double, Double>>> = approachPaths,
+    ): DangerZone = copy(
+        corridorRings = rings,
+        corridorIsSynthetic = synthetic,
+        approachPaths = paths,
+    )
 
     /** True when alert hit-testing uses a single approach sector instead of the AFFTAC circle. */
     val usesApproachTrapezoid: Boolean
@@ -85,7 +96,20 @@ data class DangerZone(
     val usesBidirectionalCorridors: Boolean
         get() = monitoredBearingDegrees != null && monitoredBidirectional
 
+    /** True when alert geometry is a road corridor (not a disc). */
+    val usesRoadCorridor: Boolean
+        get() = approachPaths.isNotEmpty() || corridorRings.isNotEmpty()
+
     fun contains(latitude: Double, longitude: Double): Boolean {
+        if (approachPaths.isNotEmpty()) {
+            return approachPaths.any {
+                RadarRoadCorridorCalculator.distanceMetersToPath(
+                    latitude,
+                    longitude,
+                    it,
+                ) <= RadarRoadCorridorCalculator.MATCH_HALF_WIDTH_METERS
+            }
+        }
         if (corridorRings.isNotEmpty()) {
             return corridorRings.any { DangerZoneTriangle.pointInRing(latitude, longitude, it) }
         }
@@ -310,22 +334,27 @@ object DangerZoneEvaluator {
             false
         }
 
-        val geometricallyInside = zone.contains(vehLat, vehLon)
-
-        // Proximity alone is never enough — require motion + heading toward the zone.
-        var alertActive = geometricallyInside && isAhead
-
-        // Monitored direction filter: vehicle direction vs radar direction tolerance (30°).
-        if (alertActive && zone.monitoredBearingDegrees != null) {
-            if (!OsmSpeedCameraDirection.isVehicleCompatible(
-                    vehBearing = vehBearing,
-                    monitoredBearingDegrees = zone.monitoredBearingDegrees,
-                    bidirectional = zone.monitoredBidirectional,
-                    toleranceDegrees = MONITOR_DIRECTION_TOLERANCE_DEGREES,
-                )
-            ) {
-                alertActive = false
+        val alertActive = if (zone.approachPaths.isNotEmpty()) {
+            // Road matching: on an approach polyline + heading toward the tip.
+            // Parallel / crossing roads and opposite direction fail here.
+            isMoving && matchesAnyApproachPath(vehLat, vehLon, vehBearing, zone, toleranceAngleDegrees)
+        } else {
+            val geometricallyInside = zone.contains(vehLat, vehLon)
+            // Proximity alone is never enough — require motion + heading toward the zone.
+            var active = geometricallyInside && isAhead
+            // Monitored direction filter: vehicle direction vs radar direction tolerance (30°).
+            if (active && zone.monitoredBearingDegrees != null) {
+                if (!OsmSpeedCameraDirection.isVehicleCompatible(
+                        vehBearing = vehBearing,
+                        monitoredBearingDegrees = zone.monitoredBearingDegrees,
+                        bidirectional = zone.monitoredBidirectional,
+                        toleranceDegrees = MONITOR_DIRECTION_TOLERANCE_DEGREES,
+                    )
+                ) {
+                    active = false
+                }
             }
+            active
         }
 
         val speedLimit = zone.speedLimitKmH
@@ -341,5 +370,42 @@ object DangerZoneEvaluator {
             isOverspeed = isOverspeed,
             kind = zone.kind,
         )
+    }
+
+    /**
+     * True when the vehicle is on one of [DangerZone.approachPaths] with heading toward the tip.
+     * For unidirectional zones, only paths whose local heading agrees with the monitored approach
+     * (travel toward radar ≈ monitored bearing) are accepted — opposite travel is rejected.
+     */
+    fun matchesAnyApproachPath(
+        vehLat: Double,
+        vehLon: Double,
+        vehBearing: Double?,
+        zone: DangerZone,
+        headingToleranceDegrees: Double = DEFAULT_TOLERANCE_ANGLE_DEGREES,
+    ): Boolean {
+        if (vehBearing == null) return false
+        for (path in zone.approachPaths) {
+            if (!RadarRoadCorridorCalculator.matchesApproachPath(
+                    lat = vehLat,
+                    lon = vehLon,
+                    vehBearing = vehBearing,
+                    path = path,
+                    headingToleranceDegrees = headingToleranceDegrees,
+                )
+            ) {
+                continue
+            }
+            if (!zone.monitoredBidirectional && zone.monitoredBearingDegrees != null) {
+                // Uni: path travel toward tip must match monitored enforcement direction.
+                val along = RadarRoadCorridorCalculator.headingTowardTipAlongPath(vehLat, vehLon, path)
+                    ?: continue
+                if (angleDifference(along, zone.monitoredBearingDegrees) > MONITOR_DIRECTION_TOLERANCE_DEGREES) {
+                    continue
+                }
+            }
+            return true
+        }
+        return false
     }
 }

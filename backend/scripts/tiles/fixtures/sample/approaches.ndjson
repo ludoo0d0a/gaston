@@ -1,0 +1,3 @@
+{"id":"ap_51515_a","radar_id":"fr_radar_51515","provider":"osm","provider_feature_id":"way/1","coordinates":[[5.95,49.45],[5.961199,49.457781]],"approach_bearing_deg":45,"distance_m":800,"direction":"toward"}
+{"id":"ap_51514_a","radar_id":"fr_radar_51514","provider":"osm","provider_feature_id":"way/2","coordinates":[[5.94,49.43],[5.949428,49.44235]],"approach_bearing_deg":30,"distance_m":900,"direction":"toward"}
+{"id":"ap_51514_b","radar_id":"fr_radar_51514","provider":"osm","provider_feature_id":"way/3","coordinates":[[5.96,49.45],[5.949428,49.44235]],"approach_bearing_deg":210,"distance_m":850,"direction":"toward"}

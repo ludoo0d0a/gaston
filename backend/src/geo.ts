@@ -60,8 +60,8 @@ export function parseSearchParams(url: URL): {
   const radiusKm = Number(url.searchParams.get("radius_km") ?? "15");
   const source = url.searchParams.get("source");
   const limit = Math.min(
-    500,
-    Math.max(1, Number(url.searchParams.get("limit") ?? "100")),
+    200,
+    Math.max(1, Number(url.searchParams.get("limit") ?? "200")),
   );
 
   if (!Number.isFinite(lat) || lat < -90 || lat > 90) {

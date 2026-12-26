@@ -58,7 +58,8 @@ Ingest **remote** encore à planifier (jours séparés, upsert) :
 
 - `gireve` / `qualicharge` / `merged-irve` (si pas déjà sync)
 - `minetur` / `mimit` refresh
-- `france-radars` (gros CSV)
+- `france-radars` (gros CSV) — workflow **Radars seed France** only
+- `luxembourg-radars` (PCH GeoJSON ~40) — workflow **Radars seed Luxembourg** only
 
 Local peut déjà être à jour ; remote = ce que l’API publique voit.
 

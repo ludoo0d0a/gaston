@@ -72,3 +72,8 @@ backend/.cache/
 
 ## Offline test map data (large, local only)
 testdata/mapsforge/
+
+# Root tooling (do not commit)
+/node_modules/
+/package.json
+/package-lock.json

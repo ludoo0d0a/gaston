@@ -16,9 +16,17 @@ import {
   ZONE_COLUMNS,
   poiSqlCells,
   replaceSourceRows,
+  runSql,
+  sqlString,
   zoneSqlCells,
 } from "./lib/d1.mjs";
 import { uploadRawToR2 } from "./lib/cache.mjs";
+import {
+  mergeOsmFallbackWithExistingLu,
+  osmIdsMatchingLuRadars,
+  radarsMatch,
+} from "./lib/dedupe.mjs";
+import { queryD1 } from "./lib/d1Query.mjs";
 import { dedupeRadarZones } from "./lib/merge.mjs";
 import { readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -41,6 +49,10 @@ const SOURCES = {
   dotnl: () => import("./sources/dotnl.mjs"),
   "fuel-history": () => import("./sources/fuel-history.mjs"),
   "open-toll-data": () => import("./sources/open-toll-data.mjs"),
+  "radar-approaches-osm": () => import("./sources/radar-approaches-osm.mjs"),
+  "radar-approaches-overture": () =>
+    import("./sources/radar-approaches-overture.mjs"),
+  "radar-geocode": () => import("./sources/radar-geocode.mjs"),
 };
 
 function parseArgs(argv) {
@@ -91,6 +103,81 @@ function assertRemoteBudget({ sourceId, rowCount, mode, force }) {
         `prefer upsert (default), or pass --force.`,
     );
   }
+}
+
+/**
+ * Stale OSM-only zones that sit on a kept LU/FR radar (or leftover source=osm).
+ * Upserts never delete them by themselves.
+ */
+function loadStaleOsmRadarIds(keptZones, { local }) {
+  let rows = [];
+  try {
+    rows = queryD1(
+      `SELECT id, lat, lon, source, props_json FROM zones
+       WHERE id LIKE 'osm_node_%' OR source = 'osm'`,
+      { local },
+    ).map((row) => {
+      let props = {};
+      try {
+        props = JSON.parse(row.props_json || "{}");
+      } catch {
+        props = {};
+      }
+      return { ...row, props };
+    });
+  } catch (err) {
+    console.warn(
+      JSON.stringify({
+        event: "stale_osm_query_skip",
+        error: String(err?.message || err),
+      }),
+    );
+    return [];
+  }
+  let luRows = [];
+  try {
+    luRows = queryD1(
+      `SELECT id, lat, lon, source, props_json FROM zones WHERE id LIKE 'lu_radar_%'`,
+      { local },
+    ).map((row) => {
+      let props = {};
+      try {
+        props = JSON.parse(row.props_json || "{}");
+      } catch {
+        props = {};
+      }
+      return { ...row, props };
+    });
+  } catch {
+    luRows = [];
+  }
+  const keptIds = new Set(keptZones.map((z) => z.id));
+  const stale = new Set(osmIdsMatchingLuRadars(rows, [...keptZones, ...luRows]));
+  for (const row of rows) {
+    if (stale.has(row.id)) continue;
+    if (keptIds.has(row.id)) continue;
+    const near = keptZones.some((z) => radarsMatch(z, row));
+    // Always drop pure source=osm leftovers after a Luxembourg seed; also drop
+    // osm_node_* that match a kept radar within the match radius.
+    if (row.source === "osm" || near) stale.add(row.id);
+  }
+  return [...stale];
+}
+
+function deleteZoneIds(ids, { local }) {
+  if (!ids.length) return { zones: 0, approaches: 0 };
+  let zones = 0;
+  let approaches = 0;
+  const chunkSize = 40;
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const chunk = ids.slice(i, i + chunkSize);
+    const inList = chunk.map((id) => sqlString(id)).join(", ");
+    runSql(`DELETE FROM radar_approaches WHERE radar_id IN (${inList});`, local);
+    approaches += chunk.length;
+    runSql(`DELETE FROM zones WHERE id IN (${inList});`, local);
+    zones += chunk.length;
+  }
+  return { zones, approaches };
 }
 
 async function runOne(sourceId, { local, replace, force }) {
@@ -176,7 +263,7 @@ async function runOne(sourceId, { local, replace, force }) {
     });
     console.log(JSON.stringify({ event: "ingest_done", source: sourceId, ...written }));
   } else if (result.table === "zones") {
-    const deduped = dedupeRadarZones(result.rows);
+    let deduped = dedupeRadarZones(result.rows);
     if (deduped.length !== result.rows.length) {
       console.log(
         JSON.stringify({
@@ -185,6 +272,65 @@ async function runOne(sourceId, { local, replace, force }) {
           after: deduped.length,
         }),
       );
+    }
+    if (sourceId === "luxembourg-radars" && result.fallbackOsmOnly) {
+      try {
+        const { loadLuRadarZones } = await import("./lib/d1Query.mjs");
+        const existingLu = loadLuRadarZones({ local });
+        const merged = mergeOsmFallbackWithExistingLu(deduped, existingLu);
+        if (existingLu.length) {
+          console.log(
+            JSON.stringify({
+              event: "luxembourg_osm_fallback_merged_with_d1",
+              existing_lu: existingLu.length,
+              incoming: deduped.length,
+              after: merged.rows.length,
+              drop: merged.dropIds.length,
+            }),
+          );
+          deduped = merged.rows;
+          result.dropIds = [
+            ...new Set([...(result.dropIds || []), ...merged.dropIds]),
+          ];
+        }
+      } catch (err) {
+        console.warn(
+          JSON.stringify({
+            event: "luxembourg_osm_fallback_merge_skip",
+            error: String(err?.message || err),
+          }),
+        );
+      }
+    }
+    // Preserve reverse-geocoded address across seed upserts (unless --replace).
+    if (mode === "upsert") {
+      try {
+        const { loadZonePropsBySource } = await import("./lib/d1Query.mjs");
+        const existing = loadZonePropsBySource(result.source, { local });
+        let kept = 0;
+        for (const row of deduped) {
+          const prev = existing.get(row.id);
+          if (prev?.address && !row.props?.address) {
+            row.props = { ...(row.props || {}), address: prev.address };
+            if (prev.category && !row.props.category) {
+              row.props.category = prev.category;
+            }
+            kept += 1;
+          }
+        }
+        if (kept) {
+          console.log(
+            JSON.stringify({ event: "preserve_address", kept, source: result.source }),
+          );
+        }
+      } catch (err) {
+        console.warn(
+          JSON.stringify({
+            event: "preserve_address_skip",
+            error: String(err?.message || err),
+          }),
+        );
+      }
     }
     const sqlRows = deduped.map((r) => zoneSqlCells(r));
     const written = replaceSourceRows({
@@ -195,7 +341,46 @@ async function runOne(sourceId, { local, replace, force }) {
       local,
       mode,
     });
+    // Drop ids collapsed by dedupe (e.g. osm_node_* after merge onto lu_radar_*).
+    // Also drop leftover source='osm' rows that re-imports no longer own.
+    const dropIds = [
+      ...new Set([
+        ...(result.dropIds || []),
+        ...(sourceId === "luxembourg-radars"
+          ? await loadStaleOsmRadarIds(deduped, { local })
+          : []),
+      ]),
+    ];
+    if (dropIds.length) {
+      const deleted = deleteZoneIds(dropIds, { local });
+      console.log(
+        JSON.stringify({
+          event: "radar_orphan_delete",
+          source: sourceId,
+          count: dropIds.length,
+          ...deleted,
+        }),
+      );
+    }
     console.log(JSON.stringify({ event: "ingest_done", source: sourceId, ...written }));
+  } else if (result.table === "radar_geocode") {
+    if (typeof mod.writeResult !== "function") {
+      throw new Error("radar-geocode missing writeResult()");
+    }
+    const written = await mod.writeResult(result, { local, replace });
+    console.log(JSON.stringify({ event: "ingest_done", source: sourceId, ...written }));
+  } else if (result.table === "radar_approaches") {
+    // Prefer replace-per-provider so stale geometries are dropped (row counts stay small).
+    const approachMode = replace ? "replace" : "replace";
+    if (typeof mod.writeResult === "function") {
+      const written = await mod.writeResult(result, {
+        local,
+        replace: approachMode === "replace",
+      });
+      console.log(JSON.stringify({ event: "ingest_done", source: sourceId, ...written }));
+    } else {
+      throw new Error(`radar_approaches source ${sourceId} missing writeResult()`);
+    }
   } else {
     throw new Error(`Unknown table ${result.table}`);
   }
@@ -221,12 +406,19 @@ async function main() {
     );
   }
 
+  const { bumpDatasetVersion } = await import("./lib/bumpDatasetVersion.mjs");
   for (const sid of list) {
     await runOne(sid, {
       local: args.local,
       replace: args.replace,
       force: args.force,
     });
+    // Invalidate Worker / browser tile caches after radar-affecting sources.
+    if (
+      /radar|approach|geocode|france-radars|luxembourg-radars/i.test(sid)
+    ) {
+      bumpDatasetVersion({ local: args.local, reason: sid });
+    }
   }
 }
 
