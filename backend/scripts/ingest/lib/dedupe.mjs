@@ -192,6 +192,35 @@ export function orphanRadarIds(before, after) {
   return [...new Set(out)];
 }
 
+/**
+ * OSM-only fallback (PCH unreachable) must not insert osm_node_* beside
+ * lu_radar_* already in D1 from the last successful PCH seed.
+ */
+export function mergeOsmFallbackWithExistingLu(incoming, existingLu) {
+  const lu = (existingLu || []).filter((z) =>
+    String(z?.id || "").startsWith("lu_radar_"),
+  );
+  if (!lu.length) {
+    return { rows: incoming || [], dropIds: [] };
+  }
+  const before = [...lu, ...(incoming || [])];
+  const rows = dedupeRadars(before).map((z) => ({
+    ...z,
+    source: "luxembourg-radars",
+  }));
+  return { rows, dropIds: orphanRadarIds(before, rows) };
+}
+
+/** osm_node_* that sit on a canonical lu_radar_* (same camera). */
+export function osmIdsMatchingLuRadars(osmRows, luRows) {
+  const stale = [];
+  for (const osm of osmRows || []) {
+    if (!osm?.id) continue;
+    if ((luRows || []).some((lu) => radarsMatch(lu, osm))) stale.push(osm.id);
+  }
+  return [...new Set(stale)];
+}
+
 /** One zone per data.gouv id or per location within RADAR_MATCH_M. */
 export function dedupeRadars(zones) {
   const kept = [];

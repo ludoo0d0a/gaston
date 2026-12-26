@@ -4,7 +4,9 @@ import {
   RADAR_MATCH_M,
   dedupeApproaches,
   dedupeRadars,
+  mergeOsmFallbackWithExistingLu,
   orphanRadarIds,
+  osmIdsMatchingLuRadars,
   radarsMatch,
 } from "./dedupe.mjs";
 
@@ -149,6 +151,58 @@ describe("dedupeRadars", () => {
     assert.deepEqual(providers, ["data.public.lu", "osm"]);
     assert.ok(radarsMatch(rows[0], { id: "x", lat: 49.59336, lon: 6.01819, props: { type: "FIXE" } }));
     assert.ok(RADAR_MATCH_M >= 100);
+  });
+
+  it("merges OSM-only fallback onto existing lu_radar ids", () => {
+    const existing = [
+      {
+        id: "lu_radar_42",
+        source: "luxembourg-radars",
+        lat: 49.500056,
+        lon: 5.9436636,
+        props: {
+          type: "FIXE",
+          provenance: [{ provider: "data.public.lu", external_id: "42" }],
+        },
+      },
+    ];
+    const incoming = [
+      {
+        id: "osm_node_6031549700",
+        source: "luxembourg-radars",
+        lat: 49.500056,
+        lon: 5.9436636,
+        props: {
+          type: "FIXE",
+          provenance: [{ provider: "osm", external_id: "node/6031549700" }],
+        },
+      },
+      {
+        id: "osm_node_unmatched",
+        source: "luxembourg-radars",
+        lat: 49.7,
+        lon: 6.2,
+        props: { type: "FIXE", provenance: [{ provider: "osm", external_id: "node/x" }] },
+      },
+    ];
+    const merged = mergeOsmFallbackWithExistingLu(incoming, existing);
+    const ids = merged.rows.map((z) => z.id).sort();
+    assert.deepEqual(ids, ["lu_radar_42", "osm_node_unmatched"]);
+    assert.deepEqual(merged.dropIds, ["osm_node_6031549700"]);
+    const pch = merged.rows.find((z) => z.id === "lu_radar_42");
+    const providers = pch.props.provenance.map((p) => p.provider).sort();
+    assert.deepEqual(providers, ["data.public.lu", "osm"]);
+  });
+
+  it("flags osm_node rows that sit on a lu_radar even if just upserted", () => {
+    const stale = osmIdsMatchingLuRadars(
+      [
+        { id: "osm_node_8536558559", lat: 49.61375, lon: 6.12047, props: { type: "FIXE" } },
+        { id: "osm_node_far", lat: 49.8, lon: 6.3, props: { type: "FIXE" } },
+      ],
+      [{ id: "lu_radar_68", lat: 49.613748873437885, lon: 6.120465985298601, props: { type: "FIXE" } }],
+    );
+    assert.deepEqual(stale, ["osm_node_8536558559"]);
   });
 
   it("reports orphaned osm ids after merge", () => {

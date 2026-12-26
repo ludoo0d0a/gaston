@@ -21,8 +21,11 @@ import {
   zoneSqlCells,
 } from "./lib/d1.mjs";
 import { uploadRawToR2 } from "./lib/cache.mjs";
-import { RADAR_MATCH_M } from "./lib/dedupe.mjs";
-import { haversineM } from "./lib/geoMath.mjs";
+import {
+  mergeOsmFallbackWithExistingLu,
+  osmIdsMatchingLuRadars,
+  radarsMatch,
+} from "./lib/dedupe.mjs";
 import { queryD1 } from "./lib/d1Query.mjs";
 import { dedupeRadarZones } from "./lib/merge.mjs";
 import { readdirSync } from "node:fs";
@@ -123,18 +126,26 @@ function loadStaleOsmRadarIds(keptZones, { local }) {
     );
     return [];
   }
-  const keptIds = new Set(keptZones.map((z) => z.id));
-  const stale = [];
-  for (const row of rows) {
-    if (keptIds.has(row.id)) continue;
-    const near = keptZones.some(
-      (z) => haversineM(z.lat, z.lon, row.lat, row.lon) <= RADAR_MATCH_M,
+  let luRows = [];
+  try {
+    luRows = queryD1(
+      `SELECT id, lat, lon, source FROM zones WHERE id LIKE 'lu_radar_%'`,
+      { local },
     );
+  } catch {
+    luRows = [];
+  }
+  const keptIds = new Set(keptZones.map((z) => z.id));
+  const stale = new Set(osmIdsMatchingLuRadars(rows, [...keptZones, ...luRows]));
+  for (const row of rows) {
+    if (stale.has(row.id)) continue;
+    if (keptIds.has(row.id)) continue;
+    const near = keptZones.some((z) => radarsMatch(z, row));
     // Always drop pure source=osm leftovers after a Luxembourg seed; also drop
     // osm_node_* that match a kept radar within the match radius.
-    if (row.source === "osm" || near) stale.push(row.id);
+    if (row.source === "osm" || near) stale.add(row.id);
   }
-  return stale;
+  return [...stale];
 }
 
 function deleteZoneIds(ids, { local }) {
@@ -236,7 +247,7 @@ async function runOne(sourceId, { local, replace, force }) {
     });
     console.log(JSON.stringify({ event: "ingest_done", source: sourceId, ...written }));
   } else if (result.table === "zones") {
-    const deduped = dedupeRadarZones(result.rows);
+    let deduped = dedupeRadarZones(result.rows);
     if (deduped.length !== result.rows.length) {
       console.log(
         JSON.stringify({
@@ -245,6 +256,35 @@ async function runOne(sourceId, { local, replace, force }) {
           after: deduped.length,
         }),
       );
+    }
+    if (sourceId === "luxembourg-radars" && result.fallbackOsmOnly) {
+      try {
+        const { loadLuRadarZones } = await import("./lib/d1Query.mjs");
+        const existingLu = loadLuRadarZones({ local });
+        const merged = mergeOsmFallbackWithExistingLu(deduped, existingLu);
+        if (existingLu.length) {
+          console.log(
+            JSON.stringify({
+              event: "luxembourg_osm_fallback_merged_with_d1",
+              existing_lu: existingLu.length,
+              incoming: deduped.length,
+              after: merged.rows.length,
+              drop: merged.dropIds.length,
+            }),
+          );
+          deduped = merged.rows;
+          result.dropIds = [
+            ...new Set([...(result.dropIds || []), ...merged.dropIds]),
+          ];
+        }
+      } catch (err) {
+        console.warn(
+          JSON.stringify({
+            event: "luxembourg_osm_fallback_merge_skip",
+            error: String(err?.message || err),
+          }),
+        );
+      }
     }
     // Preserve reverse-geocoded address across seed upserts (unless --replace).
     if (mode === "upsert") {

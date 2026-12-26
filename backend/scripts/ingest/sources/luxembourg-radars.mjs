@@ -155,9 +155,9 @@ function curlText(url, destLabel) {
       "2",
       "--retry-all-errors",
       "--connect-timeout",
-      "25",
+      "40",
       "--max-time",
-      "90",
+      "120",
       "-A",
       UA,
       "-H",
@@ -175,9 +175,27 @@ function curlText(url, destLabel) {
 }
 
 async function fetchPchGeoJson() {
-  const text = curlText(GEOJSON_URL, "luxembourg-radars-pch");
-  saveRawDump(id, "radars.geojson", text);
-  return text;
+  let lastErr;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const text = curlText(GEOJSON_URL, "luxembourg-radars-pch");
+      saveRawDump(id, "radars.geojson", text);
+      return text;
+    } catch (err) {
+      lastErr = err;
+      console.log(
+        JSON.stringify({
+          event: "luxembourg_pch_retry",
+          attempt,
+          error: String(err?.message || err).slice(0, 200),
+        }),
+      );
+      if (attempt < 3) {
+        spawnSync("sleep", [String(attempt * 4)]);
+      }
+    }
+  }
+  throw lastErr;
 }
 
 async function fetchOsmOverpass() {
@@ -282,5 +300,11 @@ export async function ingest() {
       fallback_osm_only: pchZones.length === 0,
     }),
   );
-  return { table: "zones", source: id, rows, dropIds };
+  return {
+    table: "zones",
+    source: id,
+    rows,
+    dropIds,
+    fallbackOsmOnly: pchZones.length === 0,
+  };
 }

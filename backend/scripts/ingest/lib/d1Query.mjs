@@ -83,6 +83,35 @@ export function loadRadarOverrides({ local = true } = {}) {
   );
 }
 
+/** Canonical Luxembourg PCH rows already in D1 (used when the PCH feed is down). */
+export function loadLuRadarZones({ local = true } = {}) {
+  const rows = queryD1(
+    `SELECT id, source, kind, lat, lon, radius_m, vma, props_json, updated_at, cell
+     FROM zones WHERE id LIKE 'lu_radar_%';`,
+    { local },
+  );
+  return rows.map((r) => {
+    let props = {};
+    try {
+      props = JSON.parse(r.props_json || "{}");
+    } catch {
+      props = {};
+    }
+    return {
+      id: r.id,
+      source: r.source,
+      kind: r.kind,
+      lat: r.lat,
+      lon: r.lon,
+      radius_m: r.radius_m,
+      vma: r.vma,
+      props,
+      updated_at: r.updated_at,
+      cell: r.cell,
+    };
+  });
+}
+
 /** Existing props by id for a source — used to preserve address across seed upserts. */
 export function loadZonePropsBySource(source, { local = true } = {}) {
   const rows = queryD1(
