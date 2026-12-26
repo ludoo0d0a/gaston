@@ -49,6 +49,8 @@ permissions:
 jobs:
   seed:
     runs-on: ubuntu-latest
+    outputs:
+      skip_seed: ${{ steps.quota.outputs.skip_seed }}
     defaults:
       run:
         working-directory: backend
@@ -61,7 +63,8 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - name: Install
         run: npm ci
-      - name: Preflight D1 Free quota (soft-skip seed if exhausted)
+      - id: quota
+        name: Preflight D1 Free quota (soft-skip seed if exhausted)
         if: ${{ github.event_name == 'push' || inputs.target != 'local' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
@@ -73,8 +76,10 @@ jobs:
           if [ "$rc" -eq 2 ]; then
             echo "::warning::D1 Free quota too low — skipping seed until 00:00 UTC"
             echo "skip_seed=1" >> "$GITHUB_ENV"
+            echo "skip_seed=1" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          echo "skip_seed=0" >> "$GITHUB_OUTPUT"
           exit "$rc"
       - name: Apply D1 migrations
         if: ${{ env.skip_seed != '1' }}
@@ -140,6 +145,8 @@ jobs:
   # need the zones above (and FR border radars) so this job runs after seed.
   approaches-osm:
     needs: seed
+    # Never burn D1 when seed soft-skipped for Free quota.
+    if: ${{ needs.seed.outputs.skip_seed != '1' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -153,12 +160,29 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - name: Install Node deps
         run: npm ci
+      - name: Preflight D1 Free quota (soft-skip approaches if exhausted)
+        if: ${{ github.event_name == 'push' || inputs.target != 'local' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +e
+          node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=100000 --min-writes-remaining=5000 --allow-missing
+          rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::warning::D1 Free quota too low — skipping LU approaches until 00:00 UTC"
+            echo "skip_approaches=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          exit "$rc"
       - name: Install osmium-tool
+        if: ${{ env.skip_approaches != '1' }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq osmium-tool
           osmium --version
       - name: OSM approaches (luxembourg)
+        if: ${{ env.skip_approaches != '1' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
