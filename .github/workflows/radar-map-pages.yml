@@ -251,6 +251,43 @@ jobs:
           printf '%s' "${CLOUDFLARE_API_TOKEN}" | npx --yes wrangler@4.40.0 secret put CF_ANALYTICS_TOKEN
           printf '%s' "${CLOUDFLARE_ACCOUNT_ID}" | npx --yes wrangler@4.40.0 secret put CF_ACCOUNT_ID
           echo "✓ Synced Worker secrets CF_ANALYTICS_TOKEN + CF_ACCOUNT_ID (token needs Account Analytics: Read)"
+      - name: Verify D1 GraphQL quota (Account Analytics: Read)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CANDIDATE_PAGES: ${{ secrets.GASTON_APP_API_KEY }}
+          CANDIDATE_APP: ${{ secrets.APP_API_KEY }}
+          CANDIDATE_GASTON: ${{ secrets.GASTON_API_KEY }}
+        run: |
+          set +e
+          # GraphQL path (same token as CF_ANALYTICS_TOKEN) — prints today's reads/writes.
+          node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=0 --min-writes-remaining=0
+          gql_rc=$?
+          if [ "$gql_rc" -eq 0 ] || [ "$gql_rc" -eq 2 ]; then
+            echo "✓ GraphQL D1 analytics reachable (exit ${gql_rc}; 2 = over Free cap, expected today)"
+          else
+            echo "::warning::GraphQL D1 quota check failed (exit ${gql_rc}) — token may lack Account Analytics: Read"
+          fi
+          # Worker admin endpoint needs APP_API_KEY; try GH candidates if present.
+          key=""
+          if [ -n "${CANDIDATE_PAGES}" ]; then key="${CANDIDATE_PAGES}"
+          elif [ -n "${CANDIDATE_APP}" ]; then key="${CANDIDATE_APP}"
+          elif [ -n "${CANDIDATE_GASTON}" ]; then key="${CANDIDATE_GASTON}"
+          fi
+          if [ -z "${key}" ]; then
+            echo "Worker /v1/admin/d1-quota smoke skipped — no GH APP_API_KEY candidate (admin Pages proxy also needs GASTON_APP_API_KEY)"
+            exit 0
+          fi
+          code="$(curl -sS -o /tmp/d1-quota.json -w '%{http_code}' \
+            -H "Authorization: Bearer ${key}" -H "Accept: application/json" \
+            "https://gaston-api.ludovic-valente.workers.dev/v1/admin/d1-quota")"
+          echo "Worker d1-quota HTTP ${code}"
+          head -c 500 /tmp/d1-quota.json; echo
+          if [ "${code}" = "200" ] && grep -q '"ok":true' /tmp/d1-quota.json; then
+            echo "✓ Worker /v1/admin/d1-quota returns ok with APP_API_KEY candidate"
+          else
+            echo "::warning::Worker d1-quota not OK with GH APP_API_KEY candidate (HTTP ${code})"
+          fi
       - name: Smoke public radar-map (workers.dev, bypasses Access)
         run: |
           set -e
