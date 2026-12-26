@@ -294,7 +294,7 @@ function radarFromZone(z) {
 /** Prefer seeded D1 zones (stable ids + addresses) when the table is populated. */
 export function loadRadarsFromD1({ bbox = null, limit = null, local = false } = {}) {
   try {
-    const zones = loadRadarZonesForGeocode({ local, country: "all" });
+    const zones = loadRadarZonesForGeocode({ local, country: "all", bbox });
     let overrides = [];
     try {
       overrides = loadRadarOverrides({ local });

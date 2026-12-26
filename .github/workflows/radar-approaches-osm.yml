@@ -142,6 +142,25 @@ jobs:
           echo "target=${{ inputs.target }}" >> "$GITHUB_OUTPUT"
           echo "fixture=${{ inputs.fixture }}" >> "$GITHUB_OUTPUT"
           echo "limit=${{ inputs.limit }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install Node deps
+        working-directory: backend
+        run: npm ci
+      - name: Apply D1 migrations (once per run)
+        working-directory: backend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ "${{ steps.set.outputs.target }}" = "remote" ]; then
+            npx wrangler d1 migrations apply gaston-pois --remote
+          else
+            npx wrangler d1 migrations apply gaston-pois --local
+          fi
 
   ingest-osm:
     needs: plan
@@ -169,16 +188,6 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq osmium-tool
           osmium --version
-      - name: Apply D1 migrations
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if [ "${{ needs.plan.outputs.target }}" = "remote" ]; then
-            npx wrangler d1 migrations apply gaston-pois --remote
-          else
-            npx wrangler d1 migrations apply gaston-pois --local
-          fi
       - name: Ingest OSM approaches (${{ matrix.region }})
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
@@ -223,26 +232,40 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          q() {
-            npx wrangler d1 execute gaston-pois --remote --json --command "$1" \
-              | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);const r=j[0]?.results?.[0]||j.results?.[0]||{};console.log(r.n??r.N??0)})'
-          }
-          FR_TOTAL=$(q "SELECT COUNT(*) AS n FROM zones WHERE source = 'france-radars';")
-          FR_WITH=$(q "SELECT COUNT(DISTINCT z.id) AS n FROM zones z INNER JOIN radar_approaches a ON a.radar_id = z.id WHERE z.source = 'france-radars' AND a.provider = 'osm';")
-          FR_LEGS=$(q "SELECT COUNT(*) AS n FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE z.source = 'france-radars' AND a.provider = 'osm';")
-          FR_SINGLE=$(q "SELECT COUNT(*) AS n FROM (SELECT a.radar_id FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE z.source = 'france-radars' AND a.provider = 'osm' GROUP BY a.radar_id HAVING COUNT(*) = 1);")
-          FR_DUAL=$(q "SELECT COUNT(*) AS n FROM (SELECT a.radar_id FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE z.source = 'france-radars' AND a.provider = 'osm' GROUP BY a.radar_id HAVING COUNT(*) >= 2);")
-          LU_TOTAL=$(q "SELECT COUNT(*) AS n FROM zones WHERE source = 'luxembourg-radars' OR source = 'osm' OR id LIKE 'osm_node_%';")
-          LU_WITH=$(q "SELECT COUNT(DISTINCT z.id) AS n FROM zones z INNER JOIN radar_approaches a ON a.radar_id = z.id WHERE (z.source = 'luxembourg-radars' OR z.source = 'osm' OR z.id LIKE 'osm_node_%') AND a.provider = 'osm';")
-          LU_LEGS=$(q "SELECT COUNT(*) AS n FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE (z.source = 'luxembourg-radars' OR z.source = 'osm' OR z.id LIKE 'osm_node_%') AND a.provider = 'osm';")
-          LU_SINGLE=$(q "SELECT COUNT(*) AS n FROM (SELECT a.radar_id FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE (z.source = 'luxembourg-radars' OR z.source = 'osm' OR z.id LIKE 'osm_node_%') AND a.provider = 'osm' GROUP BY a.radar_id HAVING COUNT(*) = 1);")
-          LU_DUAL=$(q "SELECT COUNT(*) AS n FROM (SELECT a.radar_id FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE (z.source = 'luxembourg-radars' OR z.source = 'osm' OR z.id LIKE 'osm_node_%') AND a.provider = 'osm' GROUP BY a.radar_id HAVING COUNT(*) >= 2);")
-          LU_OSM_ORPHANS=$(q "SELECT COUNT(*) AS n FROM zones WHERE id LIKE 'osm_node_%' AND source = 'osm';")
-          FR_NO=$(q "SELECT COUNT(*) AS n FROM zones z WHERE z.source = 'france-radars' AND NOT EXISTS (SELECT 1 FROM radar_approaches a WHERE a.radar_id = z.id AND a.provider = 'osm');")
-          FR_NO_OVERSEAS=$(q "SELECT COUNT(*) AS n FROM zones z WHERE z.source = 'france-radars' AND NOT (z.lat BETWEEN 41.2 AND 51.2 AND z.lon BETWEEN -5.5 AND 9.8) AND NOT EXISTS (SELECT 1 FROM radar_approaches a WHERE a.radar_id = z.id AND a.provider = 'osm');")
-          FR_NO_METRO=$(node -e "console.log(Math.max(0,${FR_NO}-${FR_NO_OVERSEAS}))")
-          LU_NO=$(q "SELECT COUNT(*) AS n FROM zones z WHERE (z.source = 'luxembourg-radars' OR z.source = 'osm' OR z.id LIKE 'osm_node_%') AND NOT EXISTS (SELECT 1 FROM radar_approaches a WHERE a.radar_id = z.id AND a.provider = 'osm');")
-          OV_51514=$(q "SELECT COUNT(*) AS n FROM radar_overrides WHERE radar_id = 'fr_radar_51514' AND bidirectional = 1;")
+          # One D1 round-trip — 16 separate COUNT queries burned the Free daily read cap.
+          COV_JSON=$(npx wrangler d1 execute gaston-pois --remote --json --command "
+            SELECT
+              (SELECT COUNT(*) FROM zones WHERE source = 'france-radars') AS fr_total,
+              (SELECT COUNT(DISTINCT z.id) FROM zones z INNER JOIN radar_approaches a ON a.radar_id = z.id WHERE z.source = 'france-radars' AND a.provider = 'osm') AS fr_with,
+              (SELECT COUNT(*) FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE z.source = 'france-radars' AND a.provider = 'osm') AS fr_legs,
+              (SELECT COUNT(*) FROM (SELECT a.radar_id FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE z.source = 'france-radars' AND a.provider = 'osm' GROUP BY a.radar_id HAVING COUNT(*) = 1)) AS fr_single,
+              (SELECT COUNT(*) FROM (SELECT a.radar_id FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE z.source = 'france-radars' AND a.provider = 'osm' GROUP BY a.radar_id HAVING COUNT(*) >= 2)) AS fr_dual,
+              (SELECT COUNT(*) FROM zones z WHERE z.source = 'france-radars' AND NOT EXISTS (SELECT 1 FROM radar_approaches a WHERE a.radar_id = z.id AND a.provider = 'osm')) AS fr_no,
+              (SELECT COUNT(*) FROM zones z WHERE z.source = 'france-radars' AND NOT (z.lat BETWEEN 41.2 AND 51.2 AND z.lon BETWEEN -5.5 AND 9.8) AND NOT EXISTS (SELECT 1 FROM radar_approaches a WHERE a.radar_id = z.id AND a.provider = 'osm')) AS fr_no_overseas,
+              (SELECT COUNT(*) FROM zones WHERE source = 'luxembourg-radars' OR source = 'osm' OR id LIKE 'osm_node_%') AS lu_total,
+              (SELECT COUNT(DISTINCT z.id) FROM zones z INNER JOIN radar_approaches a ON a.radar_id = z.id WHERE (z.source = 'luxembourg-radars' OR z.source = 'osm' OR z.id LIKE 'osm_node_%') AND a.provider = 'osm') AS lu_with,
+              (SELECT COUNT(*) FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE (z.source = 'luxembourg-radars' OR z.source = 'osm' OR z.id LIKE 'osm_node_%') AND a.provider = 'osm') AS lu_legs,
+              (SELECT COUNT(*) FROM (SELECT a.radar_id FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE (z.source = 'luxembourg-radars' OR z.source = 'osm' OR z.id LIKE 'osm_node_%') AND a.provider = 'osm' GROUP BY a.radar_id HAVING COUNT(*) = 1)) AS lu_single,
+              (SELECT COUNT(*) FROM (SELECT a.radar_id FROM radar_approaches a INNER JOIN zones z ON z.id = a.radar_id WHERE (z.source = 'luxembourg-radars' OR z.source = 'osm' OR z.id LIKE 'osm_node_%') AND a.provider = 'osm' GROUP BY a.radar_id HAVING COUNT(*) >= 2)) AS lu_dual,
+              (SELECT COUNT(*) FROM zones z WHERE (z.source = 'luxembourg-radars' OR z.source = 'osm' OR z.id LIKE 'osm_node_%') AND NOT EXISTS (SELECT 1 FROM radar_approaches a WHERE a.radar_id = z.id AND a.provider = 'osm')) AS lu_no,
+              (SELECT COUNT(*) FROM zones WHERE id LIKE 'osm_node_%' AND source = 'osm') AS lu_osm_orphans,
+              (SELECT COUNT(*) FROM radar_overrides WHERE radar_id = 'fr_radar_51514' AND bidirectional = 1) AS ov_51514
+          ")
+          eval "$(node -e '
+            const j=JSON.parse(process.argv[1]);
+            const r=j[0]?.results?.[0]||j.results?.[0]||{};
+            const n=(k)=>Number(r[k]??r[k.toUpperCase()]??0);
+            const frNo=n("fr_no"), frNoOv=n("fr_no_overseas");
+            const lines={
+              FR_TOTAL:n("fr_total"), FR_WITH:n("fr_with"), FR_LEGS:n("fr_legs"),
+              FR_SINGLE:n("fr_single"), FR_DUAL:n("fr_dual"), FR_NO:frNo,
+              FR_NO_OVERSEAS:frNoOv, FR_NO_METRO:Math.max(0,frNo-frNoOv),
+              LU_TOTAL:n("lu_total"), LU_WITH:n("lu_with"), LU_LEGS:n("lu_legs"),
+              LU_SINGLE:n("lu_single"), LU_DUAL:n("lu_dual"), LU_NO:n("lu_no"),
+              LU_OSM_ORPHANS:n("lu_osm_orphans"), OV_51514:n("ov_51514"),
+            };
+            for (const [k,v] of Object.entries(lines)) console.log(k+"="+v);
+          ' "$COV_JSON")"
           echo "france_radars_total=${FR_TOTAL}"
           echo "france_radars_with_osm_approaches=${FR_WITH}"
           echo "france_osm_approach_rows=${FR_LEGS}"

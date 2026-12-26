@@ -39,8 +39,16 @@ export function queryD1(sql, { local = true } = {}) {
   return parsed.results || [];
 }
 
+function sqlBboxClause(bbox) {
+  if (!bbox) return "";
+  const nums = [bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon].map(Number);
+  if (nums.some((n) => !Number.isFinite(n))) return "";
+  const [minLat, maxLat, minLon, maxLon] = nums;
+  return ` AND lat BETWEEN ${minLat} AND ${maxLat} AND lon BETWEEN ${minLon} AND ${maxLon}`;
+}
+
 /** Load radar zones that may need address enrichment. */
-export function loadRadarZonesForGeocode({ local = true, country = "all" } = {}) {
+export function loadRadarZonesForGeocode({ local = true, country = "all", bbox = null } = {}) {
   let sourceFilter = `source IN ('france-radars','luxembourg-radars','osm')`;
   if (country === "FR") {
     sourceFilter = `source = 'france-radars'`;
@@ -49,7 +57,7 @@ export function loadRadarZonesForGeocode({ local = true, country = "all" } = {})
   }
   const rows = queryD1(
     `SELECT id, source, kind, lat, lon, radius_m, vma, props_json, updated_at, cell
-     FROM zones WHERE ${sourceFilter};`,
+     FROM zones WHERE ${sourceFilter}${sqlBboxClause(bbox)};`,
     { local },
   );
   return rows.map((r) => {
