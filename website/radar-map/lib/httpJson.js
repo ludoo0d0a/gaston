@@ -16,7 +16,10 @@ export function responseErrorMessage(data, fallback = "Erreur") {
     }
   }
   if (typeof data.raw === "string" && data.raw.trim()) {
-    return data.raw.trim().slice(0, 400);
+    const raw = data.raw.trim();
+    // Never surface HTML error pages in the UI.
+    if (/^\s*</.test(raw)) return fallback || `HTTP ${data.status || ""}`.trim();
+    return raw.slice(0, 400);
   }
   return fallback;
 }
@@ -42,11 +45,15 @@ export async function readResponseJson(res) {
     }
     return data;
   } catch {
+    const snippet = text.slice(0, 400);
+    const isHtml = /^\s*</.test(snippet);
     return {
       ok: false,
       status: res.status,
-      message: text.slice(0, 400),
-      raw: text.slice(0, 400),
+      message: isHtml
+        ? `HTTP ${res.status} (réponse HTML)`
+        : snippet,
+      raw: isHtml ? undefined : snippet,
     };
   }
 }
