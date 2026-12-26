@@ -3,7 +3,6 @@ package fr.geoking.gaston.radar
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import fr.geoking.gaston.FeatureFlag
 import fr.geoking.gaston.aac.DangerZoneRepository
 import fr.geoking.gaston.aac.RadarCorridorOverlay
 import fr.geoking.gaston.di.MapModuleLoader
@@ -36,9 +35,11 @@ object RadarCorridorStyle {
 }
 
 /**
- * Process-wide source of the road-following zone polygons drawn on phone MapLibre and all
- * Android Auto renderers. Polygons come from [DangerZoneRepository] — the same geometry the
- * alert engine hit-tests — so what is drawn is what triggers alerts.
+ * Process-wide source of backend approach corridor polygons for **debug map overlays**
+ * (phone MapLibre / Google Maps / Android Auto) when RADAR_DEBUG is on.
+ *
+ * Alert detection does **not** use this store — it evaluates [DangerZone.approachPaths]
+ * via [fr.geoking.gaston.aac.DangerZoneEvaluator] independently of any drawn layer.
  */
 object RadarCorridorStore {
     private const val TAG = "RadarCorridorStore"
@@ -69,7 +70,8 @@ object RadarCorridorStore {
     /** Cheap + throttled: call on every location / camera update. */
     @Synchronized
     fun request(lat: Double, lon: Double) {
-        if (!FeatureFlag.RADAR) {
+        // Overlay rings are debug-only; alert detection never reads this store.
+        if (!RadarMapOverlayPolicy.shouldDrawCorridorsOnMap()) {
             if (_rings.value.isNotEmpty()) publishRings(emptyList())
             return
         }

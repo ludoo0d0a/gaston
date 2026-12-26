@@ -1,0 +1,127 @@
+{
+  "repo": "ludoo0d0a/gaston",
+  "actionsBase": "https://github.com/ludoo0d0a/gaston/actions/workflows",
+  "workflows": [
+    {
+      "file": "radar-map-pages.yml",
+      "name": "Radar map Pages",
+      "summary": "Déploie le site gaston-radars (Pages) et optionnellement le Worker API + Access.",
+      "when": "Après chaque changement UI/API du radar-map, ou pour rattacher le domaine / Access.",
+      "inputs": [
+        "deploy_api (bool) — Worker + migrations D1",
+        "configure_access (bool) — apps Zero Trust",
+        "attach_domain (bool) — gaston-radars.geoking.fr",
+        "ingest_remote (bool) — OSM approaches remote (éviter si quota D1)",
+        "ingest_overture (bool) — Overture approaches remote"
+      ],
+      "duration": "~3–8 min (Pages seul) ; +5–15 min si Worker",
+      "cost": "Pages/Workers : négligeable. ingest_remote/overture : D1 reads/writes élevés — ne pas lancer avant reset Free.",
+      "d1Heavy": true
+    },
+    {
+      "file": "radar-tiles.yml",
+      "name": "Radar tiles (R2)",
+      "summary": "Construit les tuiles geohash JSON et upload R2 (hash-diff). Pas de seed D1.",
+      "when": "Quand les dumps OSM/approches sont prêts ; mode fixture pour smoke local.",
+      "inputs": [
+        "mode — fixture | from-dumps",
+        "upload (bool) — pousser vers R2"
+      ],
+      "duration": "fixture ~1–2 min ; from-dumps ~10–40 min selon dumps",
+      "cost": "R2 Class A uniquement pour cellules changées + manifeste. 0 D1.",
+      "d1Heavy": false
+    },
+    {
+      "file": "radar-approaches-osm.yml",
+      "name": "Radar approaches (OSM)",
+      "summary": "Calcule les approches amont depuis PBF Geofabrik / fixture OSM.",
+      "when": "Recalcul d’une région ou d’un radar (RADAR_IDS) après override ou nouveau dump.",
+      "inputs": [
+        "region — Geofabrik key, luxembourg, ou france",
+        "target — remote | local",
+        "fixture (bool)",
+        "limit (optionnel)",
+        "radar_ids (optionnel, CSV)"
+      ],
+      "duration": "1 région ~5–30 min ; france entière = très long",
+      "cost": "D1 writes (approaches) + reads — éviter full FR tant que Free est saturé.",
+      "d1Heavy": true
+    },
+    {
+      "file": "radar-approaches-overture.yml",
+      "name": "Radar approaches (Overture)",
+      "summary": "Approches amont via Overture Maps (DuckDB/S3) ou fixture.",
+      "when": "Complément OSM pour une région, ou smoke fixture.",
+      "inputs": [
+        "region",
+        "target — remote | local",
+        "fixture (bool)",
+        "limit",
+        "overture_release"
+      ],
+      "duration": "fixture ~2 min ; région ~10–40 min",
+      "cost": "D1 writes + R2/network Overture. Éviter remote massif sous quota D1.",
+      "d1Heavy": true
+    },
+    {
+      "file": "radars-seed-france.yml",
+      "name": "Radars seed France",
+      "summary": "Importe les radars France (zones) dans D1.",
+      "when": "Premier seed ou refresh des points radar FR (pas les approches).",
+      "inputs": [
+        "target — remote | local",
+        "replace (bool) — DELETE puis INSERT"
+      ],
+      "duration": "~5–15 min",
+      "cost": "D1 writes significatifs. Soft-skip si preflight Free bloqué.",
+      "d1Heavy": true
+    },
+    {
+      "file": "radars-seed-luxembourg.yml",
+      "name": "Radars seed Luxembourg",
+      "summary": "Importe les radars Luxembourg (PCH / open data) dans D1.",
+      "when": "Seed ou refresh LU.",
+      "inputs": [
+        "target — remote | local",
+        "replace (bool)"
+      ],
+      "duration": "~2–5 min",
+      "cost": "D1 writes modestes (LU).",
+      "d1Heavy": true
+    },
+    {
+      "file": "radars-geocode.yml",
+      "name": "Radars geocode addresses",
+      "summary": "Complète les adresses manquantes (BAN / Nominatim).",
+      "when": "Après un seed, pour remplir address_label.",
+      "inputs": [
+        "country — FR | LU | all",
+        "target — remote | local",
+        "force (bool)"
+      ],
+      "duration": "~5–30 min selon volume",
+      "cost": "D1 reads/writes + appels geocoder. Modéré.",
+      "d1Heavy": false
+    },
+    {
+      "file": "d1-insights-audit.yml",
+      "name": "D1 insights audit",
+      "summary": "Audit GraphQL des requêtes D1 les plus coûteuses (Analytics).",
+      "when": "Après reset Free ou suspicion de burn ; besoin CLOUDFLARE_RADAR_API_TOKEN.",
+      "inputs": [],
+      "duration": "~1–3 min",
+      "cost": "0 D1 SQL — Analytics GraphQL uniquement.",
+      "d1Heavy": false
+    },
+    {
+      "file": "backend-ingest.yml",
+      "name": "Backend ingest",
+      "summary": "Pipeline générique d’ingest Worker/D1 (sources diverses).",
+      "when": "Ingests hors radars (carburant, etc.) — pas pour les tuiles radar.",
+      "inputs": ["selon le job (voir workflow)"],
+      "duration": "variable",
+      "cost": "D1 selon source — vérifier avant lancement Free.",
+      "d1Heavy": true
+    }
+  ]
+}

@@ -1,0 +1,443 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API 0.7.62.4 2390de5a",
+  "osm3s": {
+    "timestamp_osm_base": "2026-12-25T18:33:19Z",
+    "timestamp_areas_base": "2026-12-25T15:10:21Z",
+    "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+  },
+  "elements": [
+
+{
+  "type": "node",
+  "id": 61840762,
+  "lat": 49.9143953,
+  "lon": 6.1052019,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "90",
+    "name": "LuxRadar 16"
+  }
+},
+{
+  "type": "node",
+  "id": 122372115,
+  "lat": 49.4779779,
+  "lon": 6.3604736,
+  "tags": {
+    "highway": "speed_camera"
+  }
+},
+{
+  "type": "node",
+  "id": 1034004988,
+  "lat": 50.0409584,
+  "lon": 6.0787825,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "90",
+    "name": "LuxRadar 02"
+  }
+},
+{
+  "type": "node",
+  "id": 3983536585,
+  "lat": 49.6004272,
+  "lon": 6.1017298,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "70",
+    "name": "LuxRadar 45"
+  }
+},
+{
+  "type": "node",
+  "id": 3983631808,
+  "lat": 50.0898304,
+  "lon": 5.9528164,
+  "tags": {
+    "description": "speed camera",
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "90",
+    "name": "LuxRadar 01"
+  }
+},
+{
+  "type": "node",
+  "id": 3983641383,
+  "lat": 49.9036858,
+  "lon": 5.9601688,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "90",
+    "name": "LuxRadar 35"
+  }
+},
+{
+  "type": "node",
+  "id": 3983684057,
+  "lat": 49.8342825,
+  "lon": 6.1000011,
+  "tags": {
+    "description": "speed camera",
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "70",
+    "name": "LuxRadar 34",
+    "source": "http://www.developpement-durable-infrastructures.public.lu/fr/grands-dossiers/radars/etudes-plans/01-overview-radar.pdf"
+  }
+},
+{
+  "type": "node",
+  "id": 3983710664,
+  "lat": 49.8382821,
+  "lon": 6.3212031,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "90",
+    "name": "LuxRadar 19"
+  }
+},
+{
+  "type": "node",
+  "id": 3983725259,
+  "lat": 49.8135120,
+  "lon": 6.4838707,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "90",
+    "name": "LuxRadar 07"
+  }
+},
+{
+  "type": "node",
+  "id": 3983756504,
+  "lat": 49.7314965,
+  "lon": 5.8739475,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "90",
+    "name": "LuxRadar 20"
+  }
+},
+{
+  "type": "node",
+  "id": 3983761817,
+  "lat": 49.6300823,
+  "lon": 5.9563298,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "90",
+    "name": "LuxRadar 23"
+  }
+},
+{
+  "type": "node",
+  "id": 3983763294,
+  "lat": 49.5934152,
+  "lon": 6.0190003,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "90",
+    "name": "LuxRadar 14"
+  }
+},
+{
+  "type": "node",
+  "id": 3983792241,
+  "lat": 49.5887598,
+  "lon": 6.3735030,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "70",
+    "name": "LuxRadar 27"
+  }
+},
+{
+  "type": "node",
+  "id": 3983799454,
+  "lat": 49.5419979,
+  "lon": 6.2874962,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "90",
+    "name": "LuxRadar 15"
+  }
+},
+{
+  "type": "node",
+  "id": 3983811357,
+  "lat": 49.5330798,
+  "lon": 6.1799722,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "70",
+    "name": "LuxRadar 25"
+  }
+},
+{
+  "type": "node",
+  "id": 4086431643,
+  "lat": 49.5905100,
+  "lon": 6.2791040,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "70",
+    "name": "LuxRadar 13"
+  }
+},
+{
+  "type": "node",
+  "id": 4086525926,
+  "lat": 49.7144306,
+  "lon": 6.0905852,
+  "tags": {
+    "description": "speed camera",
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "90",
+    "name": "LuxRadar 12"
+  }
+},
+{
+  "type": "node",
+  "id": 4086562927,
+  "lat": 49.7525410,
+  "lon": 6.0789553,
+  "tags": {
+    "description": "speed camera",
+    "direction": "both",
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "70",
+    "name": "LuxRadar 18",
+    "source": "http://www.developpement-durable-infrastructures.public.lu/fr/grands-dossiers/radars/etudes-plans/01-overview-radar.pdf"
+  }
+},
+{
+  "type": "node",
+  "id": 4462102024,
+  "lat": 49.8237903,
+  "lon": 6.1882794,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "90",
+    "name": "LuxRadar 05"
+  }
+},
+{
+  "type": "node",
+  "id": 4571355459,
+  "lat": 49.6883837,
+  "lon": 6.2338572,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "90",
+    "name": "LuxRadar 22"
+  }
+},
+{
+  "type": "node",
+  "id": 5523207096,
+  "lat": 49.5112954,
+  "lon": 5.9679887,
+  "tags": {
+    "direction": "105",
+    "highway": "speed_camera"
+  }
+},
+{
+  "type": "node",
+  "id": 5583079290,
+  "lat": 49.7311952,
+  "lon": 6.0070465,
+  "tags": {
+    "direction": "both",
+    "highway": "speed_camera",
+    "maxspeed": "70"
+  }
+},
+{
+  "type": "node",
+  "id": 6031528377,
+  "lat": 49.7695682,
+  "lon": 6.0867023,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "90"
+  }
+},
+{
+  "type": "node",
+  "id": 6031540091,
+  "lat": 49.7506148,
+  "lon": 6.1242207,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "70"
+  }
+},
+{
+  "type": "node",
+  "id": 6031549700,
+  "lat": 49.5000560,
+  "lon": 5.9436636,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "70"
+  }
+},
+{
+  "type": "node",
+  "id": 6095365578,
+  "lat": 49.6654993,
+  "lon": 6.1629390,
+  "tags": {
+    "highway": "speed_camera",
+    "speed_camera": "average_speed"
+  }
+},
+{
+  "type": "node",
+  "id": 6357350854,
+  "lat": 49.6542487,
+  "lon": 6.1822767,
+  "tags": {
+    "highway": "speed_camera",
+    "speed_camera": "average_speed"
+  }
+},
+{
+  "type": "node",
+  "id": 6707670921,
+  "lat": 49.6619212,
+  "lon": 6.1974470,
+  "tags": {
+    "enforcement": "maxspeed",
+    "fixme:survey": "Move to exact position.",
+    "highway": "speed_camera",
+    "maxspeed": "90"
+  }
+},
+{
+  "type": "node",
+  "id": 6707670924,
+  "lat": 49.6886798,
+  "lon": 6.2345266,
+  "tags": {
+    "enforcement": "average_speed",
+    "highway": "speed_camera",
+    "maxspeed": "90"
+  }
+},
+{
+  "type": "node",
+  "id": 8536558559,
+  "lat": 49.6137913,
+  "lon": 6.1205381,
+  "tags": {
+    "highway": "speed_camera",
+    "man_made": "surveillance",
+    "note": "Combined red-light and maxspeed detection"
+  }
+},
+{
+  "type": "node",
+  "id": 8553490743,
+  "lat": 49.6616691,
+  "lon": 6.1971682,
+  "tags": {
+    "enforcement": "average_speed",
+    "fixme:survey": "Move to exact position.",
+    "highway": "speed_camera",
+    "maxspeed": "90"
+  }
+},
+{
+  "type": "node",
+  "id": 9260169723,
+  "lat": 49.4776521,
+  "lon": 6.3608544,
+  "tags": {
+    "highway": "speed_camera",
+    "maxspeed": "90"
+  }
+},
+{
+  "type": "node",
+  "id": 9260169724,
+  "lat": 49.4820767,
+  "lon": 6.3391496,
+  "tags": {
+    "highway": "speed_camera",
+    "maxspeed": "90"
+  }
+},
+{
+  "type": "node",
+  "id": 9260169725,
+  "lat": 49.4822562,
+  "lon": 6.3395779,
+  "tags": {
+    "highway": "speed_camera",
+    "maxspeed": "90"
+  }
+},
+{
+  "type": "node",
+  "id": 11069205283,
+  "lat": 49.6518762,
+  "lon": 6.1182257,
+  "tags": {
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "50"
+  }
+},
+{
+  "type": "node",
+  "id": 11681418443,
+  "lat": 49.8561909,
+  "lon": 5.9459705,
+  "tags": {
+    "direction": "both",
+    "enforcement": "maxspeed",
+    "highway": "speed_camera",
+    "maxspeed": "70"
+  }
+},
+{
+  "type": "node",
+  "id": 12961567832,
+  "lat": 49.7296055,
+  "lon": 5.9838353,
+  "tags": {
+    "highway": "speed_camera",
+    "maxspeed": "50",
+    "name": "N12 - Saeul",
+    "name:fr": "Radar",
+    "ref": "N12 - Saeul"
+  }
+}
+
+  ]
+}

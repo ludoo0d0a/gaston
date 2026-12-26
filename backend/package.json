@@ -22,12 +22,19 @@
     "ingest:dotnl": "node scripts/ingest/run.mjs --source=dotnl --local",
     "ingest:fuel-history": "node scripts/ingest/run.mjs --source=fuel-history --local",
     "ingest:open-toll-data": "node scripts/ingest/run.mjs --source=open-toll-data --local",
+    "ingest:radar-approaches-osm": "OSM_FIXTURE=1 node scripts/ingest/run.mjs --source=radar-approaches-osm --local",
+    "ingest:radar-approaches-overture": "OVERTURE_FIXTURE=1 node scripts/ingest/run.mjs --source=radar-approaches-overture --local",
+    "seed:audun": "node scripts/ingest/seed-audun-demo.mjs --local",
     "check": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test scripts/ingest/lib/*.test.mjs src/*.test.ts"
+    "test": "node --experimental-strip-types --test scripts/ingest/lib/*.test.mjs scripts/tiles/*.test.mjs src/*.test.ts",
+    "tiles": "node scripts/tiles/run.mjs --fixture --dry-run"
   },
   "devDependencies": {
     "@types/node": "^22.18.6",
     "typescript": "^5.9.2",
     "wrangler": "^4.40.0"
+  },
+  "dependencies": {
+    "jose": "^5.10.0"
   }
 }

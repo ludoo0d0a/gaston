@@ -142,6 +142,105 @@ object RadarRoadCorridorCalculator {
     const val ROAD_CORRIDOR_HALF_WIDTH_METERS = BUFFER_HALF_WIDTH_METERS
 
     /**
+     * Match half-width for alert hit-testing (slightly above draw buffer to absorb GPS noise).
+     */
+    const val MATCH_HALF_WIDTH_METERS = 40.0
+
+    /**
+     * Build corridor rings from precomputed approach centerlines (ordered toward the radar tip).
+     * Prefer this over Overpass snap when backend `/v1/radar-roads` approaches are available.
+     */
+    fun corridorRingsFromApproachPaths(
+        paths: List<List<Pair<Double, Double>>>,
+        halfWidthMeters: Double = ROAD_CORRIDOR_HALF_WIDTH_METERS,
+    ): List<List<Pair<Double, Double>>> =
+        paths.filter { it.size >= 2 }.map { bufferPath(it, halfWidthMeters) }
+
+    /**
+     * Shortest distance (m) from a point to a polyline (lat/lon pairs).
+     */
+    fun distanceMetersToPath(
+        lat: Double,
+        lon: Double,
+        path: List<Pair<Double, Double>>,
+    ): Double {
+        if (path.size < 2) return Double.POSITIVE_INFINITY
+        val kx = 111_320.0 * cos(lat * PI / 180.0)
+        val ky = 110_540.0
+        var best = Double.MAX_VALUE
+        for (i in 0 until path.size - 1) {
+            val a = path[i]
+            val b = path[i + 1]
+            val ax = (a.second - lon) * kx
+            val ay = (a.first - lat) * ky
+            val bx = (b.second - lon) * kx
+            val by = (b.first - lat) * ky
+            val dx = bx - ax
+            val dy = by - ay
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 == 0.0) 0.0 else ((-ax * dx - ay * dy) / len2).coerceIn(0.0, 1.0)
+            val d = hypot(ax + t * dx, ay + t * dy)
+            if (d < best) best = d
+        }
+        return best
+    }
+
+    /**
+     * Local heading of [path] toward its tip (last vertex), evaluated near [lat]/[lon].
+     * Null when the path is degenerate.
+     */
+    fun headingTowardTipAlongPath(
+        lat: Double,
+        lon: Double,
+        path: List<Pair<Double, Double>>,
+    ): Double? {
+        if (path.size < 2) return null
+        val kx = 111_320.0 * cos(lat * PI / 180.0)
+        val ky = 110_540.0
+        var bestI = 0
+        var best = Double.MAX_VALUE
+        for (i in 0 until path.size - 1) {
+            val a = path[i]
+            val b = path[i + 1]
+            val ax = (a.second - lon) * kx
+            val ay = (a.first - lat) * ky
+            val bx = (b.second - lon) * kx
+            val by = (b.first - lat) * ky
+            val dx = bx - ax
+            val dy = by - ay
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 == 0.0) 0.0 else ((-ax * dx - ay * dy) / len2).coerceIn(0.0, 1.0)
+            val d = hypot(ax + t * dx, ay + t * dy)
+            if (d < best) {
+                best = d
+                bestI = i
+            }
+        }
+        val a = path[bestI]
+        val b = path[bestI + 1]
+        // Path is ordered toward tip → segment a→b points toward the radar.
+        return DangerZoneEvaluator.calculateBearing(a.first, a.second, b.first, b.second)
+    }
+
+    /**
+     * True when the vehicle is on [path] (distance ≤ [halfWidthMeters]) and heading agrees
+     * with travel toward the tip (within [headingToleranceDegrees]).
+     */
+    fun matchesApproachPath(
+        lat: Double,
+        lon: Double,
+        vehBearing: Double?,
+        path: List<Pair<Double, Double>>,
+        halfWidthMeters: Double = MATCH_HALF_WIDTH_METERS,
+        headingToleranceDegrees: Double = DangerZoneEvaluator.DEFAULT_TOLERANCE_ANGLE_DEGREES,
+    ): Boolean {
+        if (distanceMetersToPath(lat, lon, path) > halfWidthMeters) return false
+        if (vehBearing == null) return false
+        val along = headingTowardTipAlongPath(lat, lon, path) ?: return false
+        return DangerZoneEvaluator.angleDifference(vehBearing, along) <= headingToleranceDegrees
+    }
+
+    /**
      * Road-following polygons (one per approach direction) for a radar [Poi]; empty when no OSM
      * road is close enough. Same geometry as [DangerZone.corridorRings].
      */

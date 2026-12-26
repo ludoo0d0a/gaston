@@ -36,6 +36,13 @@ object CacheManager {
             android.util.Log.e("CacheManager", "Error clearing Lufop cache", e)
         }
 
+        // Worker radar tiles (Room by cell+version).
+        try {
+            GlobalContext.get().getOrNull<fr.geoking.gaston.road.RadarTileRepository>()?.clearCache()
+        } catch (e: Exception) {
+            android.util.Log.e("CacheManager", "Error clearing RadarTileRepository cache", e)
+        }
+
         // TIPI / Bison Futé national DATEX dumps (dedicated filesDir/tipi/).
         try {
             val koin = GlobalContext.get()

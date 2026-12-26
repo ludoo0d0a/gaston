@@ -1,5 +1,6 @@
 import { fetchJson, fetchText } from "../lib/fetch.mjs";
 import { saveRawDump } from "../lib/cache.mjs";
+import { dedupeRadars } from "../lib/dedupe.mjs";
 
 const DATASET_API =
   "https://www.data.gouv.fr/api/1/datasets/liste-des-radars-fixes-en-france/";
@@ -7,6 +8,16 @@ const FALLBACK_CSV =
   "https://static.data.gouv.fr/resources/liste-des-radars-fixes-en-france/20251230-134204/jeu-de-donnees-liste-des-radars-fixes-en-france-12-2025.csv";
 
 export const id = "france-radars";
+
+/** Stable prop key from a data.gouv CSV header. */
+export function csvKey(header) {
+  return String(header || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "");
+}
 
 async function resolveCsvUrl() {
   try {
@@ -40,20 +51,18 @@ export async function ingest() {
     .filter(Boolean);
   if (lines.length === 0) return { table: "zones", source: id, rows: [] };
 
-  let idIdx = 0;
-  let typeIdx = 1;
-  let vmaIdx = 3;
-  let latIdx = 4;
-  let lonIdx = 5;
-  const header = lines[0].split(";").map((h) => h.trim().toLowerCase());
-  header.forEach((colName, idx) => {
-    if (colName.includes("numéro") || colName.includes("numero") || colName === "id")
-      idIdx = idx;
-    else if (colName.includes("type")) typeIdx = idx;
-    else if (colName.includes("vma") || colName.includes("vitesse")) vmaIdx = idx;
-    else if (colName.includes("lat")) latIdx = idx;
-    else if (colName.includes("long") || colName.includes("lon")) lonIdx = idx;
-  });
+  const header = lines[0].split(";").map((h) => h.trim());
+  const keys = header.map(csvKey);
+  let idIdx = keys.findIndex((k) => k === "numero" || k === "numero_de_radar" || k === "id");
+  let typeIdx = keys.findIndex((k) => k.includes("type"));
+  let vmaIdx = keys.findIndex((k) => k.includes("vma") || k.includes("vitesse"));
+  let latIdx = keys.findIndex((k) => k.includes("lat"));
+  let lonIdx = keys.findIndex((k) => k.includes("long") || k === "lon");
+  if (idIdx < 0) idIdx = 0;
+  if (typeIdx < 0) typeIdx = 1;
+  if (vmaIdx < 0) vmaIdx = 3;
+  if (latIdx < 0) latIdx = 4;
+  if (lonIdx < 0) lonIdx = 5;
 
   const now = new Date().toISOString();
   const zones = [];
@@ -77,11 +86,27 @@ export async function ingest() {
       vma: Number.isFinite(vma) ? vma : null,
       updated_at: now,
       props: {
+        country: "FR",
+        // Every CSV column except coordinates (those are lat/lon columns).
+        ...Object.fromEntries(
+          keys.map((key, idx) => [key, parts[idx] ?? ""]).filter(([key]) => {
+            return key && !key.includes("lat") && key !== "longitude" && !key.startsWith("long");
+          }),
+        ),
         type: parts[typeIdx] || "FIXE",
         aac_zone: true,
+        provenance: [
+          {
+            provider: "data.gouv",
+            source: id,
+            external_id: String(rid),
+            dataset_version: url,
+            imported_at: now,
+          },
+        ],
       },
     });
   }
 
-  return { table: "zones", source: id, rows: zones };
+  return { table: "zones", source: id, rows: dedupeRadars(zones) };
 }

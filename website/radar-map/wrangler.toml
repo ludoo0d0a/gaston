@@ -1,0 +1,10 @@
+# Cloudflare Pages — radar map (Direct Upload via wrangler).
+# Custom domain: https://gaston-radars.geoking.fr (Access-gated, same setup as analytics).
+name = "gaston-radars"
+compatibility_date = "2024-09-01"
+pages_build_output_dir = "."
+
+# Prefer in-edge calls to the API Worker (no public workers.dev hop / Access HTML).
+[[services]]
+binding = "GASTON_API"
+service = "gaston-api"

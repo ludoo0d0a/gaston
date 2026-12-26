@@ -53,6 +53,8 @@ object FeatureFlag {
         MAINTENANCE(false, Group.Feature),
         PRICE_ESTIMATION(false, Group.Feature),
         NETWORK(false, Group.Feature),
+        /** Radar danger-zone debug control screen (phone; AA optional). */
+        RADAR_DEBUG(false, Group.Feature),
 
         PHONE_MAP_GOOGLE(false, Group.PhoneMap),
         PHONE_MAP_MAPLIBRE(true, Group.PhoneMap),
@@ -198,6 +200,7 @@ object FeatureFlag {
     val MAINTENANCE: Boolean get() = resolved(Key.MAINTENANCE)
     val PRICE_ESTIMATION: Boolean get() = resolved(Key.PRICE_ESTIMATION)
     val NETWORK: Boolean get() = resolved(Key.NETWORK)
+    val RADAR_DEBUG: Boolean get() = resolved(Key.RADAR_DEBUG)
 
     val PHONE_MAP_GOOGLE: Boolean get() = resolved(Key.PHONE_MAP_GOOGLE)
     val PHONE_MAP_MAPLIBRE: Boolean get() = resolved(Key.PHONE_MAP_MAPLIBRE)

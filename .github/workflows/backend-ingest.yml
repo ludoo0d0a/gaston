@@ -1,5 +1,6 @@
 # Ingest File dumps + daily fuel history into D1.
 # Prefer one heavy source per run (D1 Free ~100k writes/day).
+# france-radars → Radars seed France; luxembourg-radars → Radars seed Luxembourg.
 
 name: Backend ingest
 
@@ -13,8 +14,6 @@ on:
         type: choice
         options:
           - fuel-history
-          - luxembourg-radars
-          - france-radars
           - belgium-nap
           - dotnl
           - gireve
@@ -23,6 +22,8 @@ on:
           - mimit
           - merged-irve
           - open-toll-data
+          - radar-approaches-osm
+          - radar-approaches-overture
       target:
         description: "D1 target"
         required: true
@@ -32,7 +33,9 @@ on:
           - remote
           - local
   schedule:
-    # Daily UTC: tiny LU radars + FR fuel history / Stooq (low writes).
+    # Daily UTC: FR fuel history / Stooq only (small fuel_* upserts, no zones/approaches scans).
+    # Never schedule radar-approaches-* here — those burn D1 reads via zone loads.
+    # LU radars: Radars seed Luxembourg only.
     - cron: "0 3 * * *"
 
 jobs:
@@ -68,14 +71,15 @@ jobs:
       - name: Ingest (manual)
         if: steps.pick.outputs.mode == 'manual'
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # Approach sources use CLOUDFLARE_RADAR_API_TOKEN.
+          # france-radars / luxembourg-radars are only in their Radars seed workflows.
+          CLOUDFLARE_API_TOKEN: ${{ contains(inputs.source, 'radar') && secrets.CLOUDFLARE_RADAR_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/ingest/run.mjs --source=${{ steps.pick.outputs.source }} ${{ steps.pick.outputs.flag }}
-      - name: Ingest schedule (LU + fuel history)
+      - name: Ingest schedule (fuel history)
         if: steps.pick.outputs.mode == 'schedule'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          node scripts/ingest/run.mjs --source=luxembourg-radars --remote
           node scripts/ingest/run.mjs --source=fuel-history --remote

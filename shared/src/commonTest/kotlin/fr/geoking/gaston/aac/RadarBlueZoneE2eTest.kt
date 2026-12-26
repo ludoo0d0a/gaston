@@ -3,7 +3,7 @@ package fr.geoking.gaston.aac
 import fr.geoking.gaston.FeatureFlag
 import fr.geoking.gaston.api.overpass.OverpassClient
 import fr.geoking.gaston.api.radars.FranceRadarsClient
-import fr.geoking.gaston.road.RoadGeometryRepository
+import fr.geoking.gaston.road.RoadGeometrySource
 import fr.geoking.gaston.road.RoadPolyline
 import fr.geoking.gaston.shared.network.RateLimitTracker
 import io.ktor.client.HttpClient
@@ -13,7 +13,6 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -24,8 +23,10 @@ import kotlin.test.assertTrue
 import kotlin.time.TimeSource
 
 /**
- * End-to-end style checks of the radar → Overpass → blue corridor pipeline, with the network
- * replaced by a single [MockEngine] that serves both the radar CSV and the Overpass responses.
+ * End-to-end style checks of the radar → precomputed approach → blue corridor pipeline.
+ *
+ * Corridors come from tile / `/v1/radar-roads` approaches (`toward_radar`), not from
+ * client-side Overpass "follow all connected ways" walks.
  *
  * Scenario: a fixed radar (130 km/h) sits on a north–south motorway at 48.8500 / 2.3500.
  */
@@ -41,21 +42,66 @@ class RadarBlueZoneE2eTest {
 
     /** Motorway running south → north through the radar, 48.8300 → 48.8700 (~4.4 km). */
     private val motorwayLatitudes = (0..8).map { 48.8300 + it * 0.0050 }
-    private val overpassRoadBody: String = buildString {
-        append("""{"elements":[{"type":"way","id":101,"tags":{"highway":"motorway","name":"A1"},"geometry":[""")
-        append(motorwayLatitudes.joinToString(",") { """{"lat":$it,"lon":2.35}""" })
-        append("]}]}")
+
+    private fun approachPolylines(radarId: String = "fr_radar_12014"): List<RoadPolyline> {
+        val south = motorwayLatitudes.filter { it <= 48.8500 }.map { it to 2.35 }
+        val north = motorwayLatitudes.filter { it >= 48.8500 }.reversed().map { it to 2.35 }
+        return listOf(
+            RoadPolyline(
+                id = 101L,
+                highwayType = "motorway",
+                name = "A1",
+                points = south,
+                direction = "toward_radar",
+                radarId = radarId,
+                approachBearingDeg = 0.0,
+            ),
+            RoadPolyline(
+                id = 102L,
+                highwayType = "motorway",
+                name = "A1",
+                points = north,
+                direction = "toward_radar",
+                radarId = radarId,
+                approachBearingDeg = 180.0,
+            ),
+        )
     }
 
-    /** Counts every request by host and lets a test script the Overpass answers. */
+    private inner class FakeRoadSource(
+        private val roads: () -> List<RoadPolyline> = { approachPolylines() },
+    ) : RoadGeometrySource {
+        var fetchCalls = 0
+        override suspend fun fetchRoadsNear(
+            latitude: Double,
+            longitude: Double,
+            radiusKm: Double,
+        ): List<RoadPolyline> {
+            fetchCalls++
+            return roads()
+        }
+
+        override suspend fun fetchRoadsAround(
+            latitude: Double,
+            longitude: Double,
+            radiusMeters: Double,
+            roadClass: RoadNetworkClass,
+        ): List<RoadPolyline> {
+            fetchCalls++
+            return roads()
+        }
+
+        override suspend fun clearCache() = Unit
+    }
+
+    /** Counts radar CSV + optional Overpass (spacing tests only). */
     private inner class FakeNetwork(
         private val csv: String = radarCsv,
+        private val roads: () -> List<RoadPolyline> = { approachPolylines() },
     ) {
         var overpassCalls = 0
         var radarCalls = 0
-        var overpassResponse: (Int) -> Pair<HttpStatusCode, Map<String, String>> = {
-            HttpStatusCode.OK to emptyMap()
-        }
+        val roadSource = FakeRoadSource(roads)
 
         val engine = MockEngine { request ->
             if (request.url.host == radarHost) {
@@ -63,29 +109,20 @@ class RadarBlueZoneE2eTest {
                 respond(csv, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/csv"))
             } else {
                 overpassCalls++
-                val (status, extraHeaders) = overpassResponse(overpassCalls)
-                val body = if (status == HttpStatusCode.OK) overpassRoadBody else "rate limited"
-                val responseHeaders = io.ktor.http.Headers.build {
-                    append(HttpHeaders.ContentType, ContentType.Application.Json.toString())
-                    extraHeaders.forEach { (k, v) -> append(k, v) }
-                }
-                respond(body, status, responseHeaders)
+                respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }
 
-        // Single mirror: mirror rotation is covered by OverpassClientTest; this harness
-        // exercises corridor / synthetic fallback when that one host is rate-limited.
-        private val overpassUrl = "https://$overpassHost/api/interpreter"
         val overpass = OverpassClient(
             HttpClient(engine),
-            baseUrl = overpassUrl,
-            interpreterUrls = listOf(overpassUrl),
+            baseUrl = "https://$overpassHost/api/interpreter",
+            interpreterUrls = listOf("https://$overpassHost/api/interpreter"),
             minIntervalMs = 0L,
         )
         val radars = FranceRadarsClient(HttpClient(engine), csvUrl = "https://$radarHost/radars.csv")
         val repository = DangerZoneRepository(
             franceRadarsClient = radars,
-            roadGeometryRepository = RoadGeometryRepository(overpass),
+            roadGeometryRepository = roadSource,
         )
     }
 
@@ -107,42 +144,43 @@ class RadarBlueZoneE2eTest {
         rings.any { DangerZoneTriangle.pointInRing(lat, lon, it) }
 
     @Test
-    fun radarZone_getsBlueCorridorAlongTheRoad_onBothSidesWhenDirectionUnknown() = runBlocking {
+    fun radarZone_getsBlueCorridorAlongTheRoad_fromPrecomputedApproaches() = runBlocking {
         val net = FakeNetwork()
 
         val rings = net.repository.roadCorridorRingsNear(48.8500, 2.3500, radiusKm = 8.0)
 
         assertTrue(rings.isNotEmpty(), "a blue corridor must be produced for the radar")
-        assertTrue(rings.none { it.synthetic }, "OSM road corridor must not be marked synthetic")
-        // ~300 m south and ~300 m north of the radar, on the motorway centreline.
+        assertTrue(rings.none { it.synthetic }, "approach corridors must not be marked synthetic")
         assertTrue(blue(rings, 48.8473, 2.3500), "corridor should cover the road south of the radar")
         assertTrue(blue(rings, 48.8527, 2.3500), "corridor should cover the road north of the radar")
-        // ~150 m east: off the road, outside the ~35 m half-width buffer.
         assertFalse(blue(rings, 48.8500, 2.3520), "corridor must not spill far off the road")
-        assertEquals(1, net.overpassCalls, "one road query per road-class batch")
+        assertEquals(1, net.roadSource.fetchCalls, "one road query per road-class batch")
+        assertEquals(0, net.overpassCalls, "corridor enrichment must not hit Overpass")
         assertEquals(1, net.radarCalls, "radar CSV fetched once")
     }
 
     @Test
-    fun twoRadarsSameClass_shareOneOverpassRoadFetch() = runBlocking {
-        // Second radar ~1.1 km north on the same motorway (same RoadNetworkClass).
+    fun twoRadarsSameClass_shareOneApproachFetch() = runBlocking {
         val net = FakeNetwork(
             csv = """
                 Numéro de radar;Type de radar;Date de mise en service;VMA ;Latitude; Longitude
                 12014;FIXE;01/01/2012 00:00;130;+48.8500;+2.3500
                 12015;FIXE;01/01/2012 00:00;130;+48.8600;+2.3500
             """.trimIndent(),
+            roads = {
+                approachPolylines("fr_radar_12014") + approachPolylines("fr_radar_12015").map {
+                    it.copy(id = it.id + 1000)
+                }
+            },
         )
 
         val rings = net.repository.roadCorridorRingsNear(48.8500, 2.3500, radiusKm = 8.0)
         assertTrue(rings.isNotEmpty())
-        assertEquals(1, net.overpassCalls, "same class → one Overpass road fetch for both radars")
+        assertEquals(1, net.roadSource.fetchCalls, "same class → one approach fetch for both radars")
     }
 
     @Test
     fun corridor_isUpstreamOnly_whenCameraMonitorsNorthbound() {
-        // Camera facing north (bearing 0): vehicles approach from the south, so the blue zone
-        // must lie upstream (south) and not downstream (north).
         val road = RoadPolyline(
             id = 101L,
             highwayType = "motorway",
@@ -163,14 +201,14 @@ class RadarBlueZoneE2eTest {
     }
 
     @Test
-    fun repeatedMapRefresh_doesNotRequeryOverpass_forAZoneAlreadyEnriched() = runBlocking {
+    fun repeatedMapRefresh_doesNotRefetchApproaches_forAZoneAlreadyEnriched() = runBlocking {
         val net = FakeNetwork()
 
         net.repository.roadCorridorRingsNear(48.8500, 2.3500)
         net.repository.roadCorridorRingsNear(48.8500, 2.3500)
         net.repository.roadCorridorRingsNear(48.8502, 2.3501)
 
-        assertEquals(1, net.overpassCalls, "enriched zones must not trigger new Overpass calls")
+        assertEquals(1, net.roadSource.fetchCalls, "enriched zones must not trigger new approach fetches")
     }
 
     @Test
@@ -178,46 +216,51 @@ class RadarBlueZoneE2eTest {
         val net = FakeNetwork()
         val first = net.repository.roadCorridorRingsNear(48.8500, 2.3500)
         assertTrue(first.isNotEmpty())
-        assertEquals(1, net.overpassCalls)
+        assertEquals(1, net.roadSource.fetchCalls)
 
         val result = net.repository.recalculateCorridorNear(48.8500, 2.3500)
         assertTrue(result.matched)
         assertTrue(result.ringCount > 0)
         assertFalse(result.synthetic)
-        assertEquals(2, net.overpassCalls, "recalculate must hit Overpass again after cache clear")
+        assertEquals(2, net.roadSource.fetchCalls, "recalculate must fetch approaches again after cache clear")
 
         val again = net.repository.roadCorridorRingsNear(48.8500, 2.3500)
         assertTrue(blue(again, 48.8473, 2.3500))
     }
 
     @Test
-    fun http429_opensCooldown_noRetryDuringCooldown_thenRecovers() = runBlocking {
+    fun emptyApproaches_yieldNoCorridor_withoutLocalCompute() = runBlocking {
+        val net = FakeNetwork(roads = { emptyList() })
+
+        val rings = net.repository.roadCorridorRingsNear(48.8500, 2.3500)
+        assertTrue(rings.isEmpty(), "no backend approaches → no corridor (no synthetic / Overpass)")
+        assertEquals(0, net.overpassCalls)
+    }
+
+    @Test
+    fun rawOverpassNeighbourhoodRoads_doNotBecomeCorridorWithoutTowardRadar() = runBlocking {
+        val neighbourhood = listOf(
+            RoadPolyline(1L, "residential", "Rue A", listOf(48.849 to 2.349, 48.851 to 2.349)),
+            RoadPolyline(2L, "residential", "Rue B", listOf(48.849 to 2.351, 48.851 to 2.351)),
+            RoadPolyline(3L, "tertiary", "D953", listOf(48.848 to 2.350, 48.852 to 2.350)),
+            RoadPolyline(4L, "service", "Parking", listOf(48.850 to 2.348, 48.850 to 2.352)),
+        )
+        val net = FakeNetwork(roads = { neighbourhood })
+
+        val rings = net.repository.roadCorridorRingsNear(48.8500, 2.3500, radiusKm = 8.0)
+        assertTrue(rings.isEmpty(), "no toward_radar → no corridor (API-only policy)")
+        assertEquals(0, net.overpassCalls)
+    }
+
+    @Test
+    fun radarOff_returnsNoZonesAndDoesNotFetchApproaches() = runBlocking {
+        FeatureFlag.setOverride(FeatureFlag.Key.RADAR, false)
         val net = FakeNetwork()
-        net.overpassResponse = { call ->
-            if (call == 1) HttpStatusCode.TooManyRequests to mapOf(HttpHeaders.RetryAfter to "2")
-            else HttpStatusCode.OK to emptyMap()
-        }
 
-        // 1st call: Overpass answers 429 → synthetic violet ribbon still published for the map.
-        val first = net.repository.roadCorridorRingsNear(48.8500, 2.3500)
-        assertTrue(first.isNotEmpty(), "synthetic corridor must show while Overpass is down")
-        assertTrue(first.all { it.synthetic }, "429 fallback must be marked synthetic")
-        assertEquals(1, net.overpassCalls)
-        assertTrue(RateLimitTracker.isRateLimited(overpassHost), "host must be in cooldown")
-
-        // 2nd call during cooldown: Overpass is NOT contacted again (RateLimitTracker short-circuit).
-        val second = net.repository.roadCorridorRingsNear(48.8500, 2.3500)
-        assertTrue(second.isNotEmpty())
-        assertTrue(second.all { it.synthetic })
-        assertEquals(1, net.overpassCalls, "no Overpass request while cooling down")
-
-        // After cooldown the zone is upgraded once to the real OSM road corridor.
-        delay(2_100)
-        val third = net.repository.roadCorridorRingsNear(48.8500, 2.3500)
-        assertEquals(2, net.overpassCalls, "exactly one retry after the cooldown expires")
-        assertTrue(third.none { it.synthetic }, "upgraded corridor must be OSM (not synthetic)")
-        assertTrue(blue(third, 48.8473, 2.3500), "corridor follows the road once Overpass answers again")
-        assertFalse(blue(third, 48.8500, 2.3520), "upgraded corridor must not spill far off the road")
+        val rings = net.repository.roadCorridorRingsNear(48.8500, 2.3500)
+        assertTrue(rings.isEmpty())
+        assertEquals(0, net.roadSource.fetchCalls)
+        assertEquals(0, net.radarCalls)
     }
 
     @Test

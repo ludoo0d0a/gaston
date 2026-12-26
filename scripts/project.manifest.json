@@ -32,7 +32,9 @@
     "website": {
       "home": "https://gaston.geoking.fr",
       "policy": "https://gaston.geoking.fr/privacy.html",
-      "terms": "https://gaston.geoking.fr/terms.html"
+      "terms": "https://gaston.geoking.fr/terms.html",
+      "radarMap": "https://gaston-radars.geoking.fr",
+      "radarMapPagesProject": "gaston-radars"
     },
     "store": {
       "listing": "https://play.google.com/store/apps/details?id=fr.geoking.gaston"

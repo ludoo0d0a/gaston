@@ -1,0 +1,39 @@
+{
+  "source": "OSM API map extract + data.gouv Liste des radars fixes en France (2025-12)",
+  "commune": "Audun-le-Tiche (57390, Moselle)",
+  "radars": [
+    {
+      "id": "fr_radar_51515",
+      "csv_id": "51515",
+      "role": "entrance",
+      "label": "Entrée d'Audun-le-Tiche (D16 Route d'Aumetz), VMA 70",
+      "lat": 49.457781,
+      "lon": 5.961199,
+      "vma": 70,
+      "type": "ETT",
+      "bidirectional": false,
+      "expected_min_distance_m": 400,
+      "expected_max_distance_m": 2500,
+      "expected_min_approaches": 1,
+      "road_ref": "D 16"
+    },
+    {
+      "id": "fr_radar_51514",
+      "csv_id": "51514",
+      "role": "a30_curve_bidi",
+      "label": "Entre Audun-le-Tiche et l'A30, D16 en courbe, double sens",
+      "lat": 49.44235,
+      "lon": 5.949428,
+      "vma": 70,
+      "type": "ETT",
+      "bidirectional": true,
+      "expected_approaches": 2,
+      "expected_min_distance_m": 400,
+      "expected_max_distance_m": 2500,
+      "expected_min_path_chord_ratio": 1.005,
+      "expected_min_vertices": 4,
+      "expected_bearing_delta_min_deg": 120,
+      "road_ref": "D 16"
+    }
+  ]
+}

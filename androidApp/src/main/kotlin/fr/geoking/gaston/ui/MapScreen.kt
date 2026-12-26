@@ -234,9 +234,12 @@ fun MapScreen(
     }
 
     val cameraTarget = cameraPositionState.position.target
-    // Blue road-following radar corridors (shared store, same geometry as AA / MapLibre / Mapsforge).
-    LaunchedEffect(cameraTarget.latitude, cameraTarget.longitude) {
-        fr.geoking.gaston.radar.RadarCorridorStore.request(cameraTarget.latitude, cameraTarget.longitude)
+    // Corridor polygons: RADAR_DEBUG only (never on normal Carte). Detection is independent.
+    val drawCorridors = fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnMap()
+    LaunchedEffect(cameraTarget.latitude, cameraTarget.longitude, drawCorridors) {
+        if (drawCorridors) {
+            fr.geoking.gaston.radar.RadarCorridorStore.request(cameraTarget.latitude, cameraTarget.longitude)
+        }
     }
     val corridorRings by fr.geoking.gaston.radar.RadarCorridorStore.rings.collectAsState()
     val effectiveProviders = remember(settings, cameraTarget.latitude, cameraTarget.longitude) {
@@ -630,9 +633,8 @@ fun MapScreen(
 
                         val poisToShow = filteredPois
 
-                        // Road-following corridors in front of radars (blue OSM / violet synthetic).
-                        // Only when the radar amenity layer is on — same gate as radar pins.
-                        if (settings.isRadarMapLayerOn()) {
+                        // Road-following corridors: RADAR_DEBUG + radar layer only (not normal Carte).
+                        if (drawCorridors && settings.isRadarMapLayerOn()) {
                             corridorRings.forEach { overlay ->
                                 if (overlay.points.size < 4) return@forEach
                                 val fill = fr.geoking.gaston.radar.RadarCorridorStyle.fillArgb(overlay.synthetic)

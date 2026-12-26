@@ -1,0 +1,44 @@
+# Read-only D1 audit: GraphQL daily totals + wrangler d1 insights (no ingest).
+name: D1 insights audit
+
+on:
+  workflow_dispatch:
+    inputs:
+      time_period:
+        description: "Insights window (wrangler --time-period)"
+        required: true
+        default: "1d"
+        type: string
+      limit:
+        description: "Top N queries by rowsRead"
+        required: true
+        default: "25"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Run D1 insights audit
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_RADAR_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node scripts/ingest/lib/d1InsightsAudit.mjs \
+            --time-period=${{ inputs.time_period }} \
+            --limit=${{ inputs.limit }} | tee "$GITHUB_STEP_SUMMARY"

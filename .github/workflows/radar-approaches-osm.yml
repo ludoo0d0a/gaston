@@ -1,0 +1,346 @@
+# Extract upstream road approaches from OSM (Geofabrik regional PBF) → D1 + R2.
+# Default region: Lorraine. Full France = matrix of métropole + overseas Geofabrik régions (not the
+# ~5.1 GB national PBF). Each job: download region → osmium tags-filter → bbox
+# extract around radars → match → upsert D1 (batched, per-radar replace).
+
+name: Radar approaches (OSM)
+
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: "Geofabrik région, luxembourg, or france (all FR régions)"
+        required: true
+        default: "lorraine"
+        type: choice
+        options:
+          - france
+          - lorraine
+          - alsace
+          - aquitaine
+          - auvergne
+          - basse-normandie
+          - bourgogne
+          - bretagne
+          - centre
+          - champagne-ardenne
+          - corse
+          - franche-comte
+          - guadeloupe
+          - guyane
+          - haute-normandie
+          - ile-de-france
+          - languedoc-roussillon
+          - limousin
+          - martinique
+          - midi-pyrenees
+          - nord-pas-de-calais
+          - pays-de-la-loire
+          - picardie
+          - poitou-charentes
+          - provence-alpes-cote-d-azur
+          - reunion
+          - rhone-alpes
+          - luxembourg
+      target:
+        description: "D1 target"
+        required: true
+        default: "remote"
+        type: choice
+        options:
+          - remote
+          - local
+      fixture:
+        description: "Use embedded OSM XML fixture (no PBF download)"
+        required: false
+        default: false
+        type: boolean
+      limit:
+        description: "Optional radar cap (empty = all in region)"
+        required: false
+        default: ""
+        type: string
+      radar_ids:
+        description: "Optional comma-separated radar ids (single-radar recompute)"
+        required: false
+        default: ""
+        type: string
+  # workflow_dispatch only works once this file is on the default branch.
+  # Until then, touch these trigger paths on the PR branch.
+  push:
+    branches: [cursor/radar-road-geometry-api-7005]
+    paths:
+      - ".github/triggers/run-france-approaches"
+      - ".github/triggers/run-luxembourg-approaches"
+      - ".github/triggers/run-approaches-regions"
+  schedule:
+    # Weekly Sunday 04:00 UTC — Lorraine only (low write + bbox-filtered reads).
+    # Coverage is skipped on schedule to avoid JOIN scans that burned Free D1 reads.
+    - cron: "0 4 * * 0"
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      regions: ${{ steps.set.outputs.regions }}
+      target: ${{ steps.set.outputs.target }}
+      fixture: ${{ steps.set.outputs.fixture }}
+      limit: ${{ steps.set.outputs.limit }}
+      radar_ids: ${{ steps.set.outputs.radar_ids }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: set
+        run: |
+          FRANCE='["alsace","aquitaine","auvergne","basse-normandie","bourgogne","bretagne","centre","champagne-ardenne","corse","franche-comte","guadeloupe","guyane","haute-normandie","ile-de-france","languedoc-roussillon","limousin","lorraine","martinique","midi-pyrenees","nord-pas-de-calais","pays-de-la-loire","picardie","poitou-charentes","provence-alpes-cote-d-azur","reunion","rhone-alpes"]'
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            echo 'regions=["lorraine"]' >> "$GITHUB_OUTPUT"
+            echo "target=remote" >> "$GITHUB_OUTPUT"
+            echo "fixture=false" >> "$GITHUB_OUTPUT"
+            echo "limit=" >> "$GITHUB_OUTPUT"
+            echo "radar_ids=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${{ github.event_name }}" = "push" ]; then
+            # Which trigger file(s) changed? (needs checkout above)
+            if git rev-parse HEAD^ >/dev/null 2>&1; then
+              CHANGED=$(git diff --name-only HEAD^ HEAD || true)
+            else
+              CHANGED=$(git show --name-only --pretty='' HEAD || true)
+            fi
+            echo "changed_files=${CHANGED}" >> "$GITHUB_STEP_SUMMARY"
+            REGIONS_JSON=""
+            if echo "$CHANGED" | grep -q 'run-approaches-regions'; then
+              # One region key per line (comments/# and blanks ignored)
+              REGIONS_JSON=$(python3 -c "from pathlib import Path; import json; keys=[ln.split('#',1)[0].strip() for ln in Path('.github/triggers/run-approaches-regions').read_text().splitlines() if ln.split('#',1)[0].strip()]; print(json.dumps(keys))")
+            fi
+            if echo "$CHANGED" | grep -q 'run-france-approaches'; then
+              if [ -n "$REGIONS_JSON" ]; then
+                REGIONS_JSON=$(python3 -c "import json,sys; a=json.loads(sys.argv[1]); b=json.loads(sys.argv[2]); print(json.dumps(list(dict.fromkeys(a+b))))" "$REGIONS_JSON" "$FRANCE")
+              else
+                REGIONS_JSON="$FRANCE"
+              fi
+            fi
+            if echo "$CHANGED" | grep -q 'run-luxembourg-approaches'; then
+              if [ -n "$REGIONS_JSON" ]; then
+                # Merge LU into the list
+                REGIONS_JSON=$(python3 -c "import json,sys; a=json.loads(sys.argv[1]); a.append('luxembourg'); print(json.dumps(list(dict.fromkeys(a))))" "$REGIONS_JSON")
+              else
+                REGIONS_JSON='["luxembourg"]'
+              fi
+            fi
+            if [ -z "$REGIONS_JSON" ]; then
+              # Never default to the full FR matrix — that burned Free D1 reads/writes.
+              # Require an explicit trigger file (run-france-approaches / run-approaches-regions / LU).
+              echo "::error::No region trigger file matched — refusing full-France default"
+              echo 'regions=[]' >> "$GITHUB_OUTPUT"
+              echo "target=remote" >> "$GITHUB_OUTPUT"
+              echo "fixture=false" >> "$GITHUB_OUTPUT"
+              echo "limit=" >> "$GITHUB_OUTPUT"
+              echo "radar_ids=" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+            echo "regions=${REGIONS_JSON}" >> "$GITHUB_OUTPUT"
+            echo "target=remote" >> "$GITHUB_OUTPUT"
+            echo "fixture=false" >> "$GITHUB_OUTPUT"
+            echo "limit=" >> "$GITHUB_OUTPUT"
+            echo "radar_ids=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          REGION="${{ inputs.region }}"
+          if [ "$REGION" = "france" ]; then
+            # Keep in sync with FRANCE_REGION_KEYS in loadRadars.mjs
+            echo "regions=${FRANCE}" >> "$GITHUB_OUTPUT"
+          else
+            echo "regions=[\"${REGION}\"]" >> "$GITHUB_OUTPUT"
+          fi
+          echo "target=${{ inputs.target }}" >> "$GITHUB_OUTPUT"
+          echo "fixture=${{ inputs.fixture }}" >> "$GITHUB_OUTPUT"
+          echo "limit=${{ inputs.limit }}" >> "$GITHUB_OUTPUT"
+          echo "radar_ids=${{ inputs.radar_ids }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install Node deps
+        working-directory: backend
+        run: npm ci
+      - name: Preflight D1 Free quota (abort if exhausted)
+        if: ${{ steps.set.outputs.target == 'remote' }}
+        working-directory: backend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=400000 --min-writes-remaining=5000 --allow-missing
+      - name: Apply D1 migrations (once per run)
+        working-directory: backend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ "${{ steps.set.outputs.target }}" = "remote" ]; then
+            npx wrangler d1 migrations apply gaston-pois --remote
+          else
+            npx wrangler d1 migrations apply gaston-pois --local
+          fi
+
+  ingest-osm:
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        region: ${{ fromJson(needs.plan.outputs.regions) }}
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install Node deps
+        run: npm ci
+      - name: Install osmium-tool
+        if: ${{ needs.plan.outputs.fixture != 'true' }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osmium-tool
+          osmium --version
+      - name: Preflight D1 Free quota (abort if exhausted)
+        if: ${{ needs.plan.outputs.target == 'remote' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=400000 --min-writes-remaining=5000 --allow-missing
+      - name: Ingest OSM approaches (${{ matrix.region }})
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RADAR_REGION: ${{ matrix.region }}
+          RADAR_LIMIT: ${{ needs.plan.outputs.limit }}
+          RADAR_IDS: ${{ needs.plan.outputs.radar_ids }}
+          OSM_FIXTURE: ${{ needs.plan.outputs.fixture == 'true' && '1' || '0' }}
+        run: |
+          FLAG=--remote
+          if [ "${{ needs.plan.outputs.target }}" = "local" ]; then
+            FLAG=--local
+          fi
+          node scripts/ingest/run.mjs --source=radar-approaches-osm $FLAG
+      - name: Upload NDJSON artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: radar-approaches-osm-${{ matrix.region }}
+          path: backend/.cache/dumps/radar-approaches-osm/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  coverage:
+    needs: [plan, ingest-osm]
+    # Skip on cron — coverage COUNTs still scan approach/zone indexes.
+    # Also require D1 headroom so we never run this after a heavy matrix day.
+    if: ${{ always() && github.event_name != 'schedule' && needs.plan.outputs.target == 'remote' && needs.plan.outputs.fixture != 'true' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install Node deps
+        run: npm ci
+      - name: Preflight D1 Free quota (skip coverage if low)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=200000 --min-writes-remaining=2000
+      - name: Report FR/LU approach coverage (remote D1)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          # Index-friendly counts only (prefix on radar_id / source). Avoid JOINs + NOT EXISTS.
+          COV_JSON=$(npx wrangler d1 execute gaston-pois --remote --json --command "
+            SELECT
+              (SELECT COUNT(*) FROM zones WHERE source = 'france-radars') AS fr_total,
+              (SELECT COUNT(DISTINCT radar_id) FROM radar_approaches WHERE provider = 'osm' AND radar_id LIKE 'fr_radar_%') AS fr_with,
+              (SELECT COUNT(*) FROM radar_approaches WHERE provider = 'osm' AND radar_id LIKE 'fr_radar_%') AS fr_legs,
+              (SELECT COUNT(*) FROM (SELECT radar_id FROM radar_approaches WHERE provider = 'osm' AND radar_id LIKE 'fr_radar_%' GROUP BY radar_id HAVING COUNT(*) = 1)) AS fr_single,
+              (SELECT COUNT(*) FROM (SELECT radar_id FROM radar_approaches WHERE provider = 'osm' AND radar_id LIKE 'fr_radar_%' GROUP BY radar_id HAVING COUNT(*) >= 2)) AS fr_dual,
+              (SELECT COUNT(*) FROM zones WHERE source = 'france-radars' AND NOT (lat BETWEEN 41.2 AND 51.2 AND lon BETWEEN -5.5 AND 9.8)) AS fr_overseas_total,
+              (SELECT COUNT(*) FROM zones WHERE source IN ('luxembourg-radars','osm') OR id LIKE 'osm_node_%' OR id LIKE 'lu_radar_%') AS lu_total,
+              (SELECT COUNT(DISTINCT radar_id) FROM radar_approaches WHERE provider = 'osm' AND (radar_id LIKE 'lu_radar_%' OR radar_id LIKE 'osm_node_%')) AS lu_with,
+              (SELECT COUNT(*) FROM radar_approaches WHERE provider = 'osm' AND (radar_id LIKE 'lu_radar_%' OR radar_id LIKE 'osm_node_%')) AS lu_legs,
+              (SELECT COUNT(*) FROM (SELECT radar_id FROM radar_approaches WHERE provider = 'osm' AND (radar_id LIKE 'lu_radar_%' OR radar_id LIKE 'osm_node_%') GROUP BY radar_id HAVING COUNT(*) = 1)) AS lu_single,
+              (SELECT COUNT(*) FROM (SELECT radar_id FROM radar_approaches WHERE provider = 'osm' AND (radar_id LIKE 'lu_radar_%' OR radar_id LIKE 'osm_node_%') GROUP BY radar_id HAVING COUNT(*) >= 2)) AS lu_dual,
+              (SELECT COUNT(*) FROM zones WHERE id LIKE 'osm_node_%' AND source = 'osm') AS lu_osm_orphans,
+              (SELECT COUNT(*) FROM radar_overrides WHERE radar_id = 'fr_radar_51514' AND bidirectional = 1) AS ov_51514
+          ")
+          eval "$(node -e '
+            const j=JSON.parse(process.argv[1]);
+            const r=j[0]?.results?.[0]||j.results?.[0]||{};
+            const n=(k)=>Number(r[k]??0);
+            const frTotal=n("fr_total"), frWith=n("fr_with");
+            const frOvTotal=n("fr_overseas_total");
+            const frNo=Math.max(0, frTotal-frWith);
+            // Overseas-with needs a JOIN; approximate missing overseas as min(overseas, fr_no).
+            const frNoOv=Math.min(frOvTotal, frNo);
+            const luTotal=n("lu_total"), luWith=n("lu_with");
+            const lines={
+              FR_TOTAL:frTotal, FR_WITH:frWith, FR_LEGS:n("fr_legs"),
+              FR_SINGLE:n("fr_single"), FR_DUAL:n("fr_dual"), FR_NO:frNo,
+              FR_NO_OVERSEAS:frNoOv, FR_NO_METRO:Math.max(0,frNo-frNoOv),
+              LU_TOTAL:luTotal, LU_WITH:luWith, LU_LEGS:n("lu_legs"),
+              LU_SINGLE:n("lu_single"), LU_DUAL:n("lu_dual"),
+              LU_NO:Math.max(0,luTotal-luWith),
+              LU_OSM_ORPHANS:n("lu_osm_orphans"), OV_51514:n("ov_51514"),
+            };
+            for (const [k,v] of Object.entries(lines)) console.log(k+"="+v);
+          ' "$COV_JSON")"
+          echo "france_radars_total=${FR_TOTAL}"
+          echo "france_radars_with_osm_approaches=${FR_WITH}"
+          echo "france_osm_approach_rows=${FR_LEGS}"
+          echo "france_single_sens=${FR_SINGLE}"
+          echo "france_double_sens=${FR_DUAL}"
+          echo "france_without_approaches=${FR_NO}"
+          echo "france_without_approaches_overseas=${FR_NO_OVERSEAS}"
+          echo "france_without_approaches_metro=${FR_NO_METRO}"
+          echo "luxembourg_radars_total=${LU_TOTAL}"
+          echo "luxembourg_radars_with_osm_approaches=${LU_WITH}"
+          echo "luxembourg_osm_approach_rows=${LU_LEGS}"
+          echo "luxembourg_single_sens=${LU_SINGLE}"
+          echo "luxembourg_double_sens=${LU_DUAL}"
+          echo "luxembourg_without_approaches=${LU_NO}"
+          echo "luxembourg_osm_source_orphans=${LU_OSM_ORPHANS}"
+          echo "override_51514_bidirectional=${OV_51514}"
+          {
+            echo "### OSM approach coverage"
+            echo ""
+            echo "| Country | Radars | With approaches | Legs | Single sens | Double sens | Coverage |"
+            echo "|---------|--------|-----------------|------|-------------|-------------|----------|"
+            FR_PCT="n/a"; [ "${FR_TOTAL}" != "0" ] && FR_PCT=$(node -e "console.log((100*${FR_WITH}/${FR_TOTAL}).toFixed(1)+'%')")
+            LU_PCT="n/a"; [ "${LU_TOTAL}" != "0" ] && LU_PCT=$(node -e "console.log((100*${LU_WITH}/${LU_TOTAL}).toFixed(1)+'%')")
+            echo "| France | ${FR_TOTAL} | ${FR_WITH} | ${FR_LEGS} | ${FR_SINGLE} | ${FR_DUAL} | ${FR_PCT} |"
+            echo "| Luxembourg | ${LU_TOTAL} | ${LU_WITH} | ${LU_LEGS} | ${LU_SINGLE} | ${LU_DUAL} | ${LU_PCT} |"
+            echo ""
+            echo "### Without approaches"
+            echo ""
+            echo "- France missing: **${FR_NO}** (overseas / hors Geofabrik métropole: **${FR_NO_OVERSEAS}**, métropole snap/autre: **${FR_NO_METRO}**)"
+            echo "- Luxembourg missing: **${LU_NO}** (stale \`source=osm\` orphans: **${LU_OSM_ORPHANS}**)"
+            echo "- Override \`fr_radar_51514\` bidirectional: **${OV_51514}**"
+            echo ""
+            echo "Regions in this run: \`${{ needs.plan.outputs.regions }}\`"
+            echo ""
+            echo "Stitch policy: A2+C1 unnamed class+turn / B1 name stop / C1+C3 ambiguous+prefer non-link / D1 no roundabout / E1 carriageway / F3+F1 direction else single leg / G2 enforcement from/to. SNAP_M=120. Manual overrides take precedence."
+          } >> "$GITHUB_STEP_SUMMARY"

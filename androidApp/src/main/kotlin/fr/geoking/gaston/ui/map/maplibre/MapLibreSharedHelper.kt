@@ -371,8 +371,9 @@ object MapLibreSharedHelper {
     }
 
     /**
-     * Draws road vector polylines (from OSM road geometry) as a cyan line layer on the map surface.
-     * Pass an empty list to clear. Placed below POI symbol layer.
+     * Draws road vector polylines as a cyan line layer. Pass an empty list to clear.
+     * Normal Carte must pass empty — the Overpass neighbourhood web is never shown
+     * ([fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawRoadVectorLayer]).
      */
     fun syncRoadVectorLayer(map: MapLibreMap, polylines: List<fr.geoking.gaston.road.RoadPolyline>) {
         map.getStyle { style ->

@@ -1312,11 +1312,13 @@ class CarMapsforgeRenderer(
         val radarMapLayerOn = runCatching {
             GlobalContext.get().get<SettingsManager>().settings.value.isRadarMapLayerOn()
         }.getOrDefault(false)
+        val drawCorridors =
+            fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnMap() && radarMapLayerOn
 
         AutoMapOverlayHelper.drawRadarRoadCorridors(
             canvas = canvas,
             density = density,
-            rings = if (radarMapLayerOn) {
+            rings = if (drawCorridors) {
                 fr.geoking.gaston.radar.RadarCorridorStore.rings.value
             } else {
                 emptyList()

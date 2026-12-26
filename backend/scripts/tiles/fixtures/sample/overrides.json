@@ -1,0 +1,11 @@
+[
+  {
+    "radar_id": "fr_radar_51514",
+    "bidirectional": true,
+    "direction": "NW",
+    "disabled": false,
+    "author": "fixture",
+    "note": "demo override",
+    "updated_at": "2026-12-26T00:00:00.000Z"
+  }
+]

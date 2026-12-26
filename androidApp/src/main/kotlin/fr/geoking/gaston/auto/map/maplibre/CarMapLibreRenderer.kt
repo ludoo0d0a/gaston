@@ -217,7 +217,18 @@ class CarMapLibreRenderer(
     }
 
     private fun fetchOverpassRoads() {
-        fr.geoking.gaston.radar.RadarCorridorStore.request(centerLat, centerLon)
+        // Corridor overlay rings: RADAR_DEBUG only. Never fetch Overpass road vectors
+        // for map paint (that drew the turquoise neighbourhood web with RADAR off).
+        if (fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnMap()) {
+            fr.geoking.gaston.radar.RadarCorridorStore.request(centerLat, centerLon)
+        }
+        if (!fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldFetchRoadGeometryForMapDisplay()) {
+            if (roadPolylines.isNotEmpty()) {
+                roadPolylines = emptyList()
+                uiHandler.post { drawOnSurface() }
+            }
+            return
+        }
         val repo = roomRoadRepo ?: return
         val lat = centerLat
         val lon = centerLon
@@ -620,7 +631,9 @@ class CarMapLibreRenderer(
             canvas.rotate(-bearing, cx, cy)
         }
 
-        drawPriorityOverpassRoads(canvas)
+        if (fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawRoadVectorLayer()) {
+            drawPriorityOverpassRoads(canvas)
+        }
         drawSearchRadius(canvas)
         drawPois(canvas)
         drawUserLocation(canvas)
@@ -814,11 +827,13 @@ class CarMapLibreRenderer(
         val radarPois = lastPois.filter { it.poiCategory == PoiCategory.Radar }
         val density = carContext.resources.displayMetrics.density
         val radarMapLayerOn = settingsManager.settings.value.isRadarMapLayerOn()
+        val drawCorridors =
+            fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnMap() && radarMapLayerOn
 
         AutoMapOverlayHelper.drawRadarRoadCorridors(
             canvas = canvas,
             density = density,
-            rings = if (radarMapLayerOn) {
+            rings = if (drawCorridors) {
                 fr.geoking.gaston.radar.RadarCorridorStore.rings.value
             } else {
                 emptyList()

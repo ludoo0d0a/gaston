@@ -8,11 +8,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Room-backed [RoadGeometrySource]: serves Overpass road polylines from disk when the
- * requested bbox is already covered, otherwise delegates and persists the result.
+ * Room-backed [RoadGeometrySource]: serves road polylines from disk when the
+ * requested bbox is already covered, otherwise delegates (backend and/or Overpass)
+ * and persists the result.
  */
 class RoomRoadGeometryRepository(
-    private val delegate: RoadGeometryRepository,
+    private val delegate: RoadGeometrySource,
     private val roadCacheDao: RoadCacheDao,
     private val cacheValidityMs: Long = DEFAULT_CACHE_VALIDITY_MS,
 ) : RoadGeometrySource {
@@ -128,6 +129,11 @@ class RoomRoadGeometryRepository(
                 highwayType = entity.highwayType,
                 name = entity.name,
                 points = parsePointsJson(entity.pointsJson),
+                maxspeed = null,
+                oneway = null,
+                direction = null,
+                provider = null,
+                ref = null,
             )
         }
     }

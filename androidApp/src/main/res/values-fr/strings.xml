@@ -942,6 +942,14 @@
     <string name="dev_network_floating_bar">barre réseau flottante</string>
     <string name="dev_debug_grid">grille de débogage sur la carte</string>
     <string name="dev_test_aa_map_surface">tester la surface de carte AA</string>
+    <string name="dev_radar_debug_title">Contrôle debug radar</string>
+    <string name="dev_radar_debug_subtitle">Autour / suivant / hors zone / paliers / cache tuiles</string>
+    <string name="dev_radar_debug_data_status">État des données</string>
+    <string name="dev_radar_debug_next">Prochain radar en approche</string>
+    <string name="dev_radar_debug_nearest_out">Plus proche hors zone</string>
+    <string name="dev_radar_debug_tiers">Paliers zone de danger</string>
+    <string name="dev_radar_debug_notification">Notification qui partirait</string>
+    <string name="dev_radar_debug_around">Radars autour</string>
     <string name="dev_test_danger_zone_notification">Tester alerte zone de danger</string>
     <string name="dev_test_danger_zone_notification_subtitle">Bip + TTS + HUD (téléphone)</string>
     <string name="dev_test_danger_zone_notification_subtitle_aa">Bip + TTS + HUN (Android Auto)</string>

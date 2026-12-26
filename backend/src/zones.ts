@@ -5,6 +5,11 @@ import {
   type GeoJsonFeature,
   type GeoJsonFeatureCollection,
 } from "./geo";
+import {
+  formatAddressLine,
+  parseAddress,
+  radarCategory,
+} from "./radarCategory";
 
 type ZoneRow = {
   id: string;
@@ -59,6 +64,21 @@ export async function searchZones(
     } catch {
       /* keep empty */
     }
+    const type =
+      typeof props.type === "string"
+        ? props.type
+        : typeof props.type_de_radar === "string"
+          ? props.type_de_radar
+          : null;
+    const country =
+      typeof props.country === "string" ? props.country : null;
+    const category = radarCategory({
+      type,
+      vma: row.vma,
+      country,
+      source: row.source,
+    });
+    const address = parseAddress(props);
     features.push({
       type: "Feature",
       geometry: { type: "Point", coordinates: [row.lon, row.lat] },
@@ -71,6 +91,12 @@ export async function searchZones(
         updated_at: row.updated_at,
         distance_km: Math.round(dist * 1000) / 1000,
         ...props,
+        address,
+        address_label: formatAddressLine(address),
+        category,
+        category_label: category.label,
+        category_color: category.color,
+        category_id: category.id,
       },
     });
     if (features.length >= limit) break;

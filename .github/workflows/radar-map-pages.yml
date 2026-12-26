@@ -1,0 +1,469 @@
+# Deploy Access-gated radar map → https://gaston-radars.geoking.fr
+# Pattern mirrors Scora analytics (Cloudflare Pages + Zero Trust Access).
+# Uses CLOUDFLARE_RADAR_API_TOKEN (Access + DNS + Pages + Workers + D1).
+# Feature-branch push deploys without merge (workflow_dispatch needs the file on default branch).
+
+name: Radar map Pages
+
+concurrency:
+  group: radar-map-pages-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_api:
+        description: "Also deploy Worker + apply D1 migrations (needed for /v1/public/radar-map on prod)"
+        required: true
+        type: boolean
+        default: true
+      configure_access:
+        description: "Create/update Cloudflare Access apps (reuse analytics allowlist/group)"
+        required: true
+        type: boolean
+        default: true
+      attach_domain:
+        description: "Attach custom domain gaston-radars.geoking.fr"
+        required: true
+        type: boolean
+        default: true
+      ingest_remote:
+        description: "Remote D1: OSM approaches (fixture=false). France zones: workflow Radars seed France"
+        required: true
+        type: boolean
+        default: true
+      ingest_overture:
+        description: "Also run Overture approaches (fixture=false, remote)"
+        required: true
+        type: boolean
+        default: false
+  push:
+    # Feature-branch push deploys without merge (workflow_dispatch needs the file on default branch).
+    branches: [main, cursor/radar-road-geometry-api-7005]
+    paths:
+      - "website/radar-map/**"
+      - "scripts/radar-map/**"
+      - "backend/**"
+      - ".github/workflows/radar-map-pages.yml"
+
+permissions:
+  contents: read
+  deployments: write
+
+env:
+  # Map dedicated radar token into both names: wrangler uses CLOUDFLARE_API_TOKEN;
+  # Access/DNS scripts prefer CLOUDFLARE_RADAR_API_TOKEN.
+  CLOUDFLARE_RADAR_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+jobs:
+  deploy-pages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require CLOUDFLARE_RADAR_API_TOKEN
+        run: |
+          if [ -z "${CLOUDFLARE_RADAR_API_TOKEN}" ]; then
+            echo "::error::Repo secret CLOUDFLARE_RADAR_API_TOKEN is missing"
+            exit 1
+          fi
+
+      - name: Ensure Cloudflare Pages project exists
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages project create gaston-radars --production-branch=main
+        continue-on-error: true
+
+      - name: Stamp build-info.json for À propos
+        run: |
+          python3 - <<'PY'
+          import json, os, datetime, pathlib
+          path = pathlib.Path("website/radar-map/data/build-info.json")
+          path.parent.mkdir(parents=True, exist_ok=True)
+          info = {
+              "gitSha": os.environ.get("GITHUB_SHA", "")[:12] or "unknown",
+              "deployedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "note": "Stamped by radar-map-pages deploy",
+              "ref": os.environ.get("GITHUB_REF_NAME", ""),
+          }
+          path.write_text(json.dumps(info, indent=2) + "\n")
+          print(path.read_text())
+          PY
+
+      - name: Deploy radar-map to Cloudflare Pages (production)
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.40.0"
+          # Deploy from website/radar-map so ./functions is bundled (same-origin /api proxy).
+          # --branch main so custom domain / pages.dev production alias serve this build.
+          workingDirectory: website/radar-map
+          command: pages deploy . --project-name=gaston-radars --branch=main --commit-dirty=true
+
+      - name: Attach custom domain
+        if: ${{ github.event_name == 'push' || inputs.attach_domain != false }}
+        run: |
+          chmod +x scripts/radar-map/attach_custom_domain.sh
+          ./scripts/radar-map/attach_custom_domain.sh
+
+      - name: Configure Cloudflare Access
+        if: ${{ github.event_name == 'push' || inputs.configure_access != false }}
+        env:
+          DASHBOARD_ACCESS_EMAILS: ludovic.valente@gmail.com
+        run: |
+          chmod +x scripts/radar-map/cloudflare_access.sh
+          ./scripts/radar-map/cloudflare_access.sh --yes
+
+      - name: Probe Access gate (unauthenticated must be challenged)
+        run: |
+          set +e
+          # CF Access edge can lag a few seconds after app create; retry briefly.
+          probe_one() {
+            local url="$1" attempt=1 headers code loc
+            while [[ "${attempt}" -le 6 ]]; do
+              headers="$(curl -sS -D - -o /dev/null --max-time 25 "$url" || true)"
+              # Last HTTP status (ignore 103 Early Hints).
+              code="$(echo "${headers}" | awk 'BEGIN{c=000} /^HTTP\//{c=$2} END{print c}')"
+              loc="$(echo "${headers}" | awk 'BEGIN{IGNORECASE=1} /^location:/{print $2}' | tr -d '\r' | tail -1)"
+              echo "── ${url} attempt=${attempt} status=${code} location=${loc}"
+              echo "${headers}" | head -n 15
+              case "${code}" in
+                302|301|303|307|308)
+                  if echo "${loc}" | grep -qi 'cloudflareaccess\|login'; then
+                    echo "✓ Access challenge on ${url}"
+                    return 0
+                  fi
+                  ;;
+                401|403)
+                  echo "✓ Auth challenge (${code}) on ${url}"
+                  return 0
+                  ;;
+                000)
+                  echo "⚠ unreachable"
+                  ;;
+                200)
+                  echo "⚠ still public (HTTP 200) — waiting for Access propagation"
+                  ;;
+                *)
+                  echo "⚠ unexpected ${code}"
+                  ;;
+              esac
+              sleep 5
+              attempt=$((attempt + 1))
+            done
+            return 1
+          }
+          fail=0
+          for url in \
+            "https://gaston-radars.pages.dev/" \
+            "https://gaston-radars.pages.dev/stats.html" \
+            "https://gaston-radars.pages.dev/admin.html" \
+            "https://gaston-radars.pages.dev/radar-edit.html" \
+            "https://gaston-radars.pages.dev/about.html" \
+            "https://gaston-radars.pages.dev/api/radar-map?lat=49.45&lon=5.95&radius_km=5" \
+            "https://gaston-radars.pages.dev/api/admin" \
+            "https://gaston-radars.pages.dev/api/d1-quota" \
+            "https://gaston-radars.geoking.fr/" \
+            "https://gaston-radars.geoking.fr/stats.html" \
+            "https://gaston-radars.geoking.fr/admin.html" \
+            "https://gaston-radars.geoking.fr/radar-edit.html" \
+            "https://gaston-radars.geoking.fr/about.html" \
+            "https://gaston-radars.geoking.fr/api/radar-map?lat=49.45&lon=5.95&radius_km=5" \
+            "https://gaston-radars.geoking.fr/api/admin" \
+            "https://gaston-radars.geoking.fr/api/d1-quota"; do
+            if ! probe_one "${url}"; then
+              echo "❌ Access gate incomplete for ${url}"
+              fail=1
+            fi
+          done
+          if [[ "${fail}" != "0" ]]; then
+            echo "::error::Access gate incomplete after retries — check Access apps for apex gaston-radars.pages.dev + custom domain"
+            exit 1
+          fi
+
+  deploy-api:
+    # On feature-branch push: always deploy API so /v1/public/radar-map exists without merging.
+    # On workflow_dispatch: respect the deploy_api input.
+    if: ${{ github.event_name == 'push' || inputs.deploy_api }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Require CLOUDFLARE_RADAR_API_TOKEN
+        run: |
+          if [ -z "${CLOUDFLARE_RADAR_API_TOKEN}" ]; then
+            echo "::error::Repo secret CLOUDFLARE_RADAR_API_TOKEN is missing"
+            exit 1
+          fi
+      - name: Install
+        run: npm ci
+      - name: Apply D1 migrations (remote)
+        run: |
+          set +e
+          out="$(npx wrangler d1 migrations apply gaston-pois --remote 2>&1)"
+          rc=$?
+          echo "$out"
+          if [ "$rc" -eq 0 ]; then
+            exit 0
+          fi
+          if echo "$out" | grep -qE 'daily row read limit|code: 7500'; then
+            echo "::warning::D1 Free daily read cap hit — skipping migrations until 00:00 UTC; Worker deploy continues."
+            exit 0
+          fi
+          exit "$rc"
+      - name: Deploy Worker
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: backend
+          wranglerVersion: "4.40.0"
+          command: deploy
+      # Sync Worker secrets from CLOUDFLARE_RADAR_API_TOKEN alone (no owner one-liners):
+      # - CF_ANALYTICS_TOKEN + CF_ACCOUNT_ID → D1 GraphQL quota (needs Account Analytics: Read)
+      # - CF_ACCESS_AUD → Access JWT gate for /v1/admin/* (AUD tags from Access apps)
+      - name: Sync Worker secrets (analytics + Access AUD)
+        working-directory: backend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID}" ]; then
+            echo "::warning::Cannot sync Worker secrets — CLOUDFLARE_RADAR_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing"
+            exit 0
+          fi
+          printf '%s' "${CLOUDFLARE_API_TOKEN}" | npx --yes wrangler@4.40.0 secret put CF_ANALYTICS_TOKEN
+          printf '%s' "${CLOUDFLARE_ACCOUNT_ID}" | npx --yes wrangler@4.40.0 secret put CF_ACCOUNT_ID
+          echo "✓ Synced CF_ANALYTICS_TOKEN + CF_ACCOUNT_ID"
+          # Collect AUD tags for radar-map Access apps (custom domain + pages.dev hosts).
+          apps_json="$(curl -sS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/access/apps?per_page=100")"
+          auds="$(printf '%s' "${apps_json}" | python3 -c 'import json,sys; hosts={"gaston-radars.geoking.fr","gaston-radars.pages.dev","*.gaston-radars.pages.dev"}; data=json.load(sys.stdin); print(",".join(dict.fromkeys(a for app in (data.get("result") or []) for a in [app.get("aud") or ""] if a and ((app.get("domain") or "") in hosts or "gaston-radars" in (app.get("domain") or "")))))')"
+          if [ -z "${auds}" ]; then
+            echo "::warning::No Access AUD found for gaston-radars hosts — admin JWT gate will return access_aud_missing until Access apps exist"
+          else
+            printf '%s' "${auds}" | npx --yes wrangler@4.40.0 secret put CF_ACCESS_AUD
+            echo "✓ Synced CF_ACCESS_AUD (${auds})"
+          fi
+      - name: Verify D1+R2 GraphQL quota + admin Access gate
+        working-directory: backend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_ANALYTICS_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +e
+          node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=0 --min-writes-remaining=0
+          gql_rc=$?
+          if [ "$gql_rc" -eq 0 ] || [ "$gql_rc" -eq 2 ]; then
+            echo "✓ GraphQL D1 analytics reachable (exit ${gql_rc}; 2 = over Free cap)"
+          else
+            echo "::warning::GraphQL D1 quota check failed (exit ${gql_rc}) — token may lack Account Analytics: Read"
+          fi
+          # Exercise the same getD1Quota() path as the Worker (D1 + R2, no D1 SQL).
+          node --experimental-strip-types <<'NODE'
+          import { getD1Quota } from "./src/d1Quota.ts";
+          const body = await getD1Quota({
+            CF_ANALYTICS_TOKEN: process.env.CF_ANALYTICS_TOKEN,
+            CF_ACCOUNT_ID: process.env.CF_ACCOUNT_ID,
+            D1_DATABASE_ID: "c7cab17b-418e-4f3a-af93-20940801a192",
+          });
+          console.log(JSON.stringify({
+            ok: body.ok,
+            error: body.error,
+            message: body.message,
+            reads: body.ok ? body.today?.rows_read : null,
+            writes: body.ok ? body.today?.rows_written : null,
+            d1_db_bytes: body.ok ? body.storage?.bytes : null,
+            d1_account_bytes: body.ok ? body.storage?.account_bytes : null,
+            r2_a: body.ok ? body.r2?.class_a : null,
+            r2_b: body.ok ? body.r2?.class_b : null,
+            r2_storage: body.ok ? body.r2?.storage_bytes : null,
+            warnings: body.ok ? body.warnings : null,
+          }, null, 2));
+          if (!body.ok) {
+            console.error("::error::getD1Quota failed — check Account Analytics: Read on CLOUDFLARE_RADAR_API_TOKEN");
+            process.exit(1);
+          }
+          if (Array.isArray(body.warnings) && body.warnings.length) {
+            console.error("::error::getD1Quota partial GraphQL warnings:", body.warnings.join(" | "));
+            process.exit(1);
+          }
+          console.log("✓ getD1Quota OK (D1+R2 GraphQL, no D1 dependency)");
+          NODE
+          quota_rc=$?
+          if [ "$quota_rc" -ne 0 ]; then
+            echo "::warning::getD1Quota smoke failed (exit ${quota_rc})"
+          fi
+          # Admin routes require Access JWT — unauthenticated must be 401, not 200.
+          code="$(curl -sS -o /tmp/d1-quota.json -w '%{http_code}' \
+            -H "Accept: application/json" \
+            "https://gaston-api.ludovic-valente.workers.dev/v1/admin/d1-quota")"
+          echo "Worker d1-quota without JWT HTTP ${code}"
+          head -c 300 /tmp/d1-quota.json; echo
+          # Body must stay JSON (never HTML).
+          if head -c 1 /tmp/d1-quota.json | grep -q '{'; then
+            echo "✓ Worker d1-quota returns JSON"
+          else
+            echo "::warning::Worker d1-quota body is not JSON"
+          fi
+          if [ "${code}" = "401" ] || [ "${code}" = "503" ]; then
+            echo "✓ Admin gate rejects unauthenticated calls (HTTP ${code})"
+          else
+            echo "::warning::Expected 401/503 without Access JWT, got HTTP ${code}"
+          fi
+      - name: Smoke unauth workers.dev data endpoints (must be 401/403/404)
+        run: |
+          set -e
+          base="https://gaston-api.ludovic-valente.workers.dev"
+          curl -sS -f "${base}/health" | tee /tmp/health.json
+          echo
+          # Data routes must not be open — Access JWT / APP_API_KEY / WEB_MAP only.
+          for path in \
+            "/v1/public/radar-map?lat=49.45&lon=5.955&radius_km=8&limit=50" \
+            "/v1/tiles/manifest" \
+            "/v1/tiles/u0" \
+            "/v1/radar-roads?lat=48.69&lon=6.18&radius_km=5"; do
+            code="$(curl -sS -o /tmp/unauth.json -w '%{http_code}' "${base}${path}")"
+            echo "GET ${path} → HTTP ${code}"
+            head -c 200 /tmp/unauth.json; echo
+            if [[ "${code}" != "401" && "${code}" != "403" && "${code}" != "404" ]]; then
+              echo "::error::Expected 401/403/404 without auth for ${path}, got ${code}"
+              exit 1
+            fi
+          done
+          echo "✓ Unauthenticated workers.dev data endpoints are locked"
+
+  ingest-remote:
+    # OSM approaches into remote D1 (fixture=false).
+    # data.gouv zones are seeded only by "Radars seed France" (radars-seed-france.yml).
+    # Manual only — never on push (Lorraine PBF ingest burns Free D1 daily reads).
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.ingest_remote }}
+    needs: [deploy-api]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install Node deps
+        run: npm ci
+      - name: Install osmium-tool
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osmium-tool
+          osmium --version
+      - name: Preflight D1 Free quota (abort if exhausted)
+        run: node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=400000 --min-writes-remaining=5000 --allow-missing
+      - name: Apply D1 migrations (remote)
+        run: npx wrangler d1 migrations apply gaston-pois --remote
+      - name: Ingest OSM approaches Lorraine (fixture=false)
+        env:
+          RADAR_REGION: lorraine
+          OSM_FIXTURE: "0"
+        run: node scripts/ingest/run.mjs --source=radar-approaches-osm --remote
+      - name: Verify radars + approaches (D1 + optional WEB_MAP)
+        env:
+          WEB_MAP_API_KEY: ${{ secrets.WEB_MAP_API_KEY }}
+        run: |
+          set -e
+          # Prefer authenticated map API when WEB_MAP_API_KEY is configured.
+          if [[ -n "${WEB_MAP_API_KEY}" ]]; then
+            base="https://gaston-api.ludovic-valente.workers.dev"
+            code="$(curl -sS -o /tmp/radar.json -w '%{http_code}' \
+              -H "Authorization: Bearer ${WEB_MAP_API_KEY}" \
+              "${base}/v1/public/radar-map?lat=49.45&lon=5.955&radius_km=15&limit=100")"
+            echo "HTTP ${code}"
+            head -c 600 /tmp/radar.json; echo
+            [[ "${code}" == "200" ]]
+            radars="$(jq -r '.meta.count_radars // 0' /tmp/radar.json)"
+            approaches="$(jq -r '.meta.count_approaches // 0' /tmp/radar.json)"
+            echo "radars=${radars} approaches=${approaches}"
+            if [[ "${radars}" == "0" ]]; then
+              echo "::error::No radars in this bbox — check OSM approaches and Radars seed France"
+              exit 1
+            fi
+            if [[ "${approaches}" == "0" ]]; then
+              echo "::warning::No approaches in Audun bbox yet — OSM extract may have missed fixture area"
+            fi
+            python3 - <<'PY'
+          import json
+          d=json.load(open("/tmp/radar.json"))
+          bears=[a["approach_bearing_deg"] for a in d.get("approaches",[]) if a.get("radar_id")=="fr_radar_51515" and a.get("approach_bearing_deg") is not None]
+          print("51515_bearings=", bears)
+          def ang(a,b):
+            x=abs(a-b)%360
+            return min(x,360-x)
+          if not bears:
+            print("⚠ no 51515 approach yet")
+          elif any(ang(b,27)<40 for b in bears):
+            print("✓ 51515 upstream south approach OK")
+          elif all(ang(b,233)<40 for b in bears):
+            raise SystemExit("51515 still only on wrong (north) stub bearing ~233")
+          else:
+            print(f"⚠ unexpected 51515 bearings {bears}")
+          PY
+          else
+            echo "WEB_MAP_API_KEY unset — verify via D1 (workers.dev map is locked)"
+            npx wrangler d1 execute gaston-pois --remote --json --command \
+              "SELECT COUNT(*) AS n FROM radars" | tee /tmp/d1-radars.json
+            n="$(jq -r '.[0].results[0].n // .[0].results[0].N // empty' /tmp/d1-radars.json 2>/dev/null || true)"
+            if [[ -z "${n}" || "${n}" == "0" || "${n}" == "null" ]]; then
+              echo "::error::D1 has no radars after ingest"
+              exit 1
+            fi
+            echo "✓ D1 radars count=${n}"
+          fi
+
+
+      - name: Upload NDJSON artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: radar-remote-ingest-ndjson
+          path: backend/.cache/dumps/radar-approaches-osm/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  ingest-overture:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.ingest_overture }}
+    needs: [deploy-api]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Apply D1 migrations (remote)
+        run: npx wrangler d1 migrations apply gaston-pois --remote
+      - name: Ingest Overture approaches (fixture=false)
+        env:
+          OVERTURE_FIXTURE: "0"
+          RADAR_REGION: lorraine
+        run: node scripts/ingest/run.mjs --source=radar-approaches-overture --remote
