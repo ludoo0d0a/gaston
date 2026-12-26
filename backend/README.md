@@ -87,7 +87,8 @@ curl -s -H "$AUTH" -H "Content-Type: application/json" \
 | `GET /v1/pois?lat&lon&radius_km&source&limit` | Bearer | GeoJSON |
 | `GET /v1/zones?...` | Bearer | GeoJSON radars |
 | `GET /v1/radar-roads?lat&lon&radius_km&provider&limit` | Bearer `APP_API_KEY` | Radars + upstream road approaches (OSM/Overture) |
-| `GET /v1/public/radar-map?...` | optional `WEB_MAP_API_KEY` | Read-only map payload (never `APP_API_KEY`) |
+| `GET /v1/public/radar-map?...` | Access JWT or `WEB_MAP_API_KEY` | Read-only map payload (never `APP_API_KEY`; never open) |
+| `GET /v1/tiles/manifest` + `/v1/tiles/{cell}` | `APP_API_KEY` or Access JWT / `WEB_MAP_API_KEY` | R2 radar tiles (0 D1) |
 | `GET /v1/fuel/history?country&fuel&from` | Bearer | National daily averages |
 | `GET /v1/fuel/forecast?country&fuel` | Bearer | History + trend + market score |
 | `POST /v1/toll/estimate` | Bearer | OpenTollData entry→exit estimate (R2) |

@@ -24,7 +24,10 @@ import {
   loadOverridesMap,
   upsertOverride,
 } from "./radarOverrides";
-import { requireAppOrWebMapAccess, requireWebMapAccess } from "./webMapAuth";
+import {
+  requireAppOrWebDataAccess,
+  requireWebDataAccess,
+} from "./webMapAuth";
 import { searchRadarRoads } from "./radarRoads";
 import {
   getRadarCellTile,
@@ -78,9 +81,9 @@ async function handleFetch(
     });
   }
 
-  // Public read-only map API — never accepts APP_API_KEY; optional WEB_MAP_API_KEY.
+  // Web map payload — Access JWT (Pages proxy) or WEB_MAP_API_KEY; never open.
   if (request.method === "GET" && url.pathname === "/v1/public/radar-map") {
-    const webAuth = requireWebMapAccess(request, env);
+    const webAuth = await requireWebDataAccess(request, env);
     if (webAuth) return withCors(webAuth);
     const parsed = parseSearchParams(url);
     if ("error" in parsed) {
@@ -192,9 +195,9 @@ async function handleFetch(
   }
 
   // Tile manifest / single cell (0 D1 when R2 present).
-  // Auth: APP_API_KEY (mobile) or WEB_MAP_API_KEY / open (web).
+  // Auth: APP_API_KEY (mobile) or Access JWT / WEB_MAP_API_KEY (web).
   if (request.method === "GET" && url.pathname === "/v1/tiles/manifest") {
-    const tileAuth = requireAppOrWebMapAccess(request, env);
+    const tileAuth = await requireAppOrWebDataAccess(request, env);
     if (tileAuth) return withCors(tileAuth);
     const manifest = await getRadarTilesManifest(env);
     if (!manifest) {
@@ -221,7 +224,7 @@ async function handleFetch(
   }
 
   if (request.method === "GET" && url.pathname.startsWith("/v1/tiles/")) {
-    const tileAuth = requireAppOrWebMapAccess(request, env);
+    const tileAuth = await requireAppOrWebDataAccess(request, env);
     if (tileAuth) return withCors(tileAuth);
     const cell = decodeURIComponent(url.pathname.slice("/v1/tiles/".length));
     if (!cell || cell.includes("/")) {

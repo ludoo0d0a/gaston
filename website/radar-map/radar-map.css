@@ -789,17 +789,6 @@ body {
   margin: 0.35rem 0 0;
   padding-left: 1.15rem;
 }
-.about-arch {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.78rem;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  background: var(--md-sys-color-surface-container);
-  border-radius: var(--md-sys-shape-md);
-  padding: 0.75rem 0.9rem;
-  color: var(--md-sys-color-on-surface);
-  border: 1px solid var(--md-sys-color-outline-variant);
-}
 .about-meta {
   display: grid;
   gap: 0.35rem;

@@ -174,7 +174,7 @@ jobs:
           workingDirectory: backend
           wranglerVersion: "4.40.0"
           command: deploy
-      - name: Smoke public radar-map
+      - name: Smoke unauth workers.dev data lock
         run: |
           set -e
           base="https://gaston-api.ludovic-valente.workers.dev"
@@ -184,14 +184,8 @@ jobs:
             "${base}/v1/public/radar-map?lat=49.45&lon=5.955&radius_km=8&limit=50")"
           echo "radar-map HTTP ${code}"
           head -c 400 /tmp/radar.json; echo
-          if [[ "${code}" != "200" && "${code}" != "401" ]]; then
+          if [[ "${code}" != "401" && "${code}" != "403" && "${code}" != "404" ]]; then
+            echo "::error::Unauth radar-map must be 401/403/404, got ${code}"
             exit 1
           fi
-          if [[ "${code}" == "200" ]]; then
-            count="$(jq -r '.meta.count_radars // 0' /tmp/radar.json)"
-            approaches="$(jq -r '.meta.count_approaches // 0' /tmp/radar.json)"
-            echo "✓ API OK — radars=${count} approaches=${approaches}"
-            if [[ "${count}" == "0" ]]; then
-              echo "⚠ Empty — run Radars seed France and radar-approaches-* (fixture=false)"
-            fi
-          fi
+          echo "✓ Unauthenticated workers.dev radar-map locked (HTTP ${code})"

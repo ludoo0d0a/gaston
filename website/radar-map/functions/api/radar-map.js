@@ -1,24 +1,30 @@
 /**
  * Same-origin proxy → Worker GET /v1/public/radar-map.
- * Keeps WEB_MAP_API_KEY out of the browser when set as a Pages secret.
  *
- * Pages env (optional):
- *   GASTON_API_BASE   default https://gaston-api.ludovic-valente.workers.dev
- *   WEB_MAP_API_KEY   forwarded as Bearer when the client does not send Authorization
+ * Prefer service binding GASTON_API (no public workers.dev hop). Forward
+ * Cloudflare Access JWT so the Worker can validate web access. Optional
+ * WEB_MAP_API_KEY (Pages secret) as Bearer fallback for local / tooling.
+ *
+ * Pages env:
+ *   GASTON_API        service binding → gaston-api Worker
+ *   GASTON_API_BASE   fallback URL (default workers.dev)
+ *   WEB_MAP_API_KEY   optional Bearer when Access JWT is absent
  */
+import { extractAccessJwt } from "../_shared/workerAdmin.js";
+
 const DEFAULT_API_BASE = "https://gaston-api.ludovic-valente.workers.dev";
 
 export async function onRequestGet(context) {
   const reqUrl = new URL(context.request.url);
-  const base = (
-    context.env.GASTON_API_BASE || DEFAULT_API_BASE
-  ).replace(/\/$/, "");
-  const upstream = new URL(`${base}/v1/public/radar-map`);
-  for (const [key, value] of reqUrl.searchParams) {
-    upstream.searchParams.set(key, value);
-  }
+  const path = "/v1/public/radar-map";
+  const qs = reqUrl.searchParams.toString();
+  const pathWithQuery = qs ? `${path}?${qs}` : path;
 
   const headers = { Accept: "application/json" };
+  const jwt = extractAccessJwt(context.request);
+  if (jwt) {
+    headers["Cf-Access-Jwt-Assertion"] = jwt;
+  }
   const clientAuth = context.request.headers.get("Authorization");
   if (clientAuth) {
     headers.Authorization = clientAuth;
@@ -26,7 +32,23 @@ export async function onRequestGet(context) {
     headers.Authorization = `Bearer ${context.env.WEB_MAP_API_KEY}`;
   }
 
-  const upstreamRes = await fetch(upstream.toString(), { headers });
+  /** @type {Response} */
+  let upstreamRes;
+  if (
+    context.env.GASTON_API &&
+    typeof context.env.GASTON_API.fetch === "function"
+  ) {
+    const url = new URL(pathWithQuery, "https://gaston-api.internal");
+    upstreamRes = await context.env.GASTON_API.fetch(
+      new Request(url.toString(), { headers }),
+    );
+  } else {
+    const base = (
+      context.env.GASTON_API_BASE || DEFAULT_API_BASE
+    ).replace(/\/$/, "");
+    upstreamRes = await fetch(`${base}${pathWithQuery}`, { headers });
+  }
+
   // Read once — never return the upstream Response body for the client to
   // re-parse after we already consumed it. Plain-text CF 1101 becomes JSON.
   const text = await upstreamRes.text();
@@ -75,7 +97,8 @@ export async function onRequestOptions() {
     status: 204,
     headers: {
       "access-control-allow-methods": "GET, OPTIONS",
-      "access-control-allow-headers": "Authorization, Content-Type",
+      "access-control-allow-headers":
+        "Authorization, Content-Type, Cf-Access-Jwt-Assertion",
       "access-control-max-age": "86400",
     },
   });

@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   dangerRadiusMForVma,
+  hasValidWebMapKey,
+  requireAppOrWebDataAccess,
   requireAppOrWebMapAccess,
+  requireWebDataAccess,
   requireWebMapAccess,
 } from "./webMapAuth.ts";
 
@@ -14,13 +17,18 @@ describe("web map auth", () => {
     assert.equal(dangerRadiusMForVma(null), 300);
   });
 
-  it("allows open access when WEB_MAP_API_KEY is unset", () => {
+  it("rejects open access when WEB_MAP_API_KEY is unset", async () => {
     const env = { APP_API_KEY: "mobile-secret" } as Env;
     const req = new Request("http://localhost/v1/public/radar-map");
-    assert.equal(requireWebMapAccess(req, env), null);
+    const sync = requireWebMapAccess(req, env);
+    assert.ok(sync);
+    assert.equal(sync!.status, 401);
+    const asyncRes = await requireWebDataAccess(req, env);
+    assert.ok(asyncRes);
+    assert.equal(asyncRes!.status, 401);
   });
 
-  it("rejects APP_API_KEY when WEB_MAP_API_KEY is set", () => {
+  it("rejects APP_API_KEY for web-only gate when WEB_MAP_API_KEY is set", () => {
     const env = {
       APP_API_KEY: "mobile-secret",
       WEB_MAP_API_KEY: "web-secret",
@@ -31,9 +39,10 @@ describe("web map auth", () => {
     const res = requireWebMapAccess(bad, env);
     assert.ok(res);
     assert.equal(res!.status, 401);
+    assert.equal(hasValidWebMapKey(bad, env), false);
   });
 
-  it("accepts Bearer WEB_MAP_API_KEY", () => {
+  it("accepts Bearer WEB_MAP_API_KEY", async () => {
     const env = {
       APP_API_KEY: "mobile-secret",
       WEB_MAP_API_KEY: "web-secret",
@@ -42,9 +51,10 @@ describe("web map auth", () => {
       headers: { Authorization: "Bearer web-secret" },
     });
     assert.equal(requireWebMapAccess(ok, env), null);
+    assert.equal(await requireWebDataAccess(ok, env), null);
   });
 
-  it("requireAppOrWebMapAccess accepts APP_API_KEY for tiles", () => {
+  it("requireAppOrWebDataAccess accepts APP_API_KEY for tiles", async () => {
     const env = {
       APP_API_KEY: "mobile-secret",
       WEB_MAP_API_KEY: "web-secret",
@@ -52,10 +62,11 @@ describe("web map auth", () => {
     const ok = new Request("http://localhost/v1/tiles/manifest", {
       headers: { Authorization: "Bearer mobile-secret" },
     });
+    assert.equal(await requireAppOrWebDataAccess(ok, env), null);
     assert.equal(requireAppOrWebMapAccess(ok, env), null);
   });
 
-  it("requireAppOrWebMapAccess rejects wrong key when WEB_MAP set", () => {
+  it("requireAppOrWebDataAccess rejects wrong key when WEB_MAP set", async () => {
     const env = {
       APP_API_KEY: "mobile-secret",
       WEB_MAP_API_KEY: "web-secret",
@@ -63,7 +74,15 @@ describe("web map auth", () => {
     const bad = new Request("http://localhost/v1/tiles/u0", {
       headers: { Authorization: "Bearer wrong" },
     });
-    const res = requireAppOrWebMapAccess(bad, env);
+    const res = await requireAppOrWebDataAccess(bad, env);
+    assert.ok(res);
+    assert.equal(res!.status, 401);
+  });
+
+  it("requireAppOrWebDataAccess rejects unauthenticated tiles", async () => {
+    const env = { APP_API_KEY: "mobile-secret" } as Env;
+    const bad = new Request("http://localhost/v1/tiles/manifest");
+    const res = await requireAppOrWebDataAccess(bad, env);
     assert.ok(res);
     assert.equal(res!.status, 401);
   });

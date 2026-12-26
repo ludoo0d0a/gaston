@@ -125,9 +125,11 @@ Auth carte :
 
 | Secret / gate | Rôle |
 |--------|------|
-| Cloudflare Access | Gate du site `gaston-radars.*` (team `scora.cloudflareaccess.com`). Admin (`/admin.html`, overrides, quota D1) : JWT Access vérifié sur le Worker (`CF_ACCESS_AUD`) + email admin. |
-| `APP_API_KEY` | App mobile / outils (`/v1/radar-roads`, …) — **jamais** dans le front public ni pour l’admin |
-| `WEB_MAP_API_KEY` | Optionnel. Si défini, `GET /v1/public/radar-map` exige `Authorization: Bearer …` ou `?key=` ; si absent, accès lecture ouvert (dev local). |
+| Cloudflare Access | Gate du site `gaston-radars.*` (team `scora.cloudflareaccess.com`). Pages proxy `/api/radar-map` → Worker via service binding `GASTON_API` + JWT Access (`CF_ACCESS_AUD`). Admin (`/admin.html`, overrides, quota D1) : JWT + email admin. |
+| `APP_API_KEY` | App mobile / outils (`/v1/radar-roads`, `/v1/tiles/*`, …) — **jamais** dans le front public ni pour l’admin |
+| `WEB_MAP_API_KEY` | Optionnel (Pages secret / local). Bearer ou `?key=` pour `/v1/public/radar-map` et tiles web. **Sans Access JWT ni cette clé → 401** (plus d’accès ouvert sur workers.dev). |
+
+**workers.dev** reste pour l’app (`APP_API_KEY`) ; les endpoints données (`/v1/public/radar-map`, `/v1/tiles/*`, `/v1/radar-roads`, admin) refusent toute requête non authentifiée (401/403). La carte web ne doit **pas** appeler workers.dev depuis le navigateur — uniquement le proxy Pages Access.
 
 ```bash
 # Terminal 1 — API
@@ -169,13 +171,16 @@ Query : `lat`, `lon`, `radius_km` (≤100), `provider` optionnel (`osm`/`overtur
 
 Index : filtre `cell IN (…)` (geohash) — pas de full scan.
 
-### Carte publique (pas d’`APP_API_KEY`)
+### Carte web (pas d’`APP_API_KEY` — Access JWT ou `WEB_MAP_API_KEY`)
 
 ```bash
-curl -s "http://127.0.0.1:8787/v1/public/radar-map?lat=49.45&lon=5.955&radius_km=8"
-# Si WEB_MAP_API_KEY est défini :
+# Local / tooling — WEB_MAP_API_KEY requis si pas de JWT Access :
 curl -s -H "Authorization: Bearer $WEB_MAP_API_KEY" \
   "http://127.0.0.1:8787/v1/public/radar-map?lat=49.45&lon=5.955&radius_km=8"
+# Prod navigateur : https://gaston-radars.geoking.fr/api/radar-map?... (Access)
+# Unauth workers.dev → 401
+curl -s -o /dev/null -w "%{http_code}\n" \
+  "https://gaston-api.ludovic-valente.workers.dev/v1/public/radar-map?lat=49.45&lon=5.955"
 ```
 
 Réponse : radars enrichis (`vma`, `type`, `danger_radius_m`, `bidirectional`) + approches (`distance_m`, `approach_bearing_deg`).

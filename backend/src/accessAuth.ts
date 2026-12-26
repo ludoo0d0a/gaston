@@ -78,10 +78,10 @@ export type AccessAuthEnv = {
 };
 
 /**
- * Verify Access JWT and require admin email.
+ * Verify Access JWT for any authenticated Access user (web map / tiles).
  * Returns identity on success, or an error Response.
  */
-export async function requireAccessAdmin(
+export async function requireAccessUser(
   request: Request,
   env: AccessAuthEnv,
 ): Promise<AccessIdentity | Response> {
@@ -108,11 +108,11 @@ export async function requireAccessAdmin(
       audience: audiences,
     });
     const email = String(payload.email || "").trim().toLowerCase();
-    if (!isAccessAdminEmail(email)) {
+    if (!email) {
       return accessError(
-        403,
-        "access_forbidden",
-        "Action réservée à l’admin Access.",
+        401,
+        "access_email_missing",
+        "Jeton Access sans email.",
       );
     }
     return { email, payload };
@@ -124,4 +124,24 @@ export async function requireAccessAdmin(
       `Jeton Access invalide: ${msg.slice(0, 160)}`,
     );
   }
+}
+
+/**
+ * Verify Access JWT and require admin email.
+ * Returns identity on success, or an error Response.
+ */
+export async function requireAccessAdmin(
+  request: Request,
+  env: AccessAuthEnv,
+): Promise<AccessIdentity | Response> {
+  const identity = await requireAccessUser(request, env);
+  if (identity instanceof Response) return identity;
+  if (!isAccessAdminEmail(identity.email)) {
+    return accessError(
+      403,
+      "access_forbidden",
+      "Action réservée à l’admin Access.",
+    );
+  }
+  return identity;
 }

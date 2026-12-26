@@ -529,7 +529,7 @@ export async function searchPublicRadarMap(
         limit,
       },
       attribution: [...attributions],
-      auth: env.WEB_MAP_API_KEY ? "web_key" : "public",
+      auth: env.WEB_MAP_API_KEY ? "web_key" : "access_jwt",
       danger_zone_note:
         "danger zone = road corridor along approaches (length from VMA class); not a disc",
       category_legend: categoryLegend(),

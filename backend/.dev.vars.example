@@ -1,4 +1,4 @@
 # Local secrets for `wrangler dev` (never commit the real `.dev.vars`).
 APP_API_KEY=dev-local-secret-change-me
-# Optional: leave unset for open local map access. Set to gate /v1/public/radar-map.
-# WEB_MAP_API_KEY=dev-web-map-key-change-me
+# Required for local /v1/public/radar-map + tiles when no Access JWT is present.
+WEB_MAP_API_KEY=dev-web-map-key-change-me

@@ -326,40 +326,27 @@ jobs:
           else
             echo "::warning::Expected 401/503 without Access JWT, got HTTP ${code}"
           fi
-      - name: Smoke public radar-map (workers.dev, bypasses Access)
+      - name: Smoke unauth workers.dev data endpoints (must be 401/403/404)
         run: |
           set -e
           base="https://gaston-api.ludovic-valente.workers.dev"
           curl -sS -f "${base}/health" | tee /tmp/health.json
           echo
-          code="$(curl -sS -o /tmp/radar.json -w '%{http_code}' \
-            "${base}/v1/public/radar-map?lat=49.45&lon=5.955&radius_km=8&limit=50")"
-          echo "radar-map HTTP ${code}"
-          head -c 400 /tmp/radar.json; echo
-          if [[ "${code}" == "200" ]]; then
-            count="$(jq -r '.meta.count_radars // 0' /tmp/radar.json)"
-            approaches="$(jq -r '.meta.count_approaches // 0' /tmp/radar.json)"
-            echo "✓ API OK — radars=${count} approaches=${approaches}"
-            if [[ "${count}" == "0" ]]; then
-              echo "⚠ Empty payload — ingest job will load real data next"
+          # Data routes must not be open — Access JWT / APP_API_KEY / WEB_MAP only.
+          for path in \
+            "/v1/public/radar-map?lat=49.45&lon=5.955&radius_km=8&limit=50" \
+            "/v1/tiles/manifest" \
+            "/v1/tiles/u0" \
+            "/v1/radar-roads?lat=48.69&lon=6.18&radius_km=5"; do
+            code="$(curl -sS -o /tmp/unauth.json -w '%{http_code}' "${base}${path}")"
+            echo "GET ${path} → HTTP ${code}"
+            head -c 200 /tmp/unauth.json; echo
+            if [[ "${code}" != "401" && "${code}" != "403" && "${code}" != "404" ]]; then
+              echo "::error::Expected 401/403/404 without auth for ${path}, got ${code}"
+              exit 1
             fi
-            exit 0
-          fi
-          if [[ "${code}" == "401" ]]; then
-            echo "401 — WEB_MAP_API_KEY set without key (ok for smoke)"
-            exit 0
-          fi
-          # D1 Free read cap returns 5xx from the Worker until midnight UTC.
-          if [[ "${code}" =~ ^5 ]] && grep -qiE 'D1|7500|row read|internal' /tmp/radar.json 2>/dev/null; then
-            echo "::warning::radar-map smoke skipped — D1 likely over daily read cap (HTTP ${code})"
-            exit 0
-          fi
-          if [[ "${code}" =~ ^5 ]]; then
-            echo "::warning::radar-map smoke HTTP ${code} while D1 quota may be exhausted; not failing deploy"
-            exit 0
-          fi
-          echo "Unexpected status ${code}"
-          exit 1
+          done
+          echo "✓ Unauthenticated workers.dev data endpoints are locked"
 
   ingest-remote:
     # OSM approaches into remote D1 (fixture=false).
@@ -394,27 +381,31 @@ jobs:
           RADAR_REGION: lorraine
           OSM_FIXTURE: "0"
         run: node scripts/ingest/run.mjs --source=radar-approaches-osm --remote
-      - name: Verify API has radars + approaches
+      - name: Verify radars + approaches (D1 + optional WEB_MAP)
+        env:
+          WEB_MAP_API_KEY: ${{ secrets.WEB_MAP_API_KEY }}
         run: |
           set -e
-          base="https://gaston-api.ludovic-valente.workers.dev"
-          code="$(curl -sS -o /tmp/radar.json -w '%{http_code}' \
-            "${base}/v1/public/radar-map?lat=49.45&lon=5.955&radius_km=15&limit=100")"
-          echo "HTTP ${code}"
-          head -c 600 /tmp/radar.json; echo
-          [[ "${code}" == "200" ]]
-          radars="$(jq -r '.meta.count_radars // 0' /tmp/radar.json)"
-          approaches="$(jq -r '.meta.count_approaches // 0' /tmp/radar.json)"
-          echo "radars=${radars} approaches=${approaches}"
-          if [[ "${radars}" == "0" ]]; then
-            echo "::error::No radars in this bbox — check OSM approaches and Radars seed France"
-            exit 1
-          fi
-          if [[ "${approaches}" == "0" ]]; then
-            echo "::warning::No approaches in Audun bbox yet — OSM extract may have missed fixture area"
-          fi
-          # Direction regression: 51515 must include the south approach (~27°), not only the north stub (~233°).
-          python3 - <<'PY'
+          # Prefer authenticated map API when WEB_MAP_API_KEY is configured.
+          if [[ -n "${WEB_MAP_API_KEY}" ]]; then
+            base="https://gaston-api.ludovic-valente.workers.dev"
+            code="$(curl -sS -o /tmp/radar.json -w '%{http_code}' \
+              -H "Authorization: Bearer ${WEB_MAP_API_KEY}" \
+              "${base}/v1/public/radar-map?lat=49.45&lon=5.955&radius_km=15&limit=100")"
+            echo "HTTP ${code}"
+            head -c 600 /tmp/radar.json; echo
+            [[ "${code}" == "200" ]]
+            radars="$(jq -r '.meta.count_radars // 0' /tmp/radar.json)"
+            approaches="$(jq -r '.meta.count_approaches // 0' /tmp/radar.json)"
+            echo "radars=${radars} approaches=${approaches}"
+            if [[ "${radars}" == "0" ]]; then
+              echo "::error::No radars in this bbox — check OSM approaches and Radars seed France"
+              exit 1
+            fi
+            if [[ "${approaches}" == "0" ]]; then
+              echo "::warning::No approaches in Audun bbox yet — OSM extract may have missed fixture area"
+            fi
+            python3 - <<'PY'
           import json
           d=json.load(open("/tmp/radar.json"))
           bears=[a["approach_bearing_deg"] for a in d.get("approaches",[]) if a.get("radar_id")=="fr_radar_51515" and a.get("approach_bearing_deg") is not None]
@@ -431,6 +422,17 @@ jobs:
           else:
             print(f"⚠ unexpected 51515 bearings {bears}")
           PY
+          else
+            echo "WEB_MAP_API_KEY unset — verify via D1 (workers.dev map is locked)"
+            npx wrangler d1 execute gaston-pois --remote --json --command \
+              "SELECT COUNT(*) AS n FROM radars" | tee /tmp/d1-radars.json
+            n="$(jq -r '.[0].results[0].n // .[0].results[0].N // empty' /tmp/d1-radars.json 2>/dev/null || true)"
+            if [[ -z "${n}" || "${n}" == "0" || "${n}" == "null" ]]; then
+              echo "::error::D1 has no radars after ingest"
+              exit 1
+            fi
+            echo "✓ D1 radars count=${n}"
+          fi
 
 
       - name: Upload NDJSON artifacts

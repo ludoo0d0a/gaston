@@ -49,7 +49,7 @@ cd website && python3 -m http.server 8080
 # open http://localhost:8080/radar-map/?lat=49.45&lon=5.955&radius_km=8
 ```
 
-Do **not** put `APP_API_KEY` in the front-end. Optional gate: Worker secret `WEB_MAP_API_KEY`.
+Do **not** put `APP_API_KEY` in the front-end. Web data needs Access JWT (Pages proxy) or Worker/Pages secret `WEB_MAP_API_KEY` — never open on workers.dev.
 
 Screenshots are generated from real app Compose UI, wrapped in a rounded device chassis on a brand-purple backdrop (`MarketingScreenshotFrame`; see `scripts/regenerate_screenshots.sh`). After updating store assets:
 

@@ -96,21 +96,33 @@ function countryIdMatch(code, id) {
  * Sample count near a country centroid — small fixed radius, no country-wide bbox.
  * Passing a full-country bbox made the Worker fall into lat-range + ORDER BY and
  * scan far more D1 rows than the 200 radar response suggests.
+ * Uses Access JWT via workerAdmin (service binding preferred).
  */
-async function countCountry(country) {
+async function countCountry(country, context) {
   const { bbox, code, label, flag } = country;
   const lat = (bbox.min_lat + bbox.max_lat) / 2;
   const lon = (bbox.min_lon + bbox.max_lon) / 2;
   const radiusKm = 20;
   try {
-    const url =
-      `${API}/v1/public/radar-map?lat=${lat}&lon=${lon}` +
+    const path =
+      `/v1/public/radar-map?lat=${lat}&lon=${lon}` +
       `&radius_km=${radiusKm}&limit=200`;
-    const res = await fetch(url, { headers: { Accept: "application/json" } });
-    if (!res.ok) {
-      return { ok: false, code, label, flag, status: res.status };
+    const data = await workerAdmin(
+      context.env,
+      context.request,
+      "GET",
+      path,
+    );
+    if (!data.ok || data.status >= 400) {
+      return {
+        ok: false,
+        code,
+        label,
+        flag,
+        status: data.status,
+        error: data.message || data.error,
+      };
     }
-    const data = await res.json();
     const radars = (data.radars || []).filter((r) =>
       countryIdMatch(code, r.id),
     );
@@ -136,15 +148,15 @@ async function countCountry(country) {
   }
 }
 
-async function fetchTilesManifest(_context) {
+async function fetchTilesManifest(context) {
   try {
-    // Public endpoint — no Access JWT / no D1. Hard timeout so admin never spins.
-    const res = await fetch(`${API}/v1/tiles/manifest`, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(8_000),
-    });
-    if (!res.ok) return null;
-    const got = await res.json();
+    const got = await workerAdmin(
+      context.env,
+      context.request,
+      "GET",
+      "/v1/tiles/manifest",
+    );
+    if (!got.ok || got.status >= 400) return null;
     if (got?.version) return got;
     return null;
   } catch {

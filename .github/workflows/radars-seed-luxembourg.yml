@@ -202,18 +202,31 @@ jobs:
           path: backend/.cache/dumps/radar-approaches-osm/
           if-no-files-found: ignore
           retention-days: 14
-      - name: Verify Esch / Audun border API
+      - name: Verify Esch / Audun border (D1 + optional WEB_MAP)
+        env:
+          WEB_MAP_API_KEY: ${{ secrets.WEB_MAP_API_KEY }}
         run: |
           set -e
-          base="https://gaston-api.ludovic-valente.workers.dev"
-          code="$(curl -sS -o /tmp/lu.json -w '%{http_code}' \
-            "${base}/v1/public/radar-map?lat=49.50&lon=5.98&radius_km=20&limit=200")"
-          echo "HTTP ${code}"
-          jq '{radars:(.meta.count_radars), approaches:(.meta.count_approaches), ids:[.radars[].id], countries:[.radars[].country]}' /tmp/lu.json
-          [[ "${code}" == "200" ]]
-          # Expect at least one LU or OSM radar near Esch after seed.
-          lu="$(jq '[.radars[] | select(.id|test("^(lu_|osm_node_)"))] | length' /tmp/lu.json)"
-          echo "lu_or_osm_near_esch=${lu}"
-          if [[ "${lu}" == "0" ]]; then
-            echo "::warning::No LU/OSM radar near Esch yet — check seed artifact counts"
+          if [[ -n "${WEB_MAP_API_KEY}" ]]; then
+            base="https://gaston-api.ludovic-valente.workers.dev"
+            code="$(curl -sS -o /tmp/lu.json -w '%{http_code}' \
+              -H "Authorization: Bearer ${WEB_MAP_API_KEY}" \
+              "${base}/v1/public/radar-map?lat=49.50&lon=5.98&radius_km=20&limit=200")"
+            echo "HTTP ${code}"
+            jq '{radars:(.meta.count_radars), approaches:(.meta.count_approaches), ids:[.radars[].id], countries:[.radars[].country]}' /tmp/lu.json
+            [[ "${code}" == "200" ]]
+            lu="$(jq '[.radars[] | select(.id|test("^(lu_|osm_node_)"))] | length' /tmp/lu.json)"
+            echo "lu_or_osm_near_esch=${lu}"
+            if [[ "${lu}" == "0" ]]; then
+              echo "::warning::No LU/OSM radar near Esch yet — check seed artifact counts"
+            fi
+          else
+            echo "WEB_MAP_API_KEY unset — verify LU radars via D1 (map API locked)"
+            npx wrangler d1 execute gaston-pois --remote --json --command \
+              "SELECT COUNT(*) AS n FROM radars WHERE id LIKE 'lu_%'" | tee /tmp/d1-lu.json
+            n="$(jq -r '.[0].results[0].n // .[0].results[0].N // empty' /tmp/d1-lu.json 2>/dev/null || true)"
+            echo "lu_radars_d1=${n}"
+            if [[ -z "${n}" || "${n}" == "0" || "${n}" == "null" ]]; then
+              echo "::warning::No lu_% radars in D1 yet — check seed artifact counts"
+            fi
           fi
