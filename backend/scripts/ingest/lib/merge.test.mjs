@@ -12,8 +12,8 @@ const LIDL_TALANGE_LAT = 49.2372;
 const LIDL_TALANGE_LON = 6.1751;
 
 describe("MERGE_VERSION", () => {
-  it("is aligned with shared PoiMergeVersion.CURRENT (≥2)", () => {
-    assert.ok(MERGE_VERSION >= 2);
+  it("is aligned with shared PoiMergeVersion.CURRENT (≥3)", () => {
+    assert.ok(MERGE_VERSION >= 3);
   });
 });
 

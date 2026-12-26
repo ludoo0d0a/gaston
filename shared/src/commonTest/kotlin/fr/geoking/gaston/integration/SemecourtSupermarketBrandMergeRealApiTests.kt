@@ -123,7 +123,7 @@ class SemecourtSupermarketBrandMergeRealApiTests {
             )
         }
 
-        // Prefer accurate pump coords for enrich: live DataGouv geom can be >300 m from Auchan.
+        // Prefer accurate pump coords for enrich: live DataGouv geom can be >100 m from Auchan.
         val stationForMerge = semecourt.copy(
             brand = null,
             poiCategory = PoiCategory.Gas,

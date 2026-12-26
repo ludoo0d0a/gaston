@@ -1,0 +1,190 @@
+{
+  "snapshot_date": "2026-12-26",
+  "source": "https://gas-api.ovh/api/station-search",
+  "stations": [
+    {
+      "id": "02148f81-9289-4022-ac6e-1709896ac564",
+      "name": "CENTRE COMMERCIAL",
+      "latitude": "49.199000",
+      "longitude": "6.150000",
+      "address": "VOIE ROMAINE",
+      "city": "SEMéCOURT",
+      "postCode": "57280",
+      "freeway": true,
+      "allDayService": false,
+      "schedules": [
+        {
+          "dayId": 1,
+          "name": "Lundi",
+          "closed": false,
+          "opening": "08:00",
+          "closing": "14:00"
+        },
+        {
+          "dayId": 2,
+          "name": "Mardi",
+          "closed": false,
+          "opening": "08:00",
+          "closing": "14:00"
+        },
+        {
+          "dayId": 3,
+          "name": "Mercredi",
+          "closed": false,
+          "opening": "08:00",
+          "closing": "14:00"
+        },
+        {
+          "dayId": 4,
+          "name": "Jeudi",
+          "closed": false,
+          "opening": "08:00",
+          "closing": "14:00"
+        },
+        {
+          "dayId": 5,
+          "name": "Vendredi",
+          "closed": false,
+          "opening": "08:00",
+          "closing": "14:00"
+        },
+        {
+          "dayId": 6,
+          "name": "Samedi",
+          "closed": false,
+          "opening": "08:00",
+          "closing": "14:00"
+        },
+        {
+          "dayId": 7,
+          "name": "Dimanche",
+          "closed": false
+        }
+      ],
+      "prices": [
+        {
+          "id": "eb2b6376-7c62-4a01-97e9-6218e2c795c5",
+          "gas": {
+            "id": 6,
+            "name": "E10"
+          },
+          "price": 1.867,
+          "outOfStock": false,
+          "updatedAt": "2026-12-21 10:53:56"
+        },
+        {
+          "id": "e7fac693-93ac-433f-afc4-aa6e12269e6b",
+          "gas": {
+            "id": 3,
+            "name": "SP98"
+          },
+          "price": 1.969,
+          "outOfStock": false,
+          "updatedAt": "2026-12-18 10:51:10"
+        },
+        {
+          "id": "a3ca745e-8f00-4872-8684-38309488fb09",
+          "gas": {
+            "id": 5,
+            "name": "GPLc"
+          },
+          "price": 0.949,
+          "outOfStock": false,
+          "updatedAt": "2026-08-12 11:45:07"
+        },
+        {
+          "id": "b890aff3-2420-4b4d-a7a9-bbd5172977c5",
+          "gas": {
+            "id": 1,
+            "name": "Gazole"
+          },
+          "price": 1.944,
+          "outOfStock": false,
+          "updatedAt": "2026-12-21 10:53:55"
+        },
+        {
+          "id": "2dd895d1-bfb7-4c07-b004-aa1042cbc5d0",
+          "gas": {
+            "id": 4,
+            "name": "E85"
+          },
+          "price": 0.804,
+          "outOfStock": false,
+          "updatedAt": "2026-12-24 11:17:42"
+        }
+      ],
+      "services": [
+        {
+          "id": "b02fa93a-482e-44b4-97e6-026b5b45df7f",
+          "name": "Piste poids lourds"
+        }
+      ],
+      "brand": {
+        "id": "91b98194-2d6d-40d8-b047-d7cd14a08f80",
+        "name": "Auchan hypermarché"
+      },
+      "mapsUrl": {
+        "google": "https://www.google.com/maps/dir/?api=1&destination=49.199000,6.150000",
+        "apple": "https://maps.apple.com/?daddr=49.199000,6.150000&dirflg=d"
+      }
+    },
+    {
+      "id": "c3b03aba-8489-4cdc-83da-3b3160ae4e0e",
+      "name": "Super U Talange",
+      "latitude": "49.241212",
+      "longitude": "6.172033",
+      "address": "Zone commerciale du Triangle",
+      "city": "Talange",
+      "postCode": "57525",
+      "freeway": true,
+      "allDayService": false,
+      "schedules": [],
+      "prices": [
+        {
+          "id": "45353b44-3809-4270-8843-bcba3df2f530",
+          "gas": {
+            "id": 1,
+            "name": "Gazole"
+          },
+          "price": 1.909,
+          "outOfStock": false,
+          "updatedAt": "2026-12-15 05:56:47"
+        },
+        {
+          "id": "bbd08ada-42ba-47d8-8c46-8fecabbd000b",
+          "gas": {
+            "id": 6,
+            "name": "E10"
+          },
+          "price": 1.869,
+          "outOfStock": false,
+          "updatedAt": "2026-12-15 05:56:47"
+        },
+        {
+          "id": "1f4845ca-a417-4277-838f-2168f3297692",
+          "gas": {
+            "id": 3,
+            "name": "SP98"
+          },
+          "price": 1.969,
+          "outOfStock": false,
+          "updatedAt": "2026-12-15 05:56:47"
+        }
+      ],
+      "services": [
+        {
+          "id": "6400a641-96bc-4910-8205-98dfb847ef0c",
+          "name": "Station de gonflage"
+        }
+      ],
+      "brand": {
+        "id": "ceb7f4d1-e04e-4b5c-86e9-927670fa6eb7",
+        "name": "Système U"
+      },
+      "mapsUrl": {
+        "google": "https://www.google.com/maps/dir/?api=1&destination=49.241212,6.172033",
+        "apple": "https://maps.apple.com/?daddr=49.241212,6.172033&dirflg=d"
+      }
+    }
+  ]
+}

@@ -1341,14 +1341,27 @@ class SelectorPoiProvider(
             viewport = null,
         )
         val osmMatch = matchOsmFuelForGasStation(poi, osmCandidates) ?: return poi
-        // Amenities only — do not overwrite DataGouv/GasAPI name, brand, or coordinates.
-        return PoiMerger.enrichAmenitiesFrom(poi, osmMatch)
+        // Amenities always; fill brand only when the station still has none (GasAPI/Etalab gap).
+        val withAmenities = PoiMerger.enrichAmenitiesFrom(poi, osmMatch)
+        if (!PoiMerger.hasNoBrand(withAmenities)) return withAmenities
+        val osmBrand = BrandRegistry.findBrand(osmMatch.name, osmMatch.brand) ?: return withAmenities
+        return withAmenities.copy(
+            brand = osmBrand,
+            name = if (withAmenities.name.isBlank() ||
+                withAmenities.name.startsWith("Station", ignoreCase = true)
+            ) {
+                osmBrand
+            } else {
+                withAmenities.name
+            },
+        )
     }
 
     /**
      * Returns Overpass fuel POIs covering ([latitude], [longitude]) within [radiusKm].
-     * Hits memory → Room hydrate → single-flight Overpass fetch. Always records region
-     * coverage (including empty) so the zone is not re-queried within amenity TTL.
+     * Hits memory → Room hydrate → single-flight Overpass fetch. Records region
+     * coverage on success only (including empty); Overpass errors must not poison
+     * the zone for amenity TTL.
      */
     private suspend fun ensureOsmFuelZoneCached(
         latitude: Double,
@@ -1542,8 +1555,9 @@ class SelectorPoiProvider(
             )
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
+            // Same as supermarket enrich: failures must not mark the zone covered.
             Log.w("SelectorPoiProvider", "Overpass fuel zone fetch failed", e)
-            emptyList()
+            return emptyList()
         }.filter { it.poiCategory == PoiCategory.Gas }
 
         val forEnrichCache = fetched.map { toOsmFuelEnrichCachePoi(it) }
@@ -2129,8 +2143,10 @@ class SelectorPoiProvider(
             )
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
+            // Do NOT record coverage on failure — a 429/timeout used to poison the
+            // region for AMENITY_MS (7 days) and permanently skip brand enrich.
             Log.e("SelectorPoiProvider", "Failed to fetch supermarkets from Overpass", e)
-            emptyList()
+            return emptyList()
         }.filter { it.poiCategory == PoiCategory.Supermarket }
 
         synchronized(cacheLock) {
