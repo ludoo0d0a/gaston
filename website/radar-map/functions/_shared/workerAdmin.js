@@ -45,12 +45,21 @@ export async function workerAdmin(env, incomingRequest, method, path, body) {
     },
     body: body == null ? undefined : JSON.stringify(body),
   });
+  // Read body once — never res.json() then res.text() on the same Response.
   const text = await res.text();
   let data = {};
   try {
     data = text ? JSON.parse(text) : {};
   } catch {
-    data = { raw: text.slice(0, 400) };
+    data = { raw: text.slice(0, 400), message: text.slice(0, 400) };
+  }
+  if (data && typeof data === "object" && data.message == null) {
+    if (typeof data.error === "string") data.message = data.error;
+    else if (data.error && typeof data.error.message === "string") {
+      data.message = data.error.message;
+    } else if (typeof data.raw === "string") {
+      data.message = data.raw;
+    }
   }
   return { ok: res.ok, status: res.status, ...data };
 }

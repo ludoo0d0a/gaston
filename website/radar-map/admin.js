@@ -2,6 +2,8 @@
  * Admin UI — compact M3: reload radars / recompute corridors.
  * Countries come from GET /api/admin (functions/_shared/countries.js).
  */
+import { readResponseJson, responseErrorMessage } from "./lib/httpJson.js";
+
 const statusLine = document.getElementById("statusLine");
 const stats = document.getElementById("stats");
 const actionsLink = document.getElementById("actionsLink");
@@ -84,8 +86,8 @@ async function refreshStatus() {
   stats.innerHTML = "";
   try {
     const res = await fetch("/api/admin", { credentials: "same-origin" });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || res.statusText);
+    const data = await readResponseJson(res);
+    if (!res.ok) throw new Error(responseErrorMessage(data, res.statusText));
     if (data.actions_url) actionsLink.href = data.actions_url;
     if (data.countries?.length) {
       renderCountrySelect(data.countries, data.all);
@@ -149,10 +151,10 @@ async function postAction(payload) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
   });
-  const data = await res.json().catch(async () => ({
-    ok: false,
-    message: await res.text(),
-  }));
+  const data = await readResponseJson(res);
+  if (!data.message && !data.ok) {
+    data.message = responseErrorMessage(data, `HTTP ${res.status}`);
+  }
   showResult(data);
   return data;
 }
@@ -283,8 +285,20 @@ function renderQuota(data) {
     quotaGauges.hidden = true;
     quotaReset.hidden = true;
     quotaHistory.hidden = true;
-    quotaLine.textContent = data?.message || "Quota indisponible";
-    if (data?.error === "analytics_token_missing" || data?.error === "app_api_key_missing") {
+    const errCode =
+      typeof data?.error === "string"
+        ? data.error
+        : data?.error?.code || "";
+    quotaLine.textContent = responseErrorMessage(data, "Quota indisponible");
+    if (
+      errCode === "analytics_token_missing" ||
+      errCode === "access_aud_missing" ||
+      errCode === "access_jwt_missing" ||
+      errCode === "analytics_fetch_failed" ||
+      /token|permission|GraphQL|Access|AUD|503|401|502/i.test(
+        quotaLine.textContent,
+      )
+    ) {
       quotaCard.classList.add("is-warning");
     }
     return;
@@ -356,10 +370,10 @@ async function refreshQuota() {
   quotaLine.textContent = "Chargement…";
   try {
     const res = await fetch("/api/d1-quota", { credentials: "same-origin" });
-    const data = await res.json().catch(async () => ({
-      ok: false,
-      message: await res.text(),
-    }));
+    const data = await readResponseJson(res);
+    if (!data.ok && !data.message) {
+      data.message = responseErrorMessage(data, `HTTP ${res.status}`);
+    }
     renderQuota(data);
   } catch (err) {
     renderQuota({ ok: false, message: err.message });
