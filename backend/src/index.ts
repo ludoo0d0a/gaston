@@ -1,4 +1,5 @@
 import { jsonError, requireApiKey } from "./auth";
+import { getD1Quota } from "./d1Quota";
 import { fuelForecast, fuelHistory } from "./fuel";
 import { parseSearchParams } from "./geo";
 import { searchPois } from "./pois";
@@ -149,6 +150,27 @@ export default {
       }
       const body = await fuelForecast(env, country, fuel);
       return json(body);
+    }
+
+    // D1 Free quota (GraphQL Analytics). Cached ~5 min on the Worker.
+    if (request.method === "GET" && url.pathname === "/v1/admin/d1-quota") {
+      const body = await getD1Quota(env);
+      const status =
+        body.ok
+          ? 200
+          : body.error === "analytics_token_missing" ||
+              body.error === "account_id_missing"
+            ? 503
+            : 502;
+      return withCors(
+        new Response(JSON.stringify(body), {
+          status,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "private, max-age=60",
+          },
+        }),
+      );
     }
 
     // Manual radar overrides (admin). Survives zone re-imports.

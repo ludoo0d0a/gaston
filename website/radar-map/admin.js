@@ -12,6 +12,11 @@ const resultState = document.getElementById("resultState");
 const resultJobs = document.getElementById("resultJobs");
 const resultRaw = document.getElementById("resultRaw");
 const confirmReset = document.getElementById("confirmReset");
+const quotaCard = document.getElementById("quotaCard");
+const quotaLine = document.getElementById("quotaLine");
+const quotaGauges = document.getElementById("quotaGauges");
+const quotaReset = document.getElementById("quotaReset");
+const quotaHistory = document.getElementById("quotaHistory");
 
 /** @type {{ code: string, label: string, flag: string, sourceHint?: string, geofabrikRegion?: string }[]} */
 let countries = [];
@@ -249,4 +254,116 @@ document.getElementById("btnOverrideDelete").addEventListener("click", async () 
   });
 });
 
+function fmtNum(n) {
+  return new Intl.NumberFormat("fr-FR").format(Math.round(n || 0));
+}
+
+function fmtBytes(n) {
+  const mb = (n || 0) / (1024 * 1024);
+  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} Go`;
+  return `${mb.toFixed(1)} Mo`;
+}
+
+function gaugeRow(label, usedLabel, pct, state) {
+  const w = Math.min(100, Math.max(0, pct || 0));
+  return `<div class="quota-row is-${state || "ok"}">
+    <div class="quota-row-meta"><span>${label}</span><strong>${usedLabel} · ${pct}%</strong></div>
+    <div class="quota-bar" role="progressbar" aria-valuenow="${w}" aria-valuemin="0" aria-valuemax="100"><i style="width:${w}%"></i></div>
+  </div>`;
+}
+
+function renderQuota(data) {
+  quotaCard.classList.remove("is-warning", "is-blocked");
+  if (!data?.ok) {
+    quotaGauges.hidden = true;
+    quotaReset.hidden = true;
+    quotaHistory.hidden = true;
+    quotaLine.textContent = data?.message || "Quota indisponible";
+    if (data?.error === "analytics_token_missing" || data?.error === "app_api_key_missing") {
+      quotaCard.classList.add("is-warning");
+    }
+    return;
+  }
+  const today = data.today;
+  const storage = data.storage;
+  const overall = [today.state, storage.state].includes("blocked")
+    ? "blocked"
+    : [today.state, storage.state].includes("warning")
+      ? "warning"
+      : "ok";
+  if (overall !== "ok") quotaCard.classList.add(`is-${overall}`);
+  const cached = data.cached ? " · cache" : "";
+  quotaLine.textContent =
+    overall === "blocked"
+      ? `Bloqué — reset ${data.reset_at_paris} (Paris)${cached}`
+      : overall === "warning"
+        ? `Attention (≥80%) — reset ${data.reset_at_paris} (Paris)${cached}`
+        : `OK — reset ${data.reset_at_paris} (Paris)${cached}`;
+
+  quotaGauges.hidden = false;
+  quotaGauges.innerHTML = [
+    gaugeRow(
+      "Lectures (jour)",
+      `${fmtNum(today.rows_read)} / ${fmtNum(data.limits.rows_read_day)}`,
+      today.rows_read_pct,
+      today.state === "ok" && today.rows_read_pct >= 80 ? "warning" : today.state,
+    ),
+    gaugeRow(
+      "Écritures (jour)",
+      `${fmtNum(today.rows_written)} / ${fmtNum(data.limits.rows_written_day)}`,
+      today.rows_written_pct,
+      today.state === "ok" && today.rows_written_pct >= 80
+        ? "warning"
+        : today.state,
+    ),
+    gaugeRow(
+      `Stockage ${storage.database_name}`,
+      `${fmtBytes(storage.bytes)} / ${fmtBytes(data.limits.storage_bytes_db)}`,
+      storage.pct_db,
+      storage.state,
+    ),
+    gaugeRow(
+      "Stockage compte",
+      `${fmtBytes(storage.account_bytes)} / ${fmtBytes(data.limits.storage_bytes_account)}`,
+      storage.pct_account,
+      storage.state,
+    ),
+  ].join("");
+
+  quotaReset.hidden = false;
+  quotaReset.textContent = `Reset quotidien 00:00 UTC = ${data.reset_at_paris} Europe/Paris · TTL cache ${data.cache_ttl_s}s`;
+
+  const hist = data.history || [];
+  quotaHistory.hidden = hist.length === 0;
+  quotaHistory.innerHTML = hist
+    .map((d) => {
+      const h = Math.min(100, d.rows_read_pct || 0);
+      const label = d.date.slice(5).replace("-", "/");
+      return `<div class="quota-hist-day is-${d.state}" title="${d.date}: ${fmtNum(d.rows_read)} reads (${d.rows_read_pct}%)">
+        <div class="quota-hist-bar"><i style="height:${h}%"></i></div>
+        <span class="quota-hist-label">${label}</span>
+      </div>`;
+    })
+    .join("");
+}
+
+async function refreshQuota() {
+  quotaLine.textContent = "Chargement…";
+  try {
+    const res = await fetch("/api/d1-quota", { credentials: "same-origin" });
+    const data = await res.json().catch(async () => ({
+      ok: false,
+      message: await res.text(),
+    }));
+    renderQuota(data);
+  } catch (err) {
+    renderQuota({ ok: false, message: err.message });
+  }
+}
+
+document.getElementById("btnQuotaRefresh").addEventListener("click", () => {
+  void refreshQuota();
+});
+
 void refreshStatus();
+void refreshQuota();

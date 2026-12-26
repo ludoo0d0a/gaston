@@ -25,5 +25,9 @@
       // Create with: npx wrangler r2 bucket create gaston-dumps
       "bucket_name": "gaston-dumps"
     }
-  ]
+  ],
+  "vars": {
+    // Same id as d1_databases[0].database_id — used by /v1/admin/d1-quota.
+    "D1_DATABASE_ID": "c7cab17b-418e-4f3a-af93-20940801a192"
+  }
 }

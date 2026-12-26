@@ -151,6 +151,13 @@ jobs:
       - name: Install Node deps
         working-directory: backend
         run: npm ci
+      - name: Preflight D1 Free quota (abort if exhausted)
+        if: ${{ steps.set.outputs.target == 'remote' }}
+        working-directory: backend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=400000 --min-writes-remaining=5000 --allow-missing
       - name: Apply D1 migrations (once per run)
         working-directory: backend
         env:
@@ -189,6 +196,12 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq osmium-tool
           osmium --version
+      - name: Preflight D1 Free quota (abort if exhausted)
+        if: ${{ needs.plan.outputs.target == 'remote' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=400000 --min-writes-remaining=5000 --allow-missing
       - name: Ingest OSM approaches (${{ matrix.region }})
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}

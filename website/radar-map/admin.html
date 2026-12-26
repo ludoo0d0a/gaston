@@ -36,6 +36,17 @@
       <ul class="admin-stats" id="stats"></ul>
     </section>
 
+    <section class="m3-card admin-quota" id="quotaCard" aria-live="polite">
+      <div class="m3-card-head">
+        <h2>Quota D1 Free</h2>
+        <button type="button" class="m3-text-btn" id="btnQuotaRefresh">Actualiser</button>
+      </div>
+      <p class="admin-status-line" id="quotaLine">Chargement…</p>
+      <div class="quota-gauges" id="quotaGauges" hidden></div>
+      <p class="m3-hint" id="quotaReset" hidden></p>
+      <div class="quota-history" id="quotaHistory" hidden></div>
+    </section>
+
     <section class="m3-card">
       <div class="m3-field">
         <label class="m3-label" for="countrySelect">Pays</label>
