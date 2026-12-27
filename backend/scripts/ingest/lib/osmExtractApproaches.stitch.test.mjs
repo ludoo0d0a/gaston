@@ -582,6 +582,22 @@ describe("Geofabrik fallback URL", () => {
       osmFrExtractUrl("europe/luxembourg/luxembourg-latest.osm.pbf"),
       "https://download.openstreetmap.fr/extracts/europe/luxembourg-latest.osm.pbf",
     );
+    assert.equal(
+      osmFrExtractUrl("europe/france/guyane/guyane-latest.osm.pbf"),
+      "https://download.openstreetmap.fr/extracts/south-america/guyane-latest.osm.pbf",
+    );
+    assert.equal(
+      osmFrExtractUrl("europe/france/guadeloupe/guadeloupe-latest.osm.pbf"),
+      "https://download.openstreetmap.fr/extracts/central-america/guadeloupe-latest.osm.pbf",
+    );
+    assert.equal(
+      osmFrExtractUrl("europe/france/martinique/martinique-latest.osm.pbf"),
+      "https://download.openstreetmap.fr/extracts/central-america/martinique-latest.osm.pbf",
+    );
+    assert.equal(
+      osmFrExtractUrl("europe/france/reunion/reunion-latest.osm.pbf"),
+      "https://download.openstreetmap.fr/extracts/africa/reunion-latest.osm.pbf",
+    );
   });
 });
 

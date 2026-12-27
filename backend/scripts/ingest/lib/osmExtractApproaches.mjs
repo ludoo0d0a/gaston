@@ -77,6 +77,14 @@ export function geofabrikUrl(relativePath) {
   return `${GEOFABRIK_BASE}/${relativePath}`;
 }
 
+/** DOM extracts live outside europe/france on the openstreetmap.fr mirror. */
+const OSM_FR_DOM_EXTRACT = {
+  guadeloupe: "central-america/guadeloupe-latest.osm.pbf",
+  martinique: "central-america/martinique-latest.osm.pbf",
+  guyane: "south-america/guyane-latest.osm.pbf",
+  reunion: "africa/reunion-latest.osm.pbf",
+};
+
 /**
  * openstreetmap.fr extract mirror. Hyphenated Geofabrik région folders become
  * underscores, and the nested région directory is flattened.
@@ -89,6 +97,10 @@ export function osmFrExtractUrl(relativePath) {
   const m = /^europe\/france\/[^/]+\/(.+)-latest\.osm\.pbf$/.exec(p);
   if (!m) return `https://download.openstreetmap.fr/extracts/${p}`;
   const slug = m[1].replaceAll("-", "_");
+  const hyphen = m[1];
+  if (OSM_FR_DOM_EXTRACT[hyphen]) {
+    return `https://download.openstreetmap.fr/extracts/${OSM_FR_DOM_EXTRACT[hyphen]}`;
+  }
   return `https://download.openstreetmap.fr/extracts/europe/france/${slug}-latest.osm.pbf`;
 }
 
