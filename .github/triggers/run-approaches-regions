@@ -1,4 +1,4 @@
-# Remaining regions after D1 Free reset (2026-12-27 00:00 UTC).
+# Remaining regions after D1 Free reset (2026-12-27 00:00 UTC). Re-run after queryD1 import fix.
 # 9 métropole interrupted by quota + 4 DOM + Luxembourg.
 # Do not expand to full France here — run one matrix at a time.
 languedoc-roussillon

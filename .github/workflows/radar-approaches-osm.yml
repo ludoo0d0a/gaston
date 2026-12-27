@@ -436,7 +436,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          npx wrangler r2 object get gaston-dumps radar-tiles/v2/manifest.json --file /tmp/manifest.json
+          npx wrangler r2 object get gaston-dumps/radar-tiles/v2/manifest.json --file /tmp/manifest.json --remote
           python3 - <<'PY'
           import json
           m=json.load(open("/tmp/manifest.json"))

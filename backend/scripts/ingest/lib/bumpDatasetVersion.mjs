@@ -2,7 +2,8 @@
  * Bump app_meta.radar_dataset_version after a successful radar ingest.
  * Invalidates Worker Cache API / ETag / browser IDB keys that embed the version.
  */
-import { queryD1, runSql, sqlString } from "./d1.mjs";
+import { runSql, sqlString } from "./d1.mjs";
+import { queryD1 } from "./d1Query.mjs";
 
 const KEY = "radar_dataset_version";
 
