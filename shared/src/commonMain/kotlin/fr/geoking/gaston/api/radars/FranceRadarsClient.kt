@@ -184,9 +184,9 @@ data class FranceRadarRecord(
     val bidirectional: Boolean = false,
 ) {
     fun toPoi(): Poi {
-        // Neutral POI label — alert UX must use DangerZone / AAC copy, not "Radar X km/h".
-        val speedLabel = if (vma != null && vma > 0) "$vma km/h" else null
-        val title = if (speedLabel != null) "Zone $speedLabel" else "Zone de vigilance ($type)"
+        // Display title uses web category logic (Radar ville / autoroute / …).
+        // Alert TTS still uses DangerZoneAlertCopy ("zone de danger"), not this name.
+        val title = RadarDisplayName.format(type = type, vma = vma)
         return Poi(
             id = "fr_radar_$id",
             name = title,

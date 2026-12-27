@@ -158,8 +158,8 @@ data class LuxembourgRadarRecord(
     val year: String? = null,
 ) {
     fun toPoi(): Poi {
-        val title = tranche?.takeIf { it.isNotBlank() } ?: "Zone de vigilance"
-        val address = listOfNotNull(direction, oppositeDirection)
+        val title = RadarDisplayName.format(type = "FIXE", vma = null)
+        val address = listOfNotNull(tranche, direction, oppositeDirection)
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()

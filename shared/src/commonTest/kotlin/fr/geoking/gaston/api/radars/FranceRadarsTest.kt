@@ -73,14 +73,14 @@ Numéro de radar;Type de radar;Date de mise en service;VMA ;Latitude; Longitude
         val poi = record.toPoi()
 
         assertEquals("fr_radar_12014", poi.id)
-        assertEquals("Zone 110 km/h", poi.name)
+        assertEquals("Radar autoroute 110", poi.name)
         assertEquals(PoiCategory.Radar, poi.poiCategory)
         assertEquals(48.8566, poi.latitude, 0.0001)
         assertEquals(2.3522, poi.longitude, 0.0001)
         assertFalse(poi.isElectric)
         assertEquals("FranceRadars", poi.source)
         assertEquals("110", poi.rawSourceData?.get("vma"))
-        assertFalse(poi.name.contains("Radar", ignoreCase = true))
+        assertFalse(poi.name.contains("Zone", ignoreCase = true))
     }
 
     @Test
@@ -139,7 +139,7 @@ Numéro de radar;Type de radar;Date de mise en service;VMA ;Latitude; Longitude
         assertTrue(results.isNotEmpty())
         assertTrue(results.any { it.id == "fr_radar_12014" })
         assertTrue(results.all { it.poiCategory == PoiCategory.Radar })
-        assertTrue(results.none { it.name.contains("Radar", ignoreCase = true) })
+        assertTrue(results.all { it.name.startsWith("Radar ") })
 
         val records = client.getRecordsNear(48.8566, 2.3522, radiusKm = 10.0)
         assertTrue(records.any { it.id == "12014" })

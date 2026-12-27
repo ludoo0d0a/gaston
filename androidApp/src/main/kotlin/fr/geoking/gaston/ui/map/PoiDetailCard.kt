@@ -64,7 +64,11 @@ fun PoiDetailCard(
     val selected = isSelected()
     val favorite = isFavorite()
     val resolvedAvailability = poi.resolveAvailabilitySummary(availabilitySummary)
-    val rawSiteName = poi.siteName?.takeIf { it.isNotBlank() } ?: poi.name
+    val rawSiteName = when {
+        poi.poiCategory == PoiCategory.Radar ->
+            fr.geoking.gaston.api.radars.RadarDisplayName.format(poi)
+        else -> poi.siteName?.takeIf { it.isNotBlank() } ?: poi.name
+    }
     val isGenericName = isGenericStationName(rawSiteName)
     val brandInfo = BrandHelper.getBrandInfoForPoi(poi)
     val locationSummary = buildList {

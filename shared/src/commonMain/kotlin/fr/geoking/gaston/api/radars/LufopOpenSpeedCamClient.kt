@@ -349,12 +349,11 @@ data class LufopOpenSpeedCamRecord(
     val flash: String? = null,
 ) {
     fun toPoi(): Poi {
-        val speedLabel = if (vma != null && vma > 0) "$vma km/h" else null
-        val title = when {
-            !name.isNullOrBlank() -> name
-            speedLabel != null -> "Zone $speedLabel"
-            else -> "Zone de vigilance ($type)"
-        }
+        val title = RadarDisplayName.format(
+            type = type,
+            vma = vma,
+            legacyName = name,
+        )
         val address = listOfNotNull(voie, commune)
             .map { it.trim() }
             .filter { it.isNotEmpty() }

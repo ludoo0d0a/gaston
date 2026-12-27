@@ -205,12 +205,21 @@ class OverpassProvider(
             )
 
             val apiName = if (category == PoiCategory.Radar) {
-                el.tags["maxspeed"]?.let { "Zone $it km/h" } ?: el.name(lang)
+                val vmaDigits = el.tags["maxspeed"]?.filter { ch -> ch.isDigit() }?.toIntOrNull()
+                fr.geoking.gaston.api.radars.RadarDisplayName.format(
+                    type = "FIXE",
+                    vma = vmaDigits,
+                    roadClass = el.tags["highway"]?.takeIf { it != "speed_camera" },
+                    legacyName = el.name(lang),
+                )
             } else {
                 el.name(lang)
             }
 
-            val name = if (el.tags["name:$lang"] != null) {
+            // Radar titles are already localized French labels — do not run OverpassTranslator.
+            val name = if (category == PoiCategory.Radar) {
+                apiName
+            } else if (el.tags["name:$lang"] != null) {
                 apiName
             } else {
                 OverpassTranslator.translate(apiName, lang) ?: apiName
@@ -235,6 +244,7 @@ class OverpassProvider(
                         val digits = maxspeed.filter { ch -> ch.isDigit() }
                         put("vma", digits.ifBlank { maxspeed })
                     }
+                    put("type", "FIXE")
                     put("highway", "speed_camera")
                     el.tags["direction"]?.takeIf { it.isNotBlank() }?.let { dir ->
                         put(fr.geoking.gaston.aac.DangerZoneTriangle.RAW_DIRECTION, dir)
