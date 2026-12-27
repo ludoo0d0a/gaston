@@ -6,6 +6,7 @@
 
 import {
   R2_PREFIX,
+  cellKeysForLookup,
   cellObjectKey,
   manifestObjectKey,
 } from "./radarTileScheme";
@@ -70,6 +71,10 @@ export async function putR2TileJson(
 export type RadarTilesManifest = {
   scheme: string;
   version: string;
+  /** Prior dataset version — Worker may read legacy versioned cell keys from it. */
+  previous_version?: string | null;
+  /** `stable-v1` when cells live at radar-tiles/v2/cells/{cell}.json */
+  cell_key_scheme?: string | null;
   generated_at: string;
   counts: {
     radars: number;
@@ -126,21 +131,31 @@ export async function getRadarTilesManifest(
   }
 }
 
+/**
+ * Load one geohash cell. Prefer stable keys; fall back to versioned paths so
+ * hash-diff republishes that only uploaded N changed cells under a new
+ * `{version}/` prefix still resolve the unchanged majority.
+ */
 export async function getRadarCellTile(
   env: Env,
   version: string,
   cell: string,
+  fallbackVersions: string[] = [],
 ): Promise<object | null> {
   const bucket = env.DUMPS;
   if (!bucket) return null;
-  try {
-    const obj = await bucket.get(cellObjectKey(version, cell));
-    if (!obj) return null;
-    const text = await obj.text();
-    return text ? (JSON.parse(text) as object) : null;
-  } catch {
-    return null;
+  const keys = cellKeysForLookup(cell, version, fallbackVersions);
+  for (const key of keys) {
+    try {
+      const obj = await bucket.get(key);
+      if (!obj) continue;
+      const text = await obj.text();
+      if (text) return JSON.parse(text) as object;
+    } catch {
+      /* try next key */
+    }
   }
+  return null;
 }
 
 export async function putRadarCellTile(
@@ -152,7 +167,7 @@ export async function putRadarCellTile(
   const bucket = env.DUMPS;
   if (!bucket) return false;
   try {
-    await bucket.put(cellObjectKey(version, cell), JSON.stringify(body), {
+    await bucket.put(cellObjectKey(cell), JSON.stringify(body), {
       httpMetadata: { contentType: "application/json; charset=utf-8" },
       customMetadata: { dataset_version: version, cell },
     });

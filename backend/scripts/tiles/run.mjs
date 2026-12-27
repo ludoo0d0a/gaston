@@ -5,13 +5,28 @@
  *   node scripts/tiles/run.mjs --fixture
  *   node scripts/tiles/run.mjs --from-dumps [--upload] [--dry-run]
  *   node scripts/tiles/run.mjs --from-d1 [--upload]   # after Free D1 reset; quota preflight
+ *   node scripts/tiles/run.mjs --migrate-stable [--also=ver1,ver2] [--dry-run]
+ *     Copy versioned R2 cells → stable keys (fixes hash-diff orphans).
  */
-import { readFileSync, existsSync, readdirSync, mkdirSync } from "node:fs";
+import {
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  readdirSync,
+  mkdirSync,
+} from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { buildRadarTiles, readManifest } from "./buildTiles.mjs";
-import { planAndUploadTiles, writeUploadPlan } from "./uploadTiles.mjs";
+import {
+  planAndUploadTiles,
+  writeUploadPlan,
+  migrateVersionedCellsToStable,
+} from "./uploadTiles.mjs";
+import {
+  CELL_KEY_SCHEME_STABLE,
+} from "./tileScheme.mjs";
 import {
   loadRadarZonesForTiles,
   loadRadarApproachesForTiles,
@@ -25,6 +40,12 @@ const OUT_ROOT = join(BACKEND_ROOT, ".cache/radar-tiles");
 
 function argFlag(name) {
   return process.argv.includes(`--${name}`);
+}
+
+function argValue(name) {
+  const prefix = `--${name}=`;
+  const hit = process.argv.find((a) => a.startsWith(prefix));
+  return hit ? hit.slice(prefix.length) : null;
 }
 
 function loadNdjson(path) {
@@ -155,12 +176,77 @@ function fetchRemoteManifest() {
 }
 
 async function main() {
+  const upload = argFlag("upload");
+  const dryRun = argFlag("dry-run") || (!upload && !argFlag("migrate-stable"));
+  const localD1 = argFlag("local");
+
+  if (argFlag("migrate-stable")) {
+    const remote = fetchRemoteManifest();
+    if (!remote?.tiles?.length) {
+      console.error(
+        JSON.stringify({
+          event: "tiles_migrate_no_manifest",
+          hint: "Remote radar-tiles/v2/manifest.json missing or empty",
+        }),
+      );
+      process.exit(1);
+    }
+    const also = (argValue("also") || "my58rlrd-tiles,my5byrvr-tiles")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const versions = [
+      remote.version,
+      remote.previous_version,
+      ...also,
+    ].filter(Boolean);
+    const uniq = [...new Set(versions)];
+    const result = migrateVersionedCellsToStable({
+      manifest: remote,
+      versions: uniq,
+      dryRun: argFlag("dry-run"),
+    });
+    // Stamp stable scheme + previous_version on the live manifest.
+    if (!argFlag("dry-run")) {
+      const stamped = {
+        ...remote,
+        cell_key_scheme: CELL_KEY_SCHEME_STABLE,
+        previous_version: remote.previous_version || uniq[1] || null,
+      };
+      mkdirSync(OUT_ROOT, { recursive: true });
+      const path = join(OUT_ROOT, "manifest.json");
+      writeFileSync(path, JSON.stringify(stamped, null, 2), "utf8");
+      const put = spawnSync(
+        "npx",
+        [
+          "wrangler",
+          "r2",
+          "object",
+          "put",
+          "gaston-dumps/radar-tiles/v2/manifest.json",
+          "--file",
+          path,
+          "--content-type",
+          "application/json; charset=utf-8",
+          "--remote",
+        ],
+        { cwd: BACKEND_ROOT, encoding: "utf8" },
+      );
+      if (put.status !== 0) {
+        throw new Error(
+          `manifest put failed: ${(put.stderr || put.stdout || "").slice(0, 400)}`,
+        );
+      }
+    }
+    console.log(
+      JSON.stringify({ event: "tiles_migrated_stable", versions: uniq, ...result }),
+    );
+    return;
+  }
+
   const useFixture = argFlag("fixture");
   const fromD1 = argFlag("from-d1");
   const fromDumps = argFlag("from-dumps") || (!useFixture && !fromD1);
-  const upload = argFlag("upload");
-  const dryRun = argFlag("dry-run") || !upload;
-  const localD1 = argFlag("local");
 
   let input;
   if (useFixture) {

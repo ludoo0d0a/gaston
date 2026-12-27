@@ -187,6 +187,40 @@ body {
   grid-area: 1 / 1;
 }
 
+/* Circular M3 map FABs (zoom / compass / geolocate). */
+.map-page .maplibregl-ctrl-top-left {
+  top: calc(var(--app-top-bar-height, 3.5rem) + 0.55rem);
+  left: 0.65rem;
+}
+.map-page .maplibregl-ctrl-group {
+  background: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 999px;
+  box-shadow: var(--md-sys-elev-1);
+  overflow: hidden;
+}
+.map-page .maplibregl-ctrl-group button {
+  width: 2.65rem;
+  height: 2.65rem;
+  background-color: transparent;
+}
+.map-page .maplibregl-ctrl-group button + button {
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+.map-page .maplibregl-ctrl-group button:hover {
+  background-color: var(--md-sys-color-secondary-container);
+}
+.map-page .maplibregl-ctrl-group button:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--md-sys-color-primary);
+}
+.map-page .maplibregl-ctrl-icon {
+  filter: none;
+}
+.map-page .maplibregl-user-location-dot,
+.map-page .maplibregl-user-location-accuracy-circle {
+  z-index: 1;
+}
+
 .radar-sheet {
   --sheet-peek: 4.75rem;
   --sheet-half: min(48vh, 22rem);

@@ -14,8 +14,11 @@ Heavy radar geometry is **precomputed in GitHub Actions** and stored as JSON til
 
 ### Objects
 
-- `radar-tiles/v2/manifest.json` — current version, `generated_at`, counts, **per-country** + **per-region** stats, tile hashes, optional `github_run_url`
-- `radar-tiles/v2/{version}/cells/{cell}.json` — radars + approaches for that cell (overrides already applied at build)
+- `radar-tiles/v2/manifest.json` — current version, `previous_version`, `cell_key_scheme` (`stable-v1`), counts, **per-country** + **per-region** stats, tile hashes, optional `github_run_url`
+- `radar-tiles/v2/cells/{cell}.json` — **stable** cell payload (preferred; hash-diff safe across version bumps)
+- `radar-tiles/v2/{version}/cells/{cell}.json` — legacy versioned cells (Worker read fallback during migration)
+
+> **Incident (2026-12-27):** a hash-diff republish bumped `manifest.version` while uploading only ~8 changed cells under the new `{version}/` prefix. Unchanged cells (Metz / Thionville / Luxembourg…) stayed under the previous prefix → web map assembled 0 radars. Fix: stable cell keys + Worker fallback to `previous_version` / last full publish.
 
 ### Region stats (admin)
 
@@ -70,11 +73,15 @@ node scripts/tiles/run.mjs --from-dumps --upload
 
 # From remote D1 (after Free reset) — GraphQL quota preflight, then R2 upload
 node scripts/tiles/run.mjs --from-d1 --upload
+
+# One-shot: copy versioned R2 cells → stable keys (empty-map recovery)
+node scripts/tiles/run.mjs --migrate-stable --also=my58rlrd-tiles,my5byrvr-tiles
 ```
 
-Workflow: **Radar tiles (R2)** (`.github/workflows/radar-tiles.yml`) — modes `from-d1` / `from-dumps` / `fixture`.  
+Workflow: **Radar tiles (R2)** (`.github/workflows/radar-tiles.yml`) — modes `from-d1` / `from-dumps` / `fixture` / `migrate-stable`.  
 **Radar approaches (OSM)** ends with a `publish-tiles` job (`--from-d1 --upload`) after the region matrix.  
-Admin **Recalculer** on a region dispatches OSM approaches + tiles (`from-d1`).
+Admin **Recalculer** on a region dispatches OSM approaches + tiles (`from-d1`).  
+First publish after this change re-uploads **all** cells to stable keys once (`cell_key_scheme` migration); later runs stay hash-diff.
 
 ## Migration
 

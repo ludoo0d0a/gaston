@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "from-d1 | from-dumps | fixture"
+        description: "from-d1 | from-dumps | fixture | migrate-stable"
         required: true
         default: "from-d1"
         type: choice
@@ -16,6 +16,7 @@ on:
           - from-d1
           - from-dumps
           - fixture
+          - migrate-stable
       upload:
         description: "Upload changed tiles to R2"
         required: true
@@ -87,6 +88,11 @@ jobs:
               ;;
             from-dumps)
               node scripts/tiles/run.mjs --from-dumps $EXTRA
+              ;;
+            migrate-stable)
+              # One-shot: copy versioned cells → stable keys (fixes empty web map
+              # after hash-diff republish that only uploaded N changed cells).
+              node scripts/tiles/run.mjs --migrate-stable --also=my58rlrd-tiles,my5byrvr-tiles
               ;;
             *)
               node scripts/tiles/run.mjs --fixture $EXTRA

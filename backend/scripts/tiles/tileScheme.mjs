@@ -2,7 +2,8 @@
  * Radar tile scheme: geohash-5 primary; split to geohash-6 when > MAX_RADARS_PER_TILE.
  * R2 layout:
  *   radar-tiles/v2/manifest.json
- *   radar-tiles/v2/{version}/cells/{cell}.json
+ *   radar-tiles/v2/cells/{cell}.json          ← stable (hash-diff safe)
+ *   radar-tiles/v2/{version}/cells/{cell}.json ← legacy (read fallback only)
  */
 import { createHash } from "node:crypto";
 import { encodeGeohash } from "../ingest/lib/geohash.mjs";
@@ -12,6 +13,7 @@ export const TILE_PRECISION = 5;
 export const TILE_SPLIT_PRECISION = 6;
 export const MAX_RADARS_PER_TILE = 200;
 export const R2_PREFIX = "radar-tiles/v2";
+export const CELL_KEY_SCHEME_STABLE = "stable-v1";
 
 export function cellForPoint(lat, lon, precision = TILE_PRECISION) {
   return encodeGeohash(lat, lon, precision);
@@ -21,7 +23,14 @@ export function manifestObjectKey() {
   return `${R2_PREFIX}/manifest.json`;
 }
 
-export function cellObjectKey(version, cell) {
+/** Stable cell key — preferred. (version arg ignored if passed for back-compat.) */
+export function cellObjectKey(cellOrVersion, maybeCell) {
+  const cell = maybeCell == null ? cellOrVersion : maybeCell;
+  return `${R2_PREFIX}/cells/${encodeURIComponent(cell)}.json`;
+}
+
+/** Legacy versioned cell key (pre stable-v1). */
+export function cellObjectKeyVersioned(version, cell) {
   return `${R2_PREFIX}/${encodeURIComponent(version)}/cells/${encodeURIComponent(cell)}.json`;
 }
 
@@ -85,7 +94,9 @@ export function buildEmptyManifest(version, { generatedAt = new Date().toISOStri
     precision: TILE_PRECISION,
     split_precision: TILE_SPLIT_PRECISION,
     max_radars_per_tile: MAX_RADARS_PER_TILE,
+    cell_key_scheme: CELL_KEY_SCHEME_STABLE,
     version,
+    previous_version: null,
     generated_at: generatedAt,
     counts: { radars: 0, approaches: 0, tiles: 0, by_country: {} },
     tiles: [],
