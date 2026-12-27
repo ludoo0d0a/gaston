@@ -27,7 +27,47 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import fr.geoking.gaston.R
-import kotlin.math.cos
+
+/** MapLibre/Mapbox scale bar math (512px tiles). Pure for unit tests. */
+object MapScaleMath {
+    /** Classic Web Mercator constant is for 256px tiles. */
+    private const val MERCATOR_MPP_AT_EQUATOR_Z0 = 156543.03392
+    private const val WEB_MERCATOR_TILE_SIZE = 256.0
+    /** MapLibre Native / Mapbox GL default tile size. */
+    const val MAPLIBRE_TILE_SIZE = 512.0
+    private const val TARGET_BAR_DP = 80.0
+
+    private val NICE_DISTANCES_M = doubleArrayOf(
+        1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0,
+        1000.0, 2000.0, 5000.0, 10000.0, 20000.0, 50000.0, 100000.0, 200000.0, 500000.0,
+    )
+
+    data class Result(val widthDp: Double, val distanceMeters: Double, val label: String)
+
+    /**
+     * Meters per density-independent pixel at [zoom]/[latitude] for MapLibre (512 tiles).
+     * Using the 256-only formula doubles the label (e.g. "2 km" for a 1 km bar).
+     */
+    fun metersPerDp(zoom: Float, latitude: Double, tileSize: Double = MAPLIBRE_TILE_SIZE): Double {
+        val classic256 =
+            MERCATOR_MPP_AT_EQUATOR_Z0 * kotlin.math.cos(Math.toRadians(latitude)) /
+                Math.pow(2.0, zoom.toDouble())
+        return classic256 * (WEB_MERCATOR_TILE_SIZE / tileSize)
+    }
+
+    fun compute(zoom: Float, latitude: Double, tileSize: Double = MAPLIBRE_TILE_SIZE): Result {
+        val mpp = metersPerDp(zoom, latitude, tileSize).coerceAtLeast(1e-9)
+        val targetMeters = TARGET_BAR_DP * mpp
+        val selected = NICE_DISTANCES_M.minByOrNull { kotlin.math.abs(it - targetMeters) } ?: 100.0
+        val widthDp = selected / mpp
+        val label = if (selected >= 1000.0) {
+            "${(selected / 1000.0).toInt()} km"
+        } else {
+            "${selected.toInt()} m"
+        }
+        return Result(widthDp = widthDp, distanceMeters = selected, label = label)
+    }
+}
 
 @Composable
 fun MapOverlayWidgets(
@@ -73,9 +113,10 @@ fun MapZoomControls(
     enabledZoomIn: Boolean = true,
     enabledZoomOut: Boolean = true
 ) {
+    // Nearly joined +/- pair (0–2 dp) so the zoom control reads as one grouped control.
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         SmallFloatingActionButton(
@@ -134,7 +175,7 @@ fun MapControlsOverlay(
 ) {
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         if (onResetNorth != null) {
@@ -204,26 +245,8 @@ fun MapScaleWidget(
     modifier: Modifier = Modifier
 ) {
     val (scaleWidthDp, distanceText) = remember(zoom, latitude) {
-        // Standard Mercator projection calculation (meters per coordinate pixel / DP)
-        val metersPerPixel = 156543.03392 * cos(Math.toRadians(latitude)) / Math.pow(2.0, zoom.toDouble())
-
-        // Target scale length on screen: about 80dp
-        val targetMeters = 80.0 * metersPerPixel
-
-        val distances = doubleArrayOf(
-            1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0,
-            1000.0, 2000.0, 5000.0, 10000.0, 20000.0, 50000.0, 100000.0, 200000.0, 500000.0
-        )
-        val selectedDistance = distances.minByOrNull { Math.abs(it - targetMeters) } ?: 100.0
-        val widthDp = (selectedDistance / metersPerPixel).dp
-
-        val text = if (selectedDistance >= 1000.0) {
-            "${(selectedDistance / 1000.0).toInt()} km"
-        } else {
-            "${selectedDistance.toInt()} m"
-        }
-
-        Pair(widthDp, text)
+        val scale = MapScaleMath.compute(zoom = zoom, latitude = latitude)
+        Pair(scale.widthDp.dp, scale.label)
     }
 
     Column(

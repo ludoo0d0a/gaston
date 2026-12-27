@@ -20,6 +20,7 @@ import fr.geoking.gaston.poi.Poi
 import fr.geoking.gaston.radar.RadarMapOverlayPolicy
 import fr.geoking.gaston.ui.map.PhoneMapPoiHitTest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 import org.maplibre.android.camera.CameraPosition
@@ -72,12 +73,28 @@ fun LibreMap(
         }
     }
 
-    val targetLat = userLat ?: initialCameraPosition.first.latitude
-    val targetLon = userLon ?: initialCameraPosition.first.longitude
-
-    LaunchedEffect(targetLat, targetLon, drawCorridors) {
-        if (drawCorridors) {
-            fr.geoking.gaston.radar.RadarCorridorStore.request(targetLat, targetLon)
+    // Prefer camera center so panning loads corridors for the view; fall back to user GPS.
+    LaunchedEffect(mapLibreMap, drawCorridors, userLat, userLon) {
+        if (!drawCorridors) return@LaunchedEffect
+        val map = mapLibreMap
+        if (map != null) {
+            val listener = MapLibreMap.OnCameraIdleListener {
+                val target = map.cameraPosition.target ?: return@OnCameraIdleListener
+                fr.geoking.gaston.radar.RadarCorridorStore.request(target.latitude, target.longitude)
+            }
+            map.addOnCameraIdleListener(listener)
+            map.cameraPosition.target?.let { t ->
+                fr.geoking.gaston.radar.RadarCorridorStore.request(t.latitude, t.longitude)
+            }
+            try {
+                awaitCancellation()
+            } finally {
+                map.removeOnCameraIdleListener(listener)
+            }
+        } else {
+            val lat = userLat ?: initialCameraPosition.first.latitude
+            val lon = userLon ?: initialCameraPosition.first.longitude
+            fr.geoking.gaston.radar.RadarCorridorStore.request(lat, lon)
         }
     }
     val corridorRings by fr.geoking.gaston.radar.RadarCorridorStore.rings.collectAsState()
