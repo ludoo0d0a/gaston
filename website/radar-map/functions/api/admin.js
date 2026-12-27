@@ -374,7 +374,7 @@ export async function onRequestPost(context) {
         "radar-tiles.yml",
         "Radar tiles (R2)",
         {
-          mode: "from-dumps",
+          mode: "from-d1",
           upload: "true",
         },
       ),

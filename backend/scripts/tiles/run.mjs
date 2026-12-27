@@ -1,16 +1,22 @@
 #!/usr/bin/env node
 /**
- * Build (+ optional R2 upload) radar tiles from dumps / fixtures — no D1 by default.
+ * Build (+ optional R2 upload) radar tiles from dumps / fixtures / D1.
  *
  *   node scripts/tiles/run.mjs --fixture
  *   node scripts/tiles/run.mjs --from-dumps [--upload] [--dry-run]
- *   node scripts/tiles/run.mjs --from-d1   # explicit; soft-aborts if quota low
+ *   node scripts/tiles/run.mjs --from-d1 [--upload]   # after Free D1 reset; quota preflight
  */
 import { readFileSync, existsSync, readdirSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
 import { buildRadarTiles, readManifest } from "./buildTiles.mjs";
 import { planAndUploadTiles, writeUploadPlan } from "./uploadTiles.mjs";
+import {
+  loadRadarZonesForTiles,
+  loadRadarApproachesForTiles,
+  loadRadarOverrides,
+} from "../ingest/lib/d1Query.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BACKEND_ROOT = join(__dirname, "../..");
@@ -95,31 +101,65 @@ function loadFromDumps() {
   return { radars, approaches, overrides: [] };
 }
 
+function runQuotaPreflight({ minReads = 200_000, minWrites = 2_000 } = {}) {
+  const check = join(__dirname, "../ingest/lib/d1QuotaCheck.mjs");
+  const result = spawnSync(
+    process.execPath,
+    [
+      check,
+      `--min-reads-remaining=${minReads}`,
+      `--min-writes-remaining=${minWrites}`,
+      "--allow-missing",
+    ],
+    { cwd: BACKEND_ROOT, encoding: "utf8", env: process.env },
+  );
+  if (result.stdout) process.stdout.write(result.stdout);
+  if (result.stderr) process.stderr.write(result.stderr);
+  return result.status ?? 1;
+}
+
+function loadFromD1({ local = false } = {}) {
+  const radars = loadRadarZonesForTiles({ local });
+  const approaches = loadRadarApproachesForTiles({ local });
+  const overrides = loadRadarOverrides({ local });
+  return { radars, approaches, overrides };
+}
+
 async function main() {
   const useFixture = argFlag("fixture");
   const fromD1 = argFlag("from-d1");
   const fromDumps = argFlag("from-dumps") || (!useFixture && !fromD1);
   const upload = argFlag("upload");
   const dryRun = argFlag("dry-run") || !upload;
+  const localD1 = argFlag("local");
 
-  if (fromD1) {
-    // Soft-abort: tile path must not burn Free D1 until owner opts in after reset.
-    console.error(
-      JSON.stringify({
-        event: "tiles_from_d1_refused",
-        message:
-          "Use --from-dumps or --fixture until D1 Free reset; then wire --from-d1 with quota preflight.",
-      }),
-    );
-    process.exit(2);
+  let input;
+  if (useFixture) {
+    input = loadFixture();
+  } else if (fromD1) {
+    const rc = runQuotaPreflight({ minReads: 200_000, minWrites: 2_000 });
+    if (rc === 2) {
+      console.error(
+        JSON.stringify({
+          event: "tiles_from_d1_skipped_quota",
+          message: "D1 Free quota too low — skip tile build until 00:00 UTC",
+        }),
+      );
+      process.exit(2);
+    }
+    if (rc !== 0) process.exit(rc);
+    input = loadFromD1({ local: localD1 });
+  } else {
+    input = loadFromDumps();
   }
 
-  const input = useFixture ? loadFixture() : loadFromDumps();
   if (!input.radars.length) {
     console.error(
       JSON.stringify({
         event: "tiles_no_radars",
-        hint: "Pass --fixture or place dumps under backend/.cache/dumps/",
+        hint: fromD1
+          ? "D1 has no radar zones — run Radars seed France / Luxembourg first"
+          : "Pass --fixture, --from-d1, or place dumps under backend/.cache/dumps/",
       }),
     );
     process.exit(1);

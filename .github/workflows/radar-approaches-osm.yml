@@ -66,13 +66,14 @@ on:
         default: ""
         type: string
   # workflow_dispatch only works once this file is on the default branch.
-  # Until then, touch these trigger paths on the PR branch.
+  # Feature branches: touch trigger paths below (do not use the old #419 branch).
   push:
-    branches: [cursor/radar-road-geometry-api-7005]
+    branches: [cursor/radar-tiles-remaining-regions-7005]
     paths:
       - ".github/triggers/run-france-approaches"
       - ".github/triggers/run-luxembourg-approaches"
       - ".github/triggers/run-approaches-regions"
+      - ".github/workflows/radar-approaches-osm.yml"
   schedule:
     # Weekly Sunday 04:00 UTC — Lorraine only (low write + bbox-filtered reads).
     # Coverage is skipped on schedule to avoid JOIN scans that burned Free D1 reads.
@@ -389,3 +390,84 @@ jobs:
             echo ""
             echo "Stitch policy: A2+C1 unnamed class+turn / B1 name stop / C1+C3 ambiguous+prefer non-link / D1 no roundabout / E1 carriageway / F3+F1 direction else single leg / G2 enforcement from/to. SNAP_M=120. Manual overrides take precedence."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # After approaches land in D1: build geohash tiles from D1 and publish to R2.
+  publish-tiles:
+    needs: [plan, ingest-osm]
+    if: ${{ always() && needs.plan.outputs.skip_remote != '1' && needs.plan.outputs.target == 'remote' && needs.plan.outputs.fixture != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Preflight D1 Free quota (soft-skip tiles if exhausted)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +e
+          node scripts/ingest/lib/d1QuotaCheck.mjs --min-reads-remaining=200000 --min-writes-remaining=2000 --allow-missing
+          rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::warning::D1 Free quota too low — skipping R2 tile publish until 00:00 UTC"
+            echo "skip_tiles=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          exit "$rc"
+      - name: Build + upload radar tiles from D1
+        if: ${{ env.skip_tiles != '1' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/tiles/run.mjs --from-d1 --upload
+      - name: Verify R2 manifest published
+        if: ${{ env.skip_tiles != '1' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx wrangler r2 object get gaston-dumps radar-tiles/v2/manifest.json --file /tmp/manifest.json
+          python3 - <<'PY'
+          import json
+          m=json.load(open("/tmp/manifest.json"))
+          print("version=", m.get("version"))
+          print("generated_at=", m.get("generated_at"))
+          c=m.get("counts") or {}
+          print("counts=", json.dumps(c))
+          countries=m.get("countries") or []
+          print("### Countries")
+          for row in countries:
+            print(f"- {row.get('country')}: radars={row.get('radars')} with_approaches={row.get('with_approaches')} coverage={row.get('coverage_pct')}%")
+          print("### Regions (radars>0)")
+          for row in sorted(m.get("regions") or [], key=lambda r: r.get("region") or ""):
+            if not row.get("radars"):
+              continue
+            print(f"- {row.get('region')}: radars={row.get('radars')} with_approaches={row.get('with_approaches')} coverage={row.get('coverage_pct')}% status={row.get('status')}")
+          if not m.get("version"):
+            raise SystemExit("manifest missing version")
+          PY
+          {
+            echo "### R2 tiles published"
+            echo ""
+            echo "\`\`\`"
+            python3 -c 'import json;m=json.load(open("/tmp/manifest.json"));print(json.dumps({"version":m.get("version"),"counts":m.get("counts"),"countries":m.get("countries")},indent=2))'
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload local tile artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: radar-tiles-from-d1
+          path: backend/.cache/radar-tiles/
+          if-no-files-found: ignore
+          retention-days: 14

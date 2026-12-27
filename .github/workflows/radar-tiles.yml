@@ -1,5 +1,6 @@
 # Build precomputed geohash radar tiles and upload changed objects to R2.
-# Does NOT seed D1. Prefer --fixture / dumps until Free D1 resets.
+# Prefer --from-d1 after Free D1 reset (zones + approaches already in D1).
+# --from-dumps / --fixture for offline / artifact-based builds.
 
 name: Radar tiles (R2)
 
@@ -7,21 +8,23 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "fixture | from-dumps"
+        description: "from-d1 | from-dumps | fixture"
         required: true
-        default: "fixture"
+        default: "from-d1"
         type: choice
         options:
-          - fixture
+          - from-d1
           - from-dumps
+          - fixture
       upload:
         description: "Upload changed tiles to R2"
         required: true
-        default: false
+        default: true
         type: boolean
   push:
-    branches: [cursor/radar-road-geometry-api-7005]
+    branches: [cursor/radar-tiles-remaining-regions-7005]
     paths:
+      - ".github/triggers/run-radar-tiles"
       - ".github/workflows/radar-tiles.yml"
       - "backend/scripts/tiles/**"
 
@@ -36,6 +39,8 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -49,23 +54,65 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          MODE="${{ github.event.inputs.mode || 'fixture' }}"
-          UPLOAD="${{ github.event.inputs.upload || 'false' }}"
+          set -euo pipefail
+          MODE="${{ github.event.inputs.mode || 'from-d1' }}"
+          UPLOAD="${{ github.event.inputs.upload || 'true' }}"
           if [ "${{ github.event_name }}" = "push" ]; then
-            MODE=fixture
-            UPLOAD=false
+            # Only publish from D1 when the dedicated trigger file changed.
+            # Script-only pushes stay fixture/--dry-run so they never race approaches.
+            CHANGED=$(git diff --name-only HEAD^ HEAD 2>/dev/null || true)
+            if echo "$CHANGED" | grep -q 'triggers/run-radar-tiles'; then
+              MODE=from-d1
+              UPLOAD=true
+            else
+              MODE=fixture
+              UPLOAD=false
+            fi
           fi
-          EXTRA=""
+          EXTRA="--dry-run"
           if [ "$UPLOAD" = "true" ]; then
             EXTRA="--upload"
-          else
-            EXTRA="--dry-run"
           fi
-          if [ "$MODE" = "from-dumps" ]; then
-            node scripts/tiles/run.mjs --from-dumps $EXTRA
-          else
-            node scripts/tiles/run.mjs --fixture $EXTRA
+          case "$MODE" in
+            from-d1)
+              set +e
+              node scripts/tiles/run.mjs --from-d1 $EXTRA
+              rc=$?
+              set -e
+              if [ "$rc" -eq 2 ]; then
+                echo "::warning::Skipped tile build (D1 quota or soft-abort)"
+                exit 0
+              fi
+              exit "$rc"
+              ;;
+            from-dumps)
+              node scripts/tiles/run.mjs --from-dumps $EXTRA
+              ;;
+            *)
+              node scripts/tiles/run.mjs --fixture $EXTRA
+              ;;
+          esac
+      - name: Verify R2 manifest (when upload)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload || github.event_name == 'push' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +e
+          npx wrangler r2 object get gaston-dumps radar-tiles/v2/manifest.json --file /tmp/manifest.json
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning::R2 manifest not readable yet (upload may have been skipped)"
+            exit 0
           fi
+          python3 - <<'PY'
+          import json
+          m=json.load(open("/tmp/manifest.json"))
+          print("version", m.get("version"), "counts", m.get("counts"))
+          for row in m.get("countries") or []:
+            print("country", row)
+          PY
       - name: Upload local tile artifact
         if: always()
         uses: actions/upload-artifact@v4

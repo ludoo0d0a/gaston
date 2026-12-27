@@ -67,16 +67,20 @@ cd backend && node scripts/tiles/run.mjs --fixture --dry-run
 
 # From dumps after OSM NDJSON exists
 node scripts/tiles/run.mjs --from-dumps --upload
+
+# From remote D1 (after Free reset) — GraphQL quota preflight, then R2 upload
+node scripts/tiles/run.mjs --from-d1 --upload
 ```
 
-Workflow: **Radar tiles (R2)** (`.github/workflows/radar-tiles.yml`).  
-Admin **Recalculer** on a region dispatches OSM approaches for that region + tiles rebuild.
+Workflow: **Radar tiles (R2)** (`.github/workflows/radar-tiles.yml`) — modes `from-d1` / `from-dumps` / `fixture`.  
+**Radar approaches (OSM)** ends with a `publish-tiles` job (`--from-d1 --upload`) after the region matrix.  
+Admin **Recalculer** on a region dispatches OSM approaches + tiles (`from-d1`).
 
 ## Migration
 
 1. Generate tiles from dumps/fixtures; upload to R2.
 2. Worker already prefers `/v1/tiles` assembly when manifest exists; D1 path remains fallback.
-3. After 00:00 UTC: finish remaining regions via file/R2 pipeline (not D1 matrix).
+3. After 00:00 UTC: finish remaining regions via OSM approaches matrix + `--from-d1 --upload` (quota preflight).
 4. Keep `radar_overrides` in D1; stop D1-heavy ingest behind explicit flags.
 
 ## App (Room)
