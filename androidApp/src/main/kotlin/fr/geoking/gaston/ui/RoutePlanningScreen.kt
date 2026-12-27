@@ -221,7 +221,7 @@ fun RoutePlanningScreen(
         if (originQuery.length > 2) {
             delay(500)
             try {
-                val remote = geocodingClient.geocode(
+                val remote = geocodingClient.autocomplete(
                     originQuery,
                     limit = 5,
                     biasLatitude = settings.lastKnownLat,
@@ -246,7 +246,7 @@ fun RoutePlanningScreen(
         if (destQuery.length > 2) {
             delay(500)
             try {
-                val remote = geocodingClient.geocode(
+                val remote = geocodingClient.autocomplete(
                     destQuery,
                     limit = 5,
                     biasLatitude = settings.lastKnownLat,
@@ -957,7 +957,7 @@ fun RoutePlanningScreen(
                 Pair(context.getString(R.string.network_current_location), loc.latitude to loc.longitude)
             } else {
                 selectedOrigin?.let { it.label to (it.latitude to it.longitude) } ?: run {
-                    val results = geocodingClient.geocode(originQuery, limit = 1)
+                    val results = geocodingClient.searchSubmitted(originQuery, limit = 1)
                     val first = results.firstOrNull()
                     if (first == null) {
                         loading = false
@@ -970,7 +970,7 @@ fun RoutePlanningScreen(
             }
 
             val destination = selectedDest?.let { it.label to (it.latitude to it.longitude) } ?: run {
-                    val destResults = geocodingClient.geocode(destQuery, limit = 1)
+                    val destResults = geocodingClient.searchSubmitted(destQuery, limit = 1)
                     val destFirst = destResults.firstOrNull()
                     if (destFirst == null) {
                         loading = false

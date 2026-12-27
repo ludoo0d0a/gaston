@@ -159,9 +159,8 @@ fun computePoiCoverage(
 }
 
 /**
- * Primary radar APIs that carry types Overpass does not (e.g. Lufop chantier / travaux).
- * Overpass `highway=speed_camera` alone must not mark Radar coverage complete while these
- * are still selected but never successfully loaded.
+ * Primary radar APIs (Lufop, Luxembourg, France open data). Radar map pins and alerts use
+ * these feeds + R2 approach tiles — not live Overpass `highway=speed_camera`.
  */
 val PRIMARY_RADAR_POI_PROVIDERS: Set<PoiProviderType> = fr.geoking.gaston.poi.RADAR_POI_PROVIDERS
 
@@ -169,8 +168,7 @@ val PRIMARY_RADAR_POI_PROVIDERS: Set<PoiProviderType> = fr.geoking.gaston.poi.RA
  * Providers that still need a network call.
  *
  * When Radar is requested, any selected primary radar API that has never loaded must still
- * be fetched — even if Overpass already populated [PoiCategory.Radar] (OSM fixed cameras).
- * Otherwise temporary / travaux radars (Lufop type 154, often without VMA) stay missing.
+ * be fetched so temporary / travaux radars (Lufop type 154, often without VMA) stay visible.
  */
 fun missingProvidersForCoverage(
     allProviders: Set<PoiProviderType>,
@@ -219,17 +217,23 @@ fun providersForIncrementalFetch(
     if (PoiCategory.Irve in missingCategories || PoiCategory.BatterySwap in missingCategories) {
         result += allProviders.filter { it.providesElectric || it.providesSwap }
     }
+    // Amenities Overpass can fill — exclude Radar (served by primary feeds + R2 tiles).
     val needsAmenityFetch = missingCategories.any {
-        it !in setOf(PoiCategory.Gas, PoiCategory.Irve, PoiCategory.BatterySwap)
+        it !in setOf(
+            PoiCategory.Gas,
+            PoiCategory.Irve,
+            PoiCategory.BatterySwap,
+            PoiCategory.Radar,
+            PoiCategory.Weather,
+            PoiCategory.Traffic,
+        )
     }
     if (needsAmenityFetch && PoiProviderType.Overpass in allProviders) {
         result += PoiProviderType.Overpass
     }
     if (PoiCategory.Radar in missingCategories) {
+        // Primary radar feeds only — never pull Overpass solely for Radar (quota storms).
         result += allProviders.filter { it.providesRadar }
-        if (PoiProviderType.Overpass in allProviders) {
-            result += PoiProviderType.Overpass
-        }
     }
     // If Overpass is an explicit provider for Gas or Irve, and they are missing, include it.
     if (PoiProviderType.Overpass in allProviders) {

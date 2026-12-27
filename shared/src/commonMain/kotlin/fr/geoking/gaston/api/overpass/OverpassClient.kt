@@ -8,6 +8,7 @@ import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.Parameters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -25,8 +26,8 @@ internal const val OVERPASS_USER_AGENT = "gaston-App (contact@geoking.fr)"
  * Client for the [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API) (OpenStreetMap).
  * Queries nodes/ways by OSM tags (e.g. amenity=toilets, amenity=drinking_water).
  * No API key required. Use responsibly (public instances enforce slots + cool-down;
- * this client serializes calls, spaces them, rotates mirrors on 502/503/504, and
- * honors HTTP 429 without flooding).
+ * this client serializes calls, spaces them, rotates distinct-operator mirrors on
+ * failure, and honors HTTP 429 without flooding).
  */
 open class OverpassClient(
     private val client: HttpClient,
@@ -34,26 +35,73 @@ open class OverpassClient(
     /** Minimum gap between Overpass network calls (anti-flood). 0 disables spacing. */
     private val minIntervalMs: Long = DEFAULT_MIN_INTERVAL_MS,
     /**
-     * Overpass interpreter URLs to try (preferred first). On 429/502/503/504 the failing
-     * host is cooled down and the next URL is attempted under the same mutex.
+     * Overpass interpreter URLs to try (preferred first). On 429 / 5xx / timeout /
+     * disguised HTML or remark errors the failing host is cooled down and the next
+     * URL is attempted under the same mutex.
      */
     interpreterUrls: List<String> = DEFAULT_INTERPRETER_URLS,
 ) {
     companion object {
         const val DEFAULT_INTERPRETER_URL = "https://overpass-api.de/api/interpreter"
 
-        /** Public FOSSGIS Overpass instances (same operator family). */
+        /**
+         * Distinct-operator public mirrors (not three FOSSGIS hosts of the same fleet).
+         * Sticky [preferredUrl] keeps the last healthy mirror first.
+         */
         val DEFAULT_INTERPRETER_URLS: List<String> = listOf(
             DEFAULT_INTERPRETER_URL,
-            "https://lz4.overpass-api.de/api/interpreter",
-            "https://z.overpass-api.de/api/interpreter",
+            "https://overpass.kumi.systems/api/interpreter",
+            "https://overpass.private.coffee/api/interpreter",
         )
 
         /** Stay under ~1 req/s on shared public instances (fair-use). */
         const val DEFAULT_MIN_INTERVAL_MS = 1_000L
 
-        /** Capacity errors: skip that host briefly so we stop hammering a full queue. */
-        const val DEFAULT_5XX_COOLDOWN_MS = 30_000L
+        /** Timeout / network / 5xx: skip that host for a few minutes. */
+        const val DEFAULT_SERVER_ERROR_COOLDOWN_MS = 180_000L
+
+        /** Rate-limit (429): longer cooldown so we do not rotate-hammer mirrors. */
+        const val DEFAULT_RATE_LIMIT_COOLDOWN_MS = 600_000L
+
+        @Deprecated("Use DEFAULT_SERVER_ERROR_COOLDOWN_MS", ReplaceWith("DEFAULT_SERVER_ERROR_COOLDOWN_MS"))
+        const val DEFAULT_5XX_COOLDOWN_MS = DEFAULT_SERVER_ERROR_COOLDOWN_MS
+
+        /** True when an HTTP 200 body is an HTML error page, not Overpass JSON. */
+        fun isHtmlErrorBody(body: String): Boolean {
+            val trimmed = body.trimStart()
+            if (trimmed.isEmpty()) return false
+            val head = trimmed.take(64).lowercase()
+            return head.startsWith("<!doctype") ||
+                head.startsWith("<html") ||
+                head.startsWith("<head") ||
+                head.startsWith("<body")
+        }
+
+        /**
+         * True when Overpass returned JSON with a timeout / memory / runtime `remark`
+         * (often still HTTP 200). Those must not be treated as empty successes.
+         */
+        fun hasErrorRemark(body: String): Boolean {
+            val remark = extractRemark(body) ?: return false
+            val lower = remark.lowercase()
+            return "error" in lower ||
+                "timeout" in lower ||
+                "timed out" in lower ||
+                "out of memory" in lower ||
+                "memory" in lower && "limit" in lower ||
+                "runtime error" in lower ||
+                "too many" in lower
+        }
+
+        private fun extractRemark(body: String): String? {
+            val trimmed = body.trimStart()
+            if (!trimmed.startsWith("{")) return null
+            // Lightweight scan — avoid full parse on huge payloads just to read remark.
+            val key = Regex(""""remark"\s*:\s*"((?:\\.|[^"\\])*)"""")
+            return key.find(trimmed)?.groupValues?.getOrNull(1)
+                ?.replace("\\n", "\n")
+                ?.replace("\\\"", "\"")
+        }
     }
 
     private val urls: List<String> = buildList {
@@ -292,8 +340,8 @@ open class OverpassClient(
      * (Apache "Not Acceptable"). Identify the app like Nominatim requests.
      *
      * Serializes requests, spaces them by [minIntervalMs], rotates across [urls] on
-     * HTTP 429 / 502 / 503 / 504 (host cooldown via [RateLimitTracker]), and fails fast
-     * when every mirror is cooling down so we do not flood public instances.
+     * HTTP 429 / 5xx / network failure / disguised HTML or remark errors (host cooldown
+     * via [RateLimitTracker]), and fails fast when every mirror is cooling down.
      */
     protected suspend fun executeQuery(query: String): String {
         val ordered = orderedUrls()
@@ -316,14 +364,55 @@ open class OverpassClient(
                         header(HttpHeaders.UserAgent, OVERPASS_USER_AGENT)
                         header(HttpHeaders.Accept, "*/*")
                     }
-                } finally {
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    RateLimitTracker.recordRateLimit(
+                        url,
+                        defaultCooldownMs = DEFAULT_SERVER_ERROR_COOLDOWN_MS,
+                        responseBody = e.message,
+                    )
+                    lastError = NetworkException(
+                        503,
+                        "Overpass network error on ${RateLimitTracker.extractHost(url)}: ${e.message}",
+                    )
+                    null
+                }.also {
                     lastRequestEndMs = System.currentTimeMillis()
                 }
+                if (response == null) continue
                 val body = response.bodyAsText()
                 val code = response.status.value
                 if (code == 200) {
-                    preferredUrl = url
-                    return@withLock body
+                    when {
+                        isHtmlErrorBody(body) -> {
+                            RateLimitTracker.recordRateLimit(
+                                url,
+                                defaultCooldownMs = DEFAULT_SERVER_ERROR_COOLDOWN_MS,
+                                responseBody = body.take(500),
+                            )
+                            lastError = NetworkException(
+                                502,
+                                "Overpass returned HTML error page: ${body.take(200)}",
+                            )
+                        }
+                        hasErrorRemark(body) -> {
+                            RateLimitTracker.recordRateLimit(
+                                url,
+                                defaultCooldownMs = DEFAULT_SERVER_ERROR_COOLDOWN_MS,
+                                responseBody = body.take(500),
+                            )
+                            lastError = NetworkException(
+                                504,
+                                "Overpass remark error: ${extractRemark(body) ?: body.take(200)}",
+                            )
+                        }
+                        else -> {
+                            preferredUrl = url
+                            return@withLock body
+                        }
+                    }
+                    continue
                 }
                 val retryAfter = response.headers[HttpHeaders.RetryAfter]
                 when (code) {
@@ -331,6 +420,7 @@ open class OverpassClient(
                         RateLimitTracker.recordRateLimit(
                             url,
                             retryAfterHeader = retryAfter,
+                            defaultCooldownMs = DEFAULT_RATE_LIMIT_COOLDOWN_MS,
                             responseBody = body,
                         )
                         lastError = NetworkException(code, "Overpass API error: ${body.take(500)}")
@@ -339,7 +429,7 @@ open class OverpassClient(
                         RateLimitTracker.recordRateLimit(
                             url,
                             retryAfterHeader = retryAfter,
-                            defaultCooldownMs = DEFAULT_5XX_COOLDOWN_MS,
+                            defaultCooldownMs = DEFAULT_SERVER_ERROR_COOLDOWN_MS,
                             responseBody = body,
                         )
                         lastError = NetworkException(code, "Overpass API error: ${body.take(500)}")

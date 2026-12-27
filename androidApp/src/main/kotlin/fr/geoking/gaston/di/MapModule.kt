@@ -98,8 +98,6 @@ import fr.geoking.gaston.api.romania.RomaniaPecoProvider
 import fr.geoking.gaston.api.serbia.SerbiaNisProvider
 import fr.geoking.gaston.api.si.GorivaSiProvider
 import fr.geoking.gaston.api.uk.UkCmaFuelProvider
-import fr.geoking.gaston.api.geocoding.AdresseDataGouvGeocodingClient
-import fr.geoking.gaston.api.geocoding.NominatimGeocodingClient
 import fr.geoking.gaston.api.geocoding.GeocodingClient
 import fr.geoking.gaston.api.transit.BelgiumTransitProvider
 import fr.geoking.gaston.api.transit.FranceTransitProvider
@@ -433,15 +431,10 @@ val mapModule = module {
     }
     single { fr.geoking.gaston.aac.RadarOsmEnricher(get()) }
     single {
-        val noLufopKey = BuildConfig.LUFOP_API_KEY.isBlank()
         fr.geoking.gaston.aac.DangerZoneRepository(
             franceRadarsClient = get(),
             lufopOpenSpeedCamClient = get(),
             luxembourgRadarsClient = get(),
-            overpassClient = get(),
-            useOsmRadarsFallback = noLufopKey,
-            roadClassifier = get(),
-            radarOsmEnricher = get(),
             roadGeometryRepository = get<fr.geoking.gaston.road.RoomRoadGeometryRepository>(),
         )
     }
@@ -527,8 +520,6 @@ val mapModule = module {
             settingsManager = get(),
             networkService = get(),
             historyRepo = get(),
-            useOsmRadarsFallback = BuildConfig.LUFOP_API_KEY.isBlank(),
-            radarOsmEnricher = get(),
         )
     }
     single { CommunityPoiStorage(androidContext()) }

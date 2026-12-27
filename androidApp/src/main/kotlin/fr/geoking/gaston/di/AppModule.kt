@@ -31,8 +31,10 @@ import com.google.firebase.firestore.FirebaseFirestore
 import fr.geoking.gaston.feature.settings.FirestoreSettingsSync
 import androidx.room.Room
 import fr.geoking.gaston.persistence.AppDatabase
+import fr.geoking.gaston.api.geocoding.DualGeocodingClient
 import fr.geoking.gaston.api.geocoding.GeocodingClient
 import fr.geoking.gaston.api.geocoding.NominatimGeocodingClient
+import fr.geoking.gaston.api.geocoding.PhotonGeocodingClient
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpRequestRetry
@@ -203,8 +205,11 @@ val appModule = module {
         }
     }
 
-    // Used by the phone dashboard "Where to?" autocomplete even before map deps load.
-    single<GeocodingClient> { NominatimGeocodingClient(get()) }
+    // Photon for live typing; Nominatim (throttled) only on submit / fallback.
+    // Available before map deps load so the phone dashboard "Where to?" works early.
+    single { PhotonGeocodingClient(get()) }
+    single { NominatimGeocodingClient(get()) }
+    single<GeocodingClient> { DualGeocodingClient(photon = get(), nominatim = get()) }
 
     // Koin singletons can't be null; keep Firebase deps optional by resolving them safely here.
     single {
