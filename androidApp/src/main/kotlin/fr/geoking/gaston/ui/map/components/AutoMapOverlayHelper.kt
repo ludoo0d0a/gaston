@@ -52,9 +52,9 @@ object AutoMapOverlayHelper {
     }
 
     /**
-     * Shared danger-zone sectors for radar amenity POIs (AFFTAC R + km reminders + 200 m).
-     * Geometry and colours come from [DangerZoneTriangle.overlayRingsForRadarPoi] — no local math.
-     * [toScreenXy] maps each lat/lon to canvas coordinates.
+     * Legacy AFFTAC sector overlays for radar amenity POIs.
+     * No-op unless [fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawLegacySectorOverlays]
+     * — Zone de danger uses [drawRadarRoadCorridors] (R2 approach buffers) instead.
      */
     fun drawRadarDangerZoneTriangles(
         canvas: Canvas,
@@ -63,6 +63,7 @@ object AutoMapOverlayHelper {
         toScreenXy: (lat: Double, lon: Double) -> Pair<Float, Float>,
     ) {
         if (radarPois.isEmpty()) return
+        if (!fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawLegacySectorOverlays()) return
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
         }

@@ -62,9 +62,9 @@ La zone d’alerte suit la **géométrie d’approche** (polyligne amont vers le
 | Virage / bruit GPS / cap ±12° | Toujours alerte si dans le corridor |
 | Tourne avant le radar (cap ~90° hors axe) | Pas d’alerte |
 
-Implémentation app : `DangerZone.approachPaths` + `DangerZoneEvaluator.matchesAnyApproachPath` ; enrichissement via backend `/v1/radar-roads` (`direction=toward_radar`) puis Overpass. Carte web : `danger_corridors` (pas de disque si approches présentes).
+Implémentation app : `DangerZone.approachPaths` + `DangerZoneEvaluator.matchesAnyApproachPath` ; enrichissement via tuiles R2 `/v1/tiles/…` (fallback `/v1/radar-roads`, `direction=toward_radar`). Carte web et **Carte téléphone / AA** (amenity Zone de danger) : corridors amont (`RadarCorridorStore` / `danger_corridors`) — **pas** de secteur / wedge AFFTAC. Sans approche connue : pin radar seul (pas de polygone inventé).
 
-**Caveat :** si le sens d’enforcement est inconnu (`monitoredBearingDegrees` null) et qu’une seule approche existe, le matching route suffit ; sans approches (API / Overpass vides) fallback secteur / cercle AFFTAC historique.
+**Caveat :** si le sens d’enforcement est inconnu (`monitoredBearingDegrees` null) et qu’une seule approche existe, le matching route suffit ; sans approches, l’alerte garde un fallback secteur / cercle AFFTAC historique (affichage carte reste sans wedge).
 
 ## Carte web (MapLibre)
 

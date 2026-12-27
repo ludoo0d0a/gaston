@@ -85,6 +85,29 @@ class RadarRoadCorridorCalculatorTest {
     }
 
     @Test
+    fun approachPathsEmpty_yieldsNoMapRings() {
+        // Map overlay: radar without approach geometry → pin only (no wedge).
+        assertTrue(RadarRoadCorridorCalculator.corridorRingsFromApproachPaths(emptyList()).isEmpty())
+        assertTrue(
+            RadarRoadCorridorCalculator.corridorRingsFromApproachPaths(
+                listOf(listOf(48.85 to 2.35)), // single point — not a path
+            ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun approachPathsBidirectional_oneRingPerPath() {
+        val south = listOf(48.840 to 2.35, 48.845 to 2.35, 48.850 to 2.35)
+        val north = listOf(48.860 to 2.35, 48.855 to 2.35, 48.850 to 2.35)
+        val rings = RadarRoadCorridorCalculator.corridorRingsFromApproachPaths(listOf(south, north))
+        assertEquals(2, rings.size)
+        rings.forEach { ring ->
+            assertTrue(ring.size >= 4)
+            assertEquals(ring.first(), ring.last())
+        }
+    }
+
+    @Test
     fun corridorRingsFallsBackToSyntheticWhenNoRoads() {
         val rings = RadarRoadCorridorCalculator.corridorRings(
             tipLat = 48.8566,

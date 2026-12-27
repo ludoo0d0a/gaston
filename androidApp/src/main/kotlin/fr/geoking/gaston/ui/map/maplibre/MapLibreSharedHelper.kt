@@ -146,7 +146,14 @@ object MapLibreSharedHelper {
             style.getSourceAs<GeoJsonSource>(POI_SOURCE_ID)
                 ?.setGeoJson(FeatureCollection.fromFeatures(features))
         }
-        syncRadarDangerZoneLayer(map, pois)
+        syncRadarDangerZoneLayer(
+            map,
+            if (fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawLegacySectorOverlays()) {
+                pois
+            } else {
+                emptyList()
+            },
+        )
     }
 
     /**
@@ -201,8 +208,9 @@ object MapLibreSharedHelper {
     }
 
     /**
-     * Shared danger-zone sectors around radar amenity POIs (full + km + 200 m rings).
-     * Geometry and colours from [DangerZoneTriangle.overlayRingsForRadarPoi].
+     * Legacy AFFTAC sector overlays (full + km + 200 m rings).
+     * Prefer [syncRadarRoadCorridorLayer] for Zone de danger; this stays empty unless
+     * [fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawLegacySectorOverlays] is on.
      */
     fun syncRadarDangerZoneLayer(map: MapLibreMap, pois: List<Poi>) {
         map.getStyle { style ->

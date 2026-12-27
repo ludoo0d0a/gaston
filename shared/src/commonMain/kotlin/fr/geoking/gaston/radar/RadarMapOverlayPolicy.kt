@@ -12,16 +12,28 @@ import fr.geoking.gaston.FeatureFlag
  * [fr.geoking.gaston.aac.DangerZone.approachPaths] — independent of map overlay.
  *
  * When [FeatureFlag.RADAR] is off: no zones, no approach fetch, no overlay.
+ *
+ * Call sites must still gate on the map "Zone de danger" / `speed_camera` amenity
+ * ([isRadarMapLayerOn]) so nothing paints when that filter is off.
  */
 object RadarMapOverlayPolicy {
     /**
-     * Single-road corridor polygons from backend approaches.
-     * Shown only when [FeatureFlag.RADAR_DEBUG] is on — never on the normal Carte.
+     * Road-following corridor polygons from backend approaches (R2 tiles / radar-roads).
+     * Enabled whenever radar is compiled in — replaces the legacy AFFTAC wedge on Carte.
+     * [FeatureFlag.RADAR_DEBUG] only opens the debug control screen; it does not gate this.
      */
     fun shouldDrawCorridorsOnMap(
         radarEnabled: Boolean = FeatureFlag.RADAR,
-        radarDebug: Boolean = FeatureFlag.RADAR_DEBUG,
-    ): Boolean = radarEnabled && radarDebug
+    ): Boolean = radarEnabled
+
+    /**
+     * Legacy circular sector / pie-slice overlays ([DangerZoneTriangle.overlayRingsForRadarPoi]).
+     * Always off on the map — Zone de danger uses road corridors instead.
+     * Alert hit-testing still uses sectors only when a zone has no approach path.
+     */
+    fun shouldDrawLegacySectorOverlays(
+        radarEnabled: Boolean = FeatureFlag.RADAR,
+    ): Boolean = false && radarEnabled
 
     /** Dense Overpass cyan road web on the map — always off. */
     fun shouldDrawRoadVectorLayer(

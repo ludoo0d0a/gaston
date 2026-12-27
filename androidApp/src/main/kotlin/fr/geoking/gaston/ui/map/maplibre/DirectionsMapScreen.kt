@@ -260,7 +260,14 @@ fun DirectionsMapScreen(
 
                         style.getSourceAs<GeoJsonSource>("poi-source")?.setGeoJson(FeatureCollection.fromFeatures(features))
 
-                        MapLibreSharedHelper.syncRadarDangerZoneLayer(map, filteredPois)
+                        MapLibreSharedHelper.syncRadarDangerZoneLayer(
+                            map,
+                            if (fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawLegacySectorOverlays()) {
+                                filteredPois
+                            } else {
+                                emptyList()
+                            },
+                        )
 
                         // Update route if changed (though it's mostly fixed here)
                         val routePoints = route?.points?.map { org.maplibre.geojson.Point.fromLngLat(it.second, it.first) } ?: emptyList()
