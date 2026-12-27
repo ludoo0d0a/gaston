@@ -28,7 +28,7 @@ import {
   workerAdmin,
 } from "../_shared/workerAdmin.js";
 
-const REF = "cursor/radar-road-geometry-api-7005";
+const REF = "main";
 const ADMIN = "ludovic.valente@gmail.com";
 const REPO = "ludoo0d0a/gaston";
 const API = "https://gaston-api.ludovic-valente.workers.dev";
