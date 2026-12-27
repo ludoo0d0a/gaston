@@ -383,5 +383,7 @@ class RadarPoiMergerTest {
         assertTrue(out.any { it.id == "osc_radar_1" })
         assertTrue(out.any { it.id == "osm:1" })
         assertFalse(out.any { it.id == "osm:99" })
+        // Legacy titles are rewritten for display without changing ids.
+        assertEquals("Radar route 90", out.first { it.id == "osc_radar_1" }.name)
     }
 }

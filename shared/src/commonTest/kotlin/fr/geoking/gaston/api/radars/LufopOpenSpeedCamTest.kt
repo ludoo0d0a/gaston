@@ -126,7 +126,7 @@ class LufopOpenSpeedCamTest {
         val poi = record.toPoi()
 
         assertEquals("osc_radar_173140", poi.id)
-        assertEquals("Zone de danger FR 130", poi.name)
+        assertEquals("Radar autoroute 130", poi.name)
         assertEquals("A4, Les Souhesmes Rampont", poi.address)
         assertEquals(PoiCategory.Radar, poi.poiCategory)
         assertEquals(49.090582, poi.latitude, 0.0001)

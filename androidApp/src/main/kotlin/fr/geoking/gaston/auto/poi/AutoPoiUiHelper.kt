@@ -38,6 +38,9 @@ import fr.geoking.gaston.auto.carIcon
 object AutoPoiUiHelper {
 
     fun poiDisplayName(poi: Poi): String {
+        if (poi.poiCategory == fr.geoking.gaston.poi.PoiCategory.Radar) {
+            return fr.geoking.gaston.api.radars.RadarDisplayName.format(poi)
+        }
         val raw = poi.siteName?.takeIf { it.isNotBlank() } ?: poi.name
         if (!isGenericStationName(raw) && raw.isNotBlank()) {
             return raw
