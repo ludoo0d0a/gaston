@@ -105,7 +105,7 @@ describe("buildRadarTiles", () => {
     }
   });
 
-  it("upload plan skips unchanged hashes (dry-run)", () => {
+  it("upload plan skips unchanged hashes once stable scheme is active (dry-run)", () => {
     const dir = mkdtempSync(join(tmpdir(), "gaston-tiles-up-"));
     try {
       const first = buildRadarTiles({
@@ -114,6 +114,7 @@ describe("buildRadarTiles", () => {
         outDir: dir,
         version: "v-a",
       });
+      assert.equal(first.manifest.cell_key_scheme, "stable-v1");
       const { plan: p1 } = planAndUploadTiles({
         outDir: dir,
         manifest: first.manifest,
@@ -122,6 +123,7 @@ describe("buildRadarTiles", () => {
         dryRun: true,
       });
       assert.equal(p1.tiles_upload, first.tileCount);
+      assert.equal(p1.stable_key_migration, true);
 
       const { plan: p2 } = planAndUploadTiles({
         outDir: dir,
@@ -132,6 +134,46 @@ describe("buildRadarTiles", () => {
       });
       assert.equal(p2.tiles_upload, 0);
       assert.equal(p2.tiles_unchanged, first.tileCount);
+      assert.equal(p2.stable_key_migration, false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("hash-diff after versioned-only previous still re-uploads all cells to stable keys", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gaston-tiles-mig-"));
+    try {
+      const first = buildRadarTiles({
+        radars: sampleRadars,
+        approaches: sampleApproaches,
+        outDir: dir,
+        version: "v-legacy",
+      });
+      // Simulate pre-migration manifest (versioned cell keys only).
+      const legacyPrev = {
+        ...first.manifest,
+        cell_key_scheme: undefined,
+        version: "v-legacy",
+      };
+      delete legacyPrev.cell_key_scheme;
+      const second = buildRadarTiles({
+        radars: sampleRadars,
+        approaches: sampleApproaches,
+        outDir: dir,
+        version: "v-new",
+        previousManifest: legacyPrev,
+      });
+      assert.equal(second.manifest.previous_version, "v-legacy");
+      const { plan } = planAndUploadTiles({
+        outDir: dir,
+        manifest: second.manifest,
+        previousManifest: legacyPrev,
+        upload: false,
+        dryRun: true,
+      });
+      assert.equal(plan.stable_key_migration, true);
+      assert.equal(plan.tiles_upload, second.tileCount);
+      assert.equal(plan.tiles_unchanged, 0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

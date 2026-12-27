@@ -1,6 +1,7 @@
 /**
  * Upload changed radar tiles to R2 (hash diff vs previous manifest).
- * Uses wrangler r2 object put against gaston-dumps (DUMPS binding).
+ * Cells use **stable** keys (`radar-tiles/v2/cells/{cell}.json`) so a version
+ * bump never orphans unchanged tiles. Uses wrangler r2 against gaston-dumps.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -8,8 +9,10 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   cellObjectKey,
+  cellObjectKeyVersioned,
   manifestObjectKey,
   R2_PREFIX,
+  CELL_KEY_SCHEME_STABLE,
 } from "./tileScheme.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -45,6 +48,15 @@ function wranglerPut(key, localPath, { dryRun = false } = {}) {
 }
 
 /**
+ * Previous publishes used versioned cell keys. When migrating to stable keys,
+ * every cell must be uploaded once even if its content hash is unchanged.
+ */
+export function needsStableKeyMigration(previousManifest) {
+  if (!previousManifest) return true;
+  return previousManifest.cell_key_scheme !== CELL_KEY_SCHEME_STABLE;
+}
+
+/**
  * @param {{
  *   outDir: string,
  *   manifest: object,
@@ -60,11 +72,12 @@ export function planAndUploadTiles(opts) {
     (prev?.tiles || []).map((t) => [t.cell, t.hash]),
   );
   const version = manifest.version;
+  const migrateStable = needsStableKeyMigration(prev);
   const toUpload = [];
   const unchanged = [];
 
   for (const t of manifest.tiles || []) {
-    if (prevByCell.get(t.cell) === t.hash) {
+    if (!migrateStable && prevByCell.get(t.cell) === t.hash) {
       unchanged.push(t.cell);
       continue;
     }
@@ -74,6 +87,8 @@ export function planAndUploadTiles(opts) {
   const plan = {
     version,
     previous_version: prev?.version || null,
+    cell_key_scheme: CELL_KEY_SCHEME_STABLE,
+    stable_key_migration: migrateStable,
     tiles_total: (manifest.tiles || []).length,
     tiles_upload: toUpload.length,
     tiles_unchanged: unchanged.length,
@@ -91,14 +106,14 @@ export function planAndUploadTiles(opts) {
     if (!existsSync(localPath)) {
       throw new Error(`missing tile file ${localPath}`);
     }
-    const key = cellObjectKey(version, t.cell);
+    const key = cellObjectKey(t.cell);
     wranglerPut(key, localPath, { dryRun: false });
     uploaded.push(key);
   }
 
   const manifestPath = join(outDir, "manifest.json");
   wranglerPut(manifestObjectKey(), manifestPath, { dryRun: false });
-  // Also store versioned copy for rollback / debugging.
+  // Versioned manifest copy for rollback / debugging.
   wranglerPut(
     `${R2_PREFIX}/${encodeURIComponent(version)}/manifest.json`,
     manifestPath,
@@ -107,6 +122,73 @@ export function planAndUploadTiles(opts) {
   plan.class_a_writes_estimate = uploaded.length + 2;
 
   return { plan, uploaded };
+}
+
+/**
+ * Copy versioned R2 cells → stable keys (no local rebuild).
+ * Tries each fallback version until the object is found.
+ *
+ * @param {{
+ *   manifest: object,
+ *   versions: string[],
+ *   dryRun?: boolean,
+ *   limit?: number,
+ * }} opts
+ */
+export function migrateVersionedCellsToStable(opts) {
+  const versions = (opts.versions || []).filter(Boolean);
+  const dryRun = Boolean(opts.dryRun);
+  const limit = opts.limit ?? Infinity;
+  const tiles = opts.manifest?.tiles || [];
+  const migrated = [];
+  const missing = [];
+  let checked = 0;
+
+  for (const t of tiles) {
+    if (checked >= limit) break;
+    checked += 1;
+    const cell = t.cell;
+    const stable = cellObjectKey(cell);
+    let found = false;
+    for (const v of versions) {
+      const legacy = cellObjectKeyVersioned(v, cell);
+      if (dryRun) {
+        migrated.push({ cell, from: legacy, to: stable, dry_run: true });
+        found = true;
+        break;
+      }
+      const tmp = join(BACKEND_ROOT, ".cache", "radar-tiles", "migrate", `${cell}.json`);
+      mkdirSync(dirname(tmp), { recursive: true });
+      const get = spawnSync(
+        "npx",
+        [
+          "wrangler",
+          "r2",
+          "object",
+          "get",
+          `${BUCKET}/${legacy}`,
+          "--file",
+          tmp,
+          "--remote",
+        ],
+        { cwd: BACKEND_ROOT, encoding: "utf8", maxBuffer: 10 * 1024 * 1024 },
+      );
+      if (get.status !== 0) continue;
+      wranglerPut(stable, tmp, { dryRun: false });
+      migrated.push({ cell, from: legacy, to: stable });
+      found = true;
+      break;
+    }
+    if (!found) missing.push(cell);
+  }
+
+  return {
+    checked,
+    migrated: migrated.length,
+    missing: missing.length,
+    missing_cells: missing.slice(0, 20),
+    dry_run: dryRun,
+  };
 }
 
 /** Write a local upload plan JSON (for CI artifacts). */
@@ -118,6 +200,5 @@ export function writeUploadPlan(outDir, plan) {
 }
 
 export function loadJson(path) {
-  if (!existsSync(path)) return null;
   return JSON.parse(readFileSync(path, "utf8"));
 }

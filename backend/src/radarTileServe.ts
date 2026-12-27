@@ -2,7 +2,7 @@
  * Assemble public map / radar-roads payloads from R2 geohash tiles (0 D1 reads).
  */
 import { corridorsForApproaches } from "./dangerCorridor";
-import { cellsForBbox } from "./geohash";
+import { cellsForBbox, encodeGeohash } from "./geohash";
 import {
   PUBLIC_MAP_RADAR_LIMIT,
   selectClosestRadars,
@@ -13,7 +13,6 @@ import {
   getRadarTilesManifest,
   type RadarTilesManifest,
 } from "./r2Tiles";
-import { encodeGeohash } from "./geohash";
 import { TILE_PRECISION, TILE_SPLIT_PRECISION } from "./radarTileScheme";
 
 type TileRadar = {
@@ -85,13 +84,27 @@ export async function assembleFromTiles(
   const seenRadar = new Set<string>();
   const seenApproach = new Set<string>();
 
+  const fallbackVersions = [
+    manifest.previous_version,
+    // Last known good full publish before stable keys (Metz/Lux empty-map incident).
+    "my58rlrd-tiles",
+  ].filter((v): v is string => Boolean(v));
+
+  const manifestCells = new Set((manifest.tiles || []).map((t) => t.cell));
+  let tileHits = 0;
+  let expectedMisses = 0;
   for (const cell of cells) {
     const tile = (await getRadarCellTile(
       env,
       manifest.version,
       cell,
+      fallbackVersions,
     )) as CellTile | null;
-    if (!tile) continue;
+    if (!tile) {
+      if (manifestCells.has(cell)) expectedMisses += 1;
+      continue;
+    }
+    tileHits += 1;
     for (const r of tile.radars || []) {
       if (!r?.id || seenRadar.has(r.id)) continue;
       seenRadar.add(r.id);
@@ -169,8 +182,23 @@ export async function assembleFromTiles(
       dataset_version: manifest.version,
       source: "r2-tiles",
       tile_cells: cells.length,
+      tile_hits: tileHits,
+      tile_expected_misses: expectedMisses,
+      cell_key_scheme: manifest.cell_key_scheme || null,
     },
   };
+
+  // Manifest lists cells for this viewport but none loaded (classic hash-diff
+  // orphan under a new `{version}/` prefix) — return null so callers do not
+  // cache a silent empty "base vide" as a successful R2 payload.
+  const expectedInView = cells.filter((c) => manifestCells.has(c)).length;
+  if (
+    expectedInView > 0 &&
+    tileHits === 0 &&
+    expectedMisses === expectedInView
+  ) {
+    return null;
+  }
 
   return { body, version: manifest.version, cells };
 }

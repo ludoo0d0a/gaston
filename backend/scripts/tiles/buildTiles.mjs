@@ -10,6 +10,7 @@ import {
   assignRadarsToCells,
   hashTilePayload,
   buildEmptyManifest,
+  CELL_KEY_SCHEME_STABLE,
   MAX_RADARS_PER_TILE,
 } from "./tileScheme.mjs";
 import {
@@ -296,8 +297,16 @@ export function buildRadarTiles(opts) {
   const split = {};
   for (const [parent, kids] of splitOf) split[parent] = kids;
 
+  const previousVersion =
+    opts.previousManifest?.version &&
+    opts.previousManifest.version !== version
+      ? opts.previousManifest.version
+      : null;
+
   const manifest = {
     ...buildEmptyManifest(version, { generatedAt }),
+    cell_key_scheme: CELL_KEY_SCHEME_STABLE,
+    previous_version: previousVersion,
     counts: {
       radars: radars.length,
       approaches: approachCount,

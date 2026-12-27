@@ -63,7 +63,31 @@ const map = new maplibregl.Map({
   zoom: hasDeepLink ? 12.5 : 9.2,
 });
 
-map.addControl(new maplibregl.NavigationControl(), "top-left");
+map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-left");
+
+const geolocateCtrl = new maplibregl.GeolocateControl({
+  positionOptions: { enableHighAccuracy: true },
+  trackUserLocation: true,
+  showUserHeading: true,
+  showAccuracyCircle: true,
+});
+map.addControl(geolocateCtrl, "top-left");
+
+function labelGeolocateControl() {
+  const btn =
+    document.querySelector(".maplibregl-ctrl-geolocate") ||
+    geolocateCtrl._container?.querySelector("button");
+  if (!btn) return;
+  btn.setAttribute("aria-label", "Centrer sur ma position");
+  btn.setAttribute("title", "Centrer sur ma position");
+}
+map.once("load", labelGeolocateControl);
+// MapLibre may rebuild the button after first locate — keep FR labels.
+geolocateCtrl.on("geolocate", labelGeolocateControl);
+geolocateCtrl.on("error", () => {
+  labelGeolocateControl();
+  setStatus("Impossible d’obtenir la position (permission ou GPS)", true);
+});
 
 let popup = new maplibregl.Popup({ closeButton: true, maxWidth: "min(360px, 92vw)" });
 let lastData = null;
@@ -433,8 +457,10 @@ async function fetchRadars(query, { fly = false } = {}) {
     msg += ` — limités à ${data.meta.limit} / ${data.meta.total_candidates}`;
   }
   if (nR === 0) {
-    msg +=
-      " — base vide (Radars seed France / Luxembourg + radar-approaches-*)";
+    const fromTiles = data.meta?.source === "r2-tiles";
+    msg += fromTiles
+      ? " — aucun radar dans ce cadre (tuiles R2)"
+      : " — base vide (Radars seed France / Luxembourg + radar-approaches-*)";
   }
   setStatus(msg);
   if (LIMITED) {
