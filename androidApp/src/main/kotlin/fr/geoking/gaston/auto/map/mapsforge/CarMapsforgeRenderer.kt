@@ -406,7 +406,12 @@ class CarMapsforgeRenderer(
         lat = newLat
         lon = newLon
         zoom = newZoom
-        fr.geoking.gaston.radar.RadarCorridorStore.request(newLat, newLon)
+        val radarLayerOn = runCatching {
+            GlobalContext.get().get<SettingsManager>().settings.value.isRadarMapLayerOn()
+        }.getOrDefault(false)
+        if (fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnMap() && radarLayerOn) {
+            fr.geoking.gaston.radar.RadarCorridorStore.request(newLat, newLon)
+        }
         lastPositionUpdateTime = System.currentTimeMillis()
         invalidate()
     }

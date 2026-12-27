@@ -9,10 +9,7 @@ class RadarMapOverlayPolicyTest {
     @Test
     fun radarOff_hidesCorridorsAndMapRoadFetch() {
         assertFalse(
-            RadarMapOverlayPolicy.shouldDrawCorridorsOnMap(
-                radarEnabled = false,
-                radarDebug = true,
-            ),
+            RadarMapOverlayPolicy.shouldDrawCorridorsOnMap(radarEnabled = false),
         )
         assertFalse(
             RadarMapOverlayPolicy.shouldFetchRoadGeometryForMapDisplay(radarEnabled = false),
@@ -20,21 +17,28 @@ class RadarMapOverlayPolicyTest {
         assertFalse(
             RadarMapOverlayPolicy.shouldBuildCorridorsFromOverpassWalk(radarEnabled = false),
         )
+        assertFalse(
+            RadarMapOverlayPolicy.shouldDrawLegacySectorOverlays(radarEnabled = false),
+        )
     }
 
     @Test
-    fun corridorsVisibleOnlyWhenRadarAndDebugOn() {
+    fun corridorsVisibleWhenRadarOn_withoutDebugGate() {
         assertTrue(
-            RadarMapOverlayPolicy.shouldDrawCorridorsOnMap(
-                radarEnabled = true,
-                radarDebug = true,
-            ),
+            RadarMapOverlayPolicy.shouldDrawCorridorsOnMap(radarEnabled = true),
         )
         assertFalse(
-            RadarMapOverlayPolicy.shouldDrawCorridorsOnMap(
-                radarEnabled = true,
-                radarDebug = false,
-            ),
+            RadarMapOverlayPolicy.shouldDrawCorridorsOnMap(radarEnabled = false),
+        )
+    }
+
+    @Test
+    fun legacySectorOverlaysNeverDrawnOnMap() {
+        assertFalse(
+            RadarMapOverlayPolicy.shouldDrawLegacySectorOverlays(radarEnabled = true),
+        )
+        assertFalse(
+            RadarMapOverlayPolicy.shouldDrawLegacySectorOverlays(radarEnabled = false),
         )
     }
 

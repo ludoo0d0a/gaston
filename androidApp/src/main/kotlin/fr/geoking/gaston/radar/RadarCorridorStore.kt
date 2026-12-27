@@ -35,11 +35,12 @@ object RadarCorridorStyle {
 }
 
 /**
- * Process-wide source of backend approach corridor polygons for **debug map overlays**
- * (phone MapLibre / Google Maps / Android Auto) when RADAR_DEBUG is on.
+ * Process-wide source of backend approach corridor polygons for map overlays
+ * (phone MapLibre / Google Maps / Android Auto) when Zone de danger is shown.
  *
- * Alert detection does **not** use this store — it evaluates [DangerZone.approachPaths]
- * via [fr.geoking.gaston.aac.DangerZoneEvaluator] independently of any drawn layer.
+ * Rings come from Worker tiles / `/v1/radar-roads` via [DangerZoneRepository] —
+ * never from Overpass walks. Alert detection does **not** use this store; it evaluates
+ * [DangerZone.approachPaths] via [fr.geoking.gaston.aac.DangerZoneEvaluator] independently.
  */
 object RadarCorridorStore {
     private const val TAG = "RadarCorridorStore"
@@ -70,7 +71,7 @@ object RadarCorridorStore {
     /** Cheap + throttled: call on every location / camera update. */
     @Synchronized
     fun request(lat: Double, lon: Double) {
-        // Overlay rings are debug-only; alert detection never reads this store.
+        // Overlay rings follow Zone de danger / radar amenity; alert detection never reads this store.
         if (!RadarMapOverlayPolicy.shouldDrawCorridorsOnMap()) {
             if (_rings.value.isNotEmpty()) publishRings(emptyList())
             return

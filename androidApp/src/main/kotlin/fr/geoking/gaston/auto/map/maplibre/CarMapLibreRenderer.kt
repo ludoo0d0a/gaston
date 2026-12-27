@@ -217,9 +217,11 @@ class CarMapLibreRenderer(
     }
 
     private fun fetchOverpassRoads() {
-        // Corridor overlay rings: RADAR_DEBUG only. Never fetch Overpass road vectors
-        // for map paint (that drew the turquoise neighbourhood web with RADAR off).
-        if (fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnMap()) {
+        // Corridor overlay rings when Zone de danger / radar amenity is on.
+        // Never fetch Overpass road vectors for map paint.
+        if (fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnMap() &&
+            settingsManager.settings.value.isRadarMapLayerOn()
+        ) {
             fr.geoking.gaston.radar.RadarCorridorStore.request(centerLat, centerLon)
         }
         if (!fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldFetchRoadGeometryForMapDisplay()) {

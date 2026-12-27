@@ -234,8 +234,10 @@ fun MapScreen(
     }
 
     val cameraTarget = cameraPositionState.position.target
-    // Corridor polygons: RADAR_DEBUG only (never on normal Carte). Detection is independent.
-    val drawCorridors = fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnMap()
+    // Road-following corridors when Zone de danger amenity is on (R2 tiles / radar-roads).
+    val drawCorridors =
+        fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnMap() &&
+            settings.isRadarMapLayerOn()
     LaunchedEffect(cameraTarget.latitude, cameraTarget.longitude, drawCorridors) {
         if (drawCorridors) {
             fr.geoking.gaston.radar.RadarCorridorStore.request(cameraTarget.latitude, cameraTarget.longitude)
@@ -633,8 +635,9 @@ fun MapScreen(
 
                         val poisToShow = filteredPois
 
-                        // Road-following corridors: RADAR_DEBUG + radar layer only (not normal Carte).
-                        if (drawCorridors && settings.isRadarMapLayerOn()) {
+                        // Road-following corridors along approach roads (R2 / radar-roads).
+                        // No approach → pin only (no legacy wedge). Bidirectional → one ring per path.
+                        if (drawCorridors) {
                             corridorRings.forEach { overlay ->
                                 if (overlay.points.size < 4) return@forEach
                                 val fill = fr.geoking.gaston.radar.RadarCorridorStyle.fillArgb(overlay.synthetic)
@@ -648,18 +651,20 @@ fun MapScreen(
                             }
                         }
 
-                        // Shared danger-zone sectors (full + km + 200 m) — same API as AA / MapLibre.
-                        poisToShow.filter { it.poiCategory == PoiCategory.Radar }.forEach { poi ->
-                            fr.geoking.gaston.aac.DangerZoneTriangle.overlayRingsForRadarPoi(poi)
-                                .forEach { overlay ->
-                                    if (overlay.points.size < 4) return@forEach
-                                    Polygon(
-                                        points = overlay.points.map { (lat, lon) -> LatLng(lat, lon) },
-                                        strokeColor = Color(overlay.strokeArgb.toLong() and 0xFFFFFFFFL),
-                                        strokeWidth = 3f,
-                                        fillColor = Color(overlay.fillArgb.toLong() and 0xFFFFFFFFL),
-                                    )
-                                }
+                        // Legacy AFFTAC wedges — off; Zone de danger uses road corridors above.
+                        if (fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawLegacySectorOverlays()) {
+                            poisToShow.filter { it.poiCategory == PoiCategory.Radar }.forEach { poi ->
+                                fr.geoking.gaston.aac.DangerZoneTriangle.overlayRingsForRadarPoi(poi)
+                                    .forEach { overlay ->
+                                        if (overlay.points.size < 4) return@forEach
+                                        Polygon(
+                                            points = overlay.points.map { (lat, lon) -> LatLng(lat, lon) },
+                                            strokeColor = Color(overlay.strokeArgb.toLong() and 0xFFFFFFFFL),
+                                            strokeWidth = 3f,
+                                            fillColor = Color(overlay.fillArgb.toLong() and 0xFFFFFFFFL),
+                                        )
+                                    }
+                            }
                         }
 
                         val fuelIdsForCheapest = effectiveEnergies - "electric"
