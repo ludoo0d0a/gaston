@@ -125,6 +125,35 @@ function loadFromD1({ local = false } = {}) {
   return { radars, approaches, overrides };
 }
 
+/** Hash-diff against the live R2 manifest so GHA republish skips unchanged cells. */
+function fetchRemoteManifest() {
+  const dest = join(OUT_ROOT, "previous-manifest.json");
+  const result = spawnSync(
+    "npx",
+    [
+      "wrangler",
+      "r2",
+      "object",
+      "get",
+      "gaston-dumps/radar-tiles/v2/manifest.json",
+      "--file",
+      dest,
+      "--remote",
+    ],
+    { cwd: BACKEND_ROOT, encoding: "utf8", env: process.env },
+  );
+  if (result.status !== 0) {
+    console.warn(
+      JSON.stringify({
+        event: "tiles_prev_manifest_missing",
+        error: String(result.stderr || result.stdout || "r2 get failed").slice(0, 400),
+      }),
+    );
+    return null;
+  }
+  return readManifest(dest);
+}
+
 async function main() {
   const useFixture = argFlag("fixture");
   const fromD1 = argFlag("from-d1");
@@ -166,7 +195,9 @@ async function main() {
   }
 
   mkdirSync(OUT_ROOT, { recursive: true });
-  const prev = readManifest(join(OUT_ROOT, "manifest.json"));
+  const prev =
+    readManifest(join(OUT_ROOT, "manifest.json")) ||
+    (upload && !dryRun ? fetchRemoteManifest() : null);
   const built = buildRadarTiles({
     ...input,
     outDir: OUT_ROOT,

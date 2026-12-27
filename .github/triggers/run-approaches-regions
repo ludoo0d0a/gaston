@@ -1,17 +1,3 @@
-# Remaining regions after D1 Free reset (2026-12-27 00:00 UTC). Re-run after queryD1 import fix.
-# 9 métropole interrupted by quota + 4 DOM + Luxembourg.
-# Do not expand to full France here — run one matrix at a time.
-languedoc-roussillon
-limousin
-picardie
-lorraine
-pays-de-la-loire
-rhone-alpes
-midi-pyrenees
-poitou-charentes
-provence-alpes-cote-d-azur
-guadeloupe
-martinique
+# Retry Guyane after Geofabrik connect failure (OSM.fr DOM extract path).
+# Other remaining regions already ingested 2026-12-27.
 guyane
-reunion
-luxembourg
