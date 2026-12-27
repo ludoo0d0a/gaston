@@ -244,7 +244,17 @@ private fun SectionTitle(text: String) {
 
 @Composable
 private fun DataStatusBlock(status: RadarTileDataStatus) {
+    val apiKeyConfigured = fr.geoking.gaston.BuildConfig.GASTON_API_KEY.isNotBlank()
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            "Worker API key: ${if (apiKeyConfigured) "set" else "MISSING (tiles/corridors disabled)"}",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (apiKeyConfigured) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.error
+            },
+        )
         Text("version: ${status.datasetVersion ?: "—"}", style = MaterialTheme.typography.bodySmall)
         Text("source: ${status.source}", style = MaterialTheme.typography.bodySmall)
         Text(
@@ -254,7 +264,7 @@ private fun DataStatusBlock(status: RadarTileDataStatus) {
         )
         Text(
             "cells net/cache/304: ${status.cellsFromNetwork}/${status.cellsFromCache}/${status.cellsNotModified}" +
-                " · radars ${status.radarCount}",
+                " · radars ${status.radarCount} · approaches ${status.approachCount}",
             style = MaterialTheme.typography.bodySmall,
         )
         if (status.offline) {

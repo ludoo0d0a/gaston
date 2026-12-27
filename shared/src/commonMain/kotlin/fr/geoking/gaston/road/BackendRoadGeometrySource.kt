@@ -47,9 +47,9 @@ class BackendRoadGeometrySource(
             radiusKm = radiusKm,
             provider = preferredProvider,
         ) ?: return emptyList()
-        return response.approaches
-            .mapNotNull { it.toRoadPolyline() }
-            .filter { RoadGeometryRepository.matchesRoadClass(it.highwayType, roadClass) }
+        // Do not filter by [roadClass]: approach geometry is authoritative; zone VMA class
+        // is only a label and often disagrees with OSM highway tags.
+        return response.approaches.mapNotNull { it.toRoadPolyline() }
     }
 
     override suspend fun clearCache() {

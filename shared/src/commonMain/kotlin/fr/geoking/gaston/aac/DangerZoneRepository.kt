@@ -7,7 +7,6 @@ import fr.geoking.gaston.api.radars.LufopOpenSpeedCamClient
 import fr.geoking.gaston.api.radars.LuxembourgRadarsClient
 import fr.geoking.gaston.api.radars.toDangerZone
 import fr.geoking.gaston.road.RoadGeometrySource
-import fr.geoking.gaston.road.RoadPolyline
 import fr.geoking.gaston.shared.location.haversineKm
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -169,35 +168,33 @@ class DangerZoneRepository(
         if (pending.isEmpty()) return
 
         val roads = roadGeometryRepository
-        val polylinesByClass = linkedMapOf<RoadNetworkClass, List<RoadPolyline>>()
         var fetchFailed = false
-        for ((roadClass, zones) in pending.groupBy { it.roadClass }) {
-            if (roads == null || fetchFailed) {
-                polylinesByClass[roadClass] = emptyList()
-                continue
-            }
-            val coverRadiusM = zones.maxOf { zone ->
-                zone.distanceMetersFrom(latitude, longitude) + zone.radiusMeters
-            }
-            val polylines = try {
-                roads.fetchRoadsAround(latitude, longitude, coverRadiusM, roadClass)
+        // One fetch covering all pending zones. Do not filter by zone roadClass —
+        // tile approaches already name the road; class mismatch was dropping corridors.
+        val coverRadiusM = pending.maxOf { zone ->
+            zone.distanceMetersFrom(latitude, longitude) + zone.radiusMeters
+        }
+        val polylines = if (roads == null) {
+            emptyList()
+        } else {
+            try {
+                roads.fetchRoadsAround(
+                    latitude,
+                    longitude,
+                    coverRadiusM,
+                    RoadNetworkClass.Urban, // widest; sources no longer class-filter approaches
+                )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                corridorLog.w(e) { "Approach batch skipped for $roadClass: ${e.message}" }
+                corridorLog.w(e) { "Approach fetch skipped: ${e.message}" }
                 fetchFailed = true
                 emptyList()
             }
-            polylinesByClass[roadClass] = polylines
         }
 
         for (zone in pending) {
-            val polylines = polylinesByClass[zone.roadClass].orEmpty()
-            val backendApproaches = polylines.filter {
-                it.direction == "toward_radar" &&
-                    it.points.size >= 2 &&
-                    (it.radarId == zone.id || tipNearZone(it, zone))
-            }
+            val backendApproaches = polylines.filter { RadarApproachMatching.matchesZone(it, zone) }
             val approachPaths = backendApproaches.map { it.points }
             val rings = if (approachPaths.isNotEmpty()) {
                 RadarRoadCorridorCalculator.corridorRingsFromApproachPaths(approachPaths)
@@ -205,10 +202,13 @@ class DangerZoneRepository(
                 emptyList()
             }
             if (rings.isEmpty()) {
-                stateLock.withLock { corridorAttemptedIds.add(zone.id) }
+                // Retry later when the tiles API was down / unconfigured.
+                if (!fetchFailed && roads != null) {
+                    stateLock.withLock { corridorAttemptedIds.add(zone.id) }
+                }
                 corridorLog.i {
                     "zone ${zone.id}: no backend approaches — no corridor " +
-                        "(polylines=${polylines.size} class=${zone.roadClass})"
+                        "(polylines=${polylines.size} class=${zone.roadClass} fetchFailed=$fetchFailed)"
                 }
                 continue
             }
@@ -244,11 +244,6 @@ class DangerZoneRepository(
                     "class=${zone.roadClass} (backend tiles only)"
             }
         }
-    }
-
-    private fun tipNearZone(road: RoadPolyline, zone: DangerZone): Boolean {
-        val tip = road.points.lastOrNull() ?: return false
-        return haversineKm(tip.first, tip.second, zone.centerLatitude, zone.centerLongitude) * 1000.0 <= 120.0
     }
 
     private suspend fun collectRecords(

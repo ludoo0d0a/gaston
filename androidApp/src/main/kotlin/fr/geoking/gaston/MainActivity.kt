@@ -87,7 +87,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import fr.geoking.gaston.ui.components.DisclaimerDialog
@@ -1014,13 +1013,14 @@ fun MainUI(
                 }
 
                 if (settings.debugBarEnabled || settings.debugLoggingEnabled) {
+                    // Sit below the layers FAB (TopEnd ~16+48dp), clear of the bottom
+                    // compass / locate / zoom stack — previous 1/3-from-bottom bias overlapped compass.
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(end = 8.dp)
+                            .padding(top = 72.dp, end = 8.dp)
                             .zIndex(10f),
-                        // ~1/3 from the bottom (verticalBias 0 = center, 1 = bottom).
-                        contentAlignment = BiasAlignment(horizontalBias = 1f, verticalBias = 1f / 3f)
+                        contentAlignment = Alignment.TopEnd
                     ) {
                         GastonDebugLogOverlay()
                     }

@@ -31,6 +31,8 @@ env:
   FUELPRICES_DK_KEY: ${{ secrets.FUELPRICES_DK_KEY }}
   NSW_FUELCHECK_KEY: ${{ secrets.NSW_FUELCHECK_KEY }}
   NSW_FUELCHECK_SECRET: ${{ secrets.NSW_FUELCHECK_SECRET }}
+  GASTON_API_KEY: ${{ secrets.GASTON_API_KEY }}
+  GASTON_API_BASE_URL: ${{ secrets.GASTON_API_BASE_URL }}
 
 jobs:
   secrets-check:

@@ -29,10 +29,10 @@ class TileRoadGeometrySource(
     ): List<RoadPolyline> {
         val radiusKm = (radiusMeters + 150.0) / 1000.0
         val bundle = tileRepository.fetchAround(latitude, longitude, radiusKm)
+        // Keep every approach in range — [DangerZoneRepository] matches by radar id / tip.
+        // Filtering by [roadClass] dropped valid corridors when OSM class ≠ VMA heuristic.
         return with(BackendRoadGeometrySource) {
-            bundle.approaches
-                .mapNotNull { it.toRoadPolyline() }
-                .filter { RoadGeometryRepository.matchesRoadClass(it.highwayType, roadClass) }
+            bundle.approaches.mapNotNull { it.toRoadPolyline() }
         }
     }
 
