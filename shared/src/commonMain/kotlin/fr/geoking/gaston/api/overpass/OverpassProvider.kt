@@ -11,6 +11,8 @@ import fr.geoking.gaston.poi.PoiProvider
 import fr.geoking.gaston.poi.PoiSearchRequest
 import fr.geoking.gaston.poi.RestaurantDetails
 import fr.geoking.gaston.shared.platform.getSystemLanguage
+import kotlin.math.PI
+import kotlin.math.cos
 
 /**
  * [PoiProvider] that fetches amenities (toilets, water, camping, caravan, picnic, etc.) from OpenStreetMap
@@ -22,6 +24,36 @@ class OverpassProvider(
     private val radiusKm: Int = 5,
     private val limit: Int = 200
 ) : PoiProvider {
+
+    companion object {
+        /** Same cap as radial queries — zoomed-out viewports must not send huge bboxes. */
+        const val MAX_QUERY_RADIUS_KM = 30
+
+        /**
+         * Intersects the map viewport bbox with a circle of [maxRadiusKm] around the center.
+         * Returns null when the viewport has no explicit bounds (caller uses radius only).
+         */
+        fun capViewportBbox(
+            centerLat: Double,
+            centerLng: Double,
+            viewport: MapViewport?,
+            maxRadiusKm: Int = MAX_QUERY_RADIUS_KM,
+        ): MapViewport? {
+            val minLat = viewport?.minLat ?: return null
+            val maxLat = viewport.maxLat ?: return null
+            val minLng = viewport.minLng ?: return null
+            val maxLng = viewport.maxLng ?: return null
+            val r = maxRadiusKm.coerceIn(1, MAX_QUERY_RADIUS_KM).toDouble()
+            val deltaLat = r / 111.0
+            val deltaLng = r / (111.0 * cos(centerLat * PI / 180.0)).coerceAtLeast(0.01)
+            return viewport.copy(
+                minLat = maxOf(minLat, centerLat - deltaLat),
+                maxLat = minOf(maxLat, centerLat + deltaLat),
+                minLng = maxOf(minLng, centerLng - deltaLng),
+                maxLng = minOf(maxLng, centerLng + deltaLng),
+            )
+        }
+    }
 
     override fun supportedCategories(): Set<PoiCategory> = setOf(
         PoiCategory.Gas,
@@ -47,8 +79,8 @@ class OverpassProvider(
 
     override suspend fun search(request: PoiSearchRequest): List<Poi> {
         val effectiveRadiusKm = request.viewport
-            ?.let { radiusKmFromMapViewport(request.latitude, request.longitude, it).coerceIn(1, 30) }
-            ?: radiusKm
+            ?.let { radiusKmFromMapViewport(request.latitude, request.longitude, it).coerceIn(1, MAX_QUERY_RADIUS_KM) }
+            ?: radiusKm.coerceIn(1, MAX_QUERY_RADIUS_KM)
 
         val cat = request.categories.ifEmpty { supportedCategories() }
         val wanted = cat.filter { it in supportedCategories() }
@@ -80,6 +112,14 @@ class OverpassProvider(
             PoiCategory.Parking in wanted || PoiCategory.Gas in wanted || PoiCategory.Irve in wanted ||
             PoiCategory.BatterySwap in wanted || PoiCategory.WaterBody in wanted ||
             PoiCategory.Supermarket in wanted || PoiCategory.Cafe in wanted
+        // Cap zoomed-out viewport bboxes to the same max radius as the radial query
+        // (raw min/max Lat/Lng used to send continent-sized Overpass requests).
+        val capped = capViewportBbox(
+            centerLat = request.latitude,
+            centerLng = request.longitude,
+            viewport = request.viewport,
+            maxRadiusKm = effectiveRadiusKm,
+        )
         val elements = if (needsWays) {
             client.queryNodesAndWaysWithTagFilters(
                 latitude = request.latitude,
@@ -87,10 +127,10 @@ class OverpassProvider(
                 radiusKm = effectiveRadiusKm,
                 tagFilters = tagFilters,
                 limit = limit,
-                minLat = request.viewport?.minLat,
-                maxLat = request.viewport?.maxLat,
-                minLng = request.viewport?.minLng,
-                maxLng = request.viewport?.maxLng
+                minLat = capped?.minLat,
+                maxLat = capped?.maxLat,
+                minLng = capped?.minLng,
+                maxLng = capped?.maxLng,
             )
         } else {
             client.queryNodesWithTagFilters(
@@ -99,10 +139,10 @@ class OverpassProvider(
                 radiusKm = effectiveRadiusKm,
                 tagFilters = tagFilters,
                 limit = limit,
-                minLat = request.viewport?.minLat,
-                maxLat = request.viewport?.maxLat,
-                minLng = request.viewport?.minLng,
-                maxLng = request.viewport?.maxLng
+                minLat = capped?.minLat,
+                maxLat = capped?.maxLat,
+                minLng = capped?.minLng,
+                maxLng = capped?.maxLng,
             )
         }
         val lang = getSystemLanguage()

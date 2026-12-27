@@ -106,10 +106,6 @@ class SelectorPoiProvider(
     private val settingsManager: SettingsManager,
     private val networkService: NetworkService,
     private val historyRepo: StationPriceHistoryRepository? = null,
-    /** When true (no Lufop API key), inject Overpass for Radar amenity fetches. */
-    private val useOsmRadarsFallback: Boolean = false,
-    /** OSM direction enrich for Lufop/LU map radar pins (triangles / sense). */
-    private val radarOsmEnricher: fr.geoking.gaston.aac.RadarOsmEnricher? = null,
 ) : PoiProvider, CoroutineScope {
 
     override val coroutineContext = SupervisorJob() + Dispatchers.IO
@@ -207,9 +203,10 @@ class SelectorPoiProvider(
     }
 
     /**
-     * When the danger-zone / speed_camera amenity is requested, always query
-     * [PoiProviderType.LufopOpenSpeedCam], [PoiProviderType.LuxembourgRadars], and
-     * Overpass `highway=speed_camera` (map pins). [radarOsmEnricher] still refines Lufop direction.
+     * When the danger-zone amenity is requested, always query primary radar feeds
+     * ([PoiProviderType.LufopOpenSpeedCam], [PoiProviderType.LuxembourgRadars]).
+     * Corridors / approaches come from R2 tiles — do **not** inject Overpass
+     * `highway=speed_camera` (quota / rate-limit storms).
      */
     private fun withRadarProvidersForAmenity(
         providers: Set<PoiProviderType>,
@@ -219,11 +216,10 @@ class SelectorPoiProvider(
         longitude: Double,
     ): Set<PoiProviderType> {
         if (!FeatureFlag.RADAR || PoiCategory.Radar !in categories) return providers
-        // Active map radar feeds (+ Overpass OSM). FranceRadars stays opt-in via Sources.
+        // Active map radar feeds only. FranceRadars stays opt-in via Sources.
         val radarSources = setOf(
             PoiProviderType.LufopOpenSpeedCam,
             PoiProviderType.LuxembourgRadars,
-            PoiProviderType.Overpass,
         )
         return applyBulkFileNetworkPolicy(providers + radarSources)
     }
@@ -239,7 +235,7 @@ class SelectorPoiProvider(
 
     /**
      * Categories each provider should fetch for this search.
-     * Radar amenity queries both Lufop and Overpass; [RadarPoiMerger] dedupes pins.
+     * Radar amenity queries Lufop / Luxembourg; [RadarPoiMerger] dedupes pins.
      */
     private fun buildProviderCategories(
         providersToFetch: Set<PoiProviderType>,
@@ -363,7 +359,6 @@ class SelectorPoiProvider(
                 val radarProviders = setOf(
                     PoiProviderType.LufopOpenSpeedCam,
                     PoiProviderType.LuxembourgRadars,
-                    PoiProviderType.Overpass,
                 ).intersect(providers)
                 return PoiCoverageResult(
                     coveringRegion = coverage.coveringRegion,
@@ -377,7 +372,8 @@ class SelectorPoiProvider(
     }
 
     /**
-     * OSM-enrich Lufop/LU radar pins (direction for map triangles), then apply station filters + radar dedupe.
+     * Apply station filters + radar dedupe. Radar approach corridors / monitored direction
+     * come from R2 tiles (`/v1/radar-roads`) — no live Overpass enrich on every cache hit.
      */
     private suspend fun finalizePois(
         pois: List<Poi>,
@@ -391,26 +387,7 @@ class SelectorPoiProvider(
                     !(isOsmFuelEnrichCachePoi(poi) && PoiProviderType.Overpass !in providers)
             },
         )
-        val enrichRadiusKm = request.viewport?.let { v ->
-            radiusKmFromMapViewport(request.latitude, request.longitude, v).coerceIn(1, 50)
-        } ?: 10
-        val enrichScope = mapPois.filter { poi ->
-            approxDistanceKm(request.latitude, request.longitude, poi.latitude, poi.longitude) <=
-                enrichRadiusKm + 0.5
-        }
-        val enrichedScope = try {
-            radarOsmEnricher?.enrichPois(enrichScope) ?: enrichScope
-        } catch (e: Exception) {
-            Log.w("SelectorPoiProvider", "Radar OSM direction enrich failed", e)
-            enrichScope
-        }
-        val enriched = if (enrichedScope !== enrichScope) {
-            val byId = enrichedScope.associateBy { it.id }
-            mapPois.map { byId[it.id] ?: it }
-        } else {
-            mapPois
-        }
-        // Persist known brands + radar direction onto in-memory cache so logos/triangles survive.
+        // Persist known brands onto in-memory cache so logos survive.
         synchronized(cacheLock) {
             for (poi in mapPois) {
                 val cached = cachedPois[poi.id] ?: continue
@@ -418,17 +395,8 @@ class SelectorPoiProvider(
                     cachedPois[poi.id] = cached.copy(brand = poi.brand)
                 }
             }
-            if (enriched !== mapPois) {
-                for (poi in enriched) {
-                    if (poi.poiCategory == PoiCategory.Radar &&
-                        fr.geoking.gaston.aac.RadarOsmEnricher.alreadyHasDirection(poi)
-                    ) {
-                        cachedPois[poi.id] = poi
-                    }
-                }
-            }
         }
-        return applyPostFilters(enriched, request, providers)
+        return applyPostFilters(mapPois, request, providers)
     }
 
     private fun recordLoadedRegion(

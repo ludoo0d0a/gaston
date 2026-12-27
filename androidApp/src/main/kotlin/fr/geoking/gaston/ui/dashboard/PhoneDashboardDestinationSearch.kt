@@ -139,7 +139,7 @@ fun PhoneDashboardDestinationSearch(
             }
             val biasLat = biasPair?.first
             val biasLon = biasPair?.second
-            val remote = client.geocode(
+            val remote = client.autocomplete(
                 destQuery,
                 limit = 5,
                 biasLatitude = biasLat,
@@ -191,7 +191,7 @@ fun PhoneDashboardDestinationSearch(
                                         if (loc != null) loc.latitude to loc.longitude else null
                                     }
                                 }
-                                val remote = client.geocode(
+                                val remote = client.searchSubmitted(
                                     destQuery,
                                     limit = 1,
                                     biasLatitude = biasPair?.first,

@@ -280,7 +280,7 @@ class PoiFetchCacheTest {
     }
 
     @Test
-    fun providersForIncrementalFetch_includesLufopAndOverpassWhenRadarMissing() {
+    fun providersForIncrementalFetch_includesPrimaryRadarsButNotOverpassWhenRadarMissing() {
         val providers = providersForIncrementalFetch(
             allProviders = setOf(
                 PoiProviderType.LufopOpenSpeedCam,
@@ -291,8 +291,9 @@ class PoiFetchCacheTest {
             missingCategories = setOf(PoiCategory.Radar),
         )
         assertTrue(PoiProviderType.LufopOpenSpeedCam in providers)
-        assertTrue(PoiProviderType.Overpass in providers)
         assertTrue(PoiProviderType.LuxembourgRadars in providers)
+        // Radar amenity must not pull Overpass (R2 tiles + primary feeds only).
+        assertTrue(PoiProviderType.Overpass !in providers)
     }
 
     @Test

@@ -138,7 +138,7 @@ class AutoRoutePlanningScreen(
             suggestionJob = lifecycleScope.launch {
                 kotlinx.coroutines.delay(500)
                 try {
-                    val remote = geocodingClient.geocode(
+                    val remote = geocodingClient.autocomplete(
                         query,
                         limit = 5,
                         biasLatitude = settings.lastKnownLat,
@@ -378,13 +378,13 @@ class AutoRoutePlanningScreen(
                     val loc = LocationHelper.getCurrentLocation(carContext)
                     loc?.let { it.latitude to it.longitude }
                 } else {
-                    geocodingClient.geocode(originQuery, limit = 1).firstOrNull()?.let { it.latitude to it.longitude }
+                    geocodingClient.searchSubmitted(originQuery, limit = 1).firstOrNull()?.let { it.latitude to it.longitude }
                 }
 
                 val destLatLon = if (initialDestination?.latitude != null && initialDestination.longitude != null) {
                     initialDestination.latitude to initialDestination.longitude
                 } else {
-                    geocodingClient.geocode(destinationQuery, limit = 1).firstOrNull()?.let { it.latitude to it.longitude }
+                    geocodingClient.searchSubmitted(destinationQuery, limit = 1).firstOrNull()?.let { it.latitude to it.longitude }
                 }
 
                 if (originLatLon != null && destLatLon != null) {
@@ -430,7 +430,7 @@ class AutoRoutePlanningScreen(
                     if (loc == null) throw Exception(carContext.getString(R.string.route_could_not_get_location))
                     loc.latitude to loc.longitude
                 } else {
-                    val origin = geocodingClient.geocode(originQuery, limit = 1).firstOrNull()
+                    val origin = geocodingClient.searchSubmitted(originQuery, limit = 1).firstOrNull()
                         ?: throw Exception(carContext.getString(R.string.route_origin_not_found))
                     origin.latitude to origin.longitude
                 }
@@ -441,7 +441,7 @@ class AutoRoutePlanningScreen(
                     destLat = initialDestination.latitude
                     destLon = initialDestination.longitude
                 } else {
-                    val dest = geocodingClient.geocode(destinationQuery, limit = 1).firstOrNull()
+                    val dest = geocodingClient.searchSubmitted(destinationQuery, limit = 1).firstOrNull()
                         ?: throw Exception(carContext.getString(R.string.route_destination_not_found))
                     destLat = dest.latitude
                     destLon = dest.longitude

@@ -126,7 +126,7 @@ class OverpassClientTest {
         val client = OverpassClient(
             HttpClient(engine),
             baseUrl = PRIMARY,
-            interpreterUrls = listOf(PRIMARY, LZ4),
+            interpreterUrls = listOf(PRIMARY, KUMI),
             minIntervalMs = 0L,
         )
         val elements = client.queryNodes(
@@ -137,9 +137,9 @@ class OverpassClientTest {
             limit = 1,
         )
         assertEquals(1, elements.size)
-        assertEquals(listOf("overpass-api.de", "lz4.overpass-api.de"), hostsHit)
+        assertEquals(listOf("overpass-api.de", "overpass.kumi.systems"), hostsHit)
         assertTrue(RateLimitTracker.isRateLimited("overpass-api.de"))
-        assertTrue(!RateLimitTracker.isRateLimited("lz4.overpass-api.de"))
+        assertTrue(!RateLimitTracker.isRateLimited("overpass.kumi.systems"))
     }
 
     @Test
@@ -156,7 +156,7 @@ class OverpassClientTest {
         val client = OverpassClient(
             HttpClient(engine),
             baseUrl = PRIMARY,
-            interpreterUrls = listOf(PRIMARY, LZ4),
+            interpreterUrls = listOf(PRIMARY, KUMI),
             minIntervalMs = 0L,
         )
 
@@ -172,7 +172,7 @@ class OverpassClientTest {
         assertEquals(502, first.httpCode)
         assertEquals(2, callCount)
         assertTrue(RateLimitTracker.isRateLimited("overpass-api.de"))
-        assertTrue(RateLimitTracker.isRateLimited("lz4.overpass-api.de"))
+        assertTrue(RateLimitTracker.isRateLimited("overpass.kumi.systems"))
 
         val second = assertFailsWith<NetworkException> {
             client.queryNodes(
@@ -186,6 +186,133 @@ class OverpassClientTest {
         assertEquals(429, second.httpCode)
         assertTrue(second.message!!.contains("cooldown"))
         assertEquals(2, callCount) // no network flood while all mirrors cool down
+    }
+
+    @Test
+    fun executeQuery_htmlErrorOn200_failsOver_andCoolsDownMirror() = runBlocking {
+        val hostsHit = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            hostsHit += request.url.host
+            when (request.url.host) {
+                "overpass-api.de" -> respond(
+                    content = "<!DOCTYPE html><html><body>Error</body></html>",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "text/html"),
+                )
+                else -> respond(
+                    content = NODE_RESPONSE,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+            }
+        }
+        val client = OverpassClient(
+            HttpClient(engine),
+            baseUrl = PRIMARY,
+            interpreterUrls = listOf(PRIMARY, KUMI),
+            minIntervalMs = 0L,
+        )
+        val elements = client.queryNodes(
+            latitude = 48.85,
+            longitude = 2.35,
+            radiusKm = 1,
+            amenityValues = setOf("fuel"),
+            limit = 1,
+        )
+        assertEquals(1, elements.size)
+        assertEquals(listOf("overpass-api.de", "overpass.kumi.systems"), hostsHit)
+        assertTrue(RateLimitTracker.isRateLimited("overpass-api.de"))
+    }
+
+    @Test
+    fun executeQuery_remarkTimeoutOn200_failsOver_andCoolsDownMirror() = runBlocking {
+        val hostsHit = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            hostsHit += request.url.host
+            when (request.url.host) {
+                "overpass-api.de" -> respond(
+                    content = """{"remark":"runtime error: Query timed out in 'query' at line 1.","elements":[]}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+                else -> respond(
+                    content = NODE_RESPONSE,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+            }
+        }
+        val client = OverpassClient(
+            HttpClient(engine),
+            baseUrl = PRIMARY,
+            interpreterUrls = listOf(PRIMARY, PRIVATE_COFFEE),
+            minIntervalMs = 0L,
+        )
+        val elements = client.queryNodes(
+            latitude = 48.85,
+            longitude = 2.35,
+            radiusKm = 1,
+            amenityValues = setOf("fuel"),
+            limit = 1,
+        )
+        assertEquals(1, elements.size)
+        assertEquals(listOf("overpass-api.de", "overpass.private.coffee"), hostsHit)
+        assertTrue(RateLimitTracker.isRateLimited("overpass-api.de"))
+    }
+
+    @Test
+    fun defaultInterpreterUrls_areDistinctOperators() {
+        val hosts = OverpassClient.DEFAULT_INTERPRETER_URLS.map {
+            RateLimitTracker.extractHost(it)
+        }.toSet()
+        assertEquals(
+            setOf("overpass-api.de", "overpass.kumi.systems", "overpass.private.coffee"),
+            hosts,
+        )
+        assertTrue("lz4.overpass-api.de" !in hosts)
+        assertTrue("z.overpass-api.de" !in hosts)
+    }
+
+    @Test
+    fun isHtmlErrorBody_and_hasErrorRemark_detectDisguisedFailures() {
+        assertTrue(OverpassClient.isHtmlErrorBody("<!DOCTYPE html><html></html>"))
+        assertTrue(OverpassClient.isHtmlErrorBody("  <html><body>busy</body></html>"))
+        assertTrue(!OverpassClient.isHtmlErrorBody(NODE_RESPONSE))
+        assertTrue(
+            OverpassClient.hasErrorRemark(
+                """{"remark":"runtime error: Query timed out","elements":[]}""",
+            ),
+        )
+        assertTrue(
+            OverpassClient.hasErrorRemark(
+                """{"remark":"Out of memory error","elements":[]}""",
+            ),
+        )
+        assertTrue(!OverpassClient.hasErrorRemark("""{"elements":[]}"""))
+    }
+
+    @Test
+    fun executeQuery_on429_usesLongCooldown() = runBlocking {
+        val engine = MockEngine {
+            respond(
+                content = "Too Many Requests",
+                status = HttpStatusCode.TooManyRequests,
+                headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+            )
+        }
+        val client = OverpassClient(
+            HttpClient(engine),
+            baseUrl = PRIMARY,
+            interpreterUrls = listOf(PRIMARY),
+            minIntervalMs = 0L,
+        )
+        assertFailsWith<NetworkException> {
+            client.queryNodes(48.85, 2.35, 1, setOf("fuel"), 1)
+        }
+        assertTrue(RateLimitTracker.isRateLimited("overpass-api.de"))
+        val remaining = RateLimitTracker.getRemainingCooldownMs("overpass-api.de")
+        // Default rate-limit cooldown is ~10 minutes (allow small clock skew).
+        assertTrue(remaining > 9 * 60 * 1000L, "remaining=$remaining")
     }
 
     @Test
@@ -312,7 +439,8 @@ class OverpassClientTest {
 
     companion object {
         private const val PRIMARY = "https://overpass-api.de/api/interpreter"
-        private const val LZ4 = "https://lz4.overpass-api.de/api/interpreter"
+        private const val KUMI = "https://overpass.kumi.systems/api/interpreter"
+        private const val PRIVATE_COFFEE = "https://overpass.private.coffee/api/interpreter"
 
         private val NODE_RESPONSE = """
             {
