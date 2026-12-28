@@ -45,14 +45,45 @@ import kotlinx.coroutines.delay
 import org.koin.compose.koinInject
 import kotlin.math.roundToInt
 
-/** Query origin for the radar debug list (map camera preferred over GPS). */
+/** Default zoom when centering radar debug on GPS with no prior map camera. */
+internal const val RADAR_DEBUG_DEFAULT_ZOOM = 12f
+
+/** Query origin for the radar debug list (active map camera preferred; GPS only as last resort). */
 internal data class RadarDebugQueryOrigin(
     val lat: Double,
     val lon: Double,
     val zoom: Float?,
     val radiusKm: Double,
-    /** "map" when using last/passed map camera; "gps" when falling back to device location. */
+    /** "map" when using an active/passed map camera; "gps" when falling back to device location. */
     val source: String,
+)
+
+/**
+ * Fallback camera when GPS is not (yet) available: explicit [mapCamera], else [LastMapCameraStore].
+ */
+internal fun resolveRadarDebugFallbackCamera(mapCamera: MapCameraSample?): MapCameraSample? =
+    mapCamera ?: LastMapCameraStore.latest
+
+/**
+ * Whether to apply a one-shot GPS recenter.
+ * Once applied — or after the user pans/zooms — never fight the camera again.
+ */
+internal fun shouldApplyRadarDebugGpsCenter(
+    hasGpsFix: Boolean,
+    alreadyAppliedGpsCenter: Boolean,
+    userHasMovedCamera: Boolean,
+): Boolean = hasGpsFix && !alreadyAppliedGpsCenter && !userHasMovedCamera
+
+/** Camera centered on GPS, preserving zoom from [fallbackCamera] when present. */
+internal fun radarDebugCameraFromGps(
+    gpsLat: Double,
+    gpsLon: Double,
+    fallbackCamera: MapCameraSample?,
+    defaultZoom: Float = RADAR_DEBUG_DEFAULT_ZOOM,
+): MapCameraSample = MapCameraSample(
+    centerLat = gpsLat,
+    centerLon = gpsLon,
+    zoom = fallbackCamera?.zoom ?: defaultZoom,
 )
 
 internal fun resolveRadarDebugQuery(
@@ -100,6 +131,13 @@ fun RadarDebugScreen(
     var queryLabel by remember { mutableStateOf("—") }
     var gpsLabel by remember { mutableStateOf<String?>(null) }
 
+    // Active query camera: GPS once on open (preserving zoom), then stick unless the user moves it.
+    var activeCamera by remember(mapCamera) {
+        mutableStateOf(resolveRadarDebugFallbackCamera(mapCamera))
+    }
+    var appliedGpsCenter by remember(mapCamera) { mutableStateOf(false) }
+    var userHasMovedCamera by remember(mapCamera) { mutableStateOf(false) }
+
     LaunchedEffect(mapCamera) {
         while (true) {
             val loc = LocationHelper.getCurrentLocation(context)
@@ -118,8 +156,28 @@ fun RadarDebugScreen(
                 null
             }
 
+            val fallbackCamera = resolveRadarDebugFallbackCamera(mapCamera)
+            if (
+                gpsLat != null &&
+                gpsLon != null &&
+                shouldApplyRadarDebugGpsCenter(
+                    hasGpsFix = true,
+                    alreadyAppliedGpsCenter = appliedGpsCenter,
+                    userHasMovedCamera = userHasMovedCamera,
+                )
+            ) {
+                activeCamera = radarDebugCameraFromGps(
+                    gpsLat = gpsLat,
+                    gpsLon = gpsLon,
+                    fallbackCamera = fallbackCamera ?: activeCamera,
+                )
+                appliedGpsCenter = true
+            } else if (activeCamera == null && fallbackCamera != null) {
+                activeCamera = fallbackCamera
+            }
+
             val query = resolveRadarDebugQuery(
-                mapCamera = mapCamera,
+                mapCamera = activeCamera,
                 gpsLat = gpsLat,
                 gpsLon = gpsLon,
             )
@@ -134,11 +192,13 @@ fun RadarDebugScreen(
                 val zones = runCatching {
                     dangerZoneRepository.zonesNear(query.lat, query.lon, radiusKm = query.radiusKm)
                 }.getOrDefault(emptyList())
+                // After GPS initial center we keep a MapCameraSample, so source is "map" with
+                // zoom-derived radius (PR #431). Raw GPS fallback only when no camera exists.
                 snapshot = RadarDebugSnapshotBuilder.build(
                     vehLat = query.lat,
                     vehLon = query.lon,
-                    vehSpeedKmH = if (query.source == "gps") speed else 0.0,
-                    vehBearing = if (query.source == "gps") bearing else null,
+                    vehSpeedKmH = if (query.source == "gps" || appliedGpsCenter) speed else 0.0,
+                    vehBearing = if (query.source == "gps" || appliedGpsCenter) bearing else null,
                     zones = zones,
                     dataStatus = tileStatus,
                     radarWarningEnabled = settings.radarWarningEnabled,
