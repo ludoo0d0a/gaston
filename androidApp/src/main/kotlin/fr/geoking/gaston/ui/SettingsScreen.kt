@@ -3170,6 +3170,14 @@ private fun FeatureFlagsConfig(
     onFlagsChanged: () -> Unit,
 ) {
     val overrides by FeatureFlag.overrides.collectAsState()
+    // Functional flags first; countries last as a compact chip grid.
+    val groupsInDisplayOrder = listOf(
+        FeatureFlag.Group.Layer,
+        FeatureFlag.Group.Feature,
+        FeatureFlag.Group.PhoneMap,
+        FeatureFlag.Group.AaMap,
+        FeatureFlag.Group.Country,
+    )
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -3193,7 +3201,7 @@ private fun FeatureFlagsConfig(
             Text(stringResource(R.string.dev_feature_flags_reset))
         }
 
-        FeatureFlag.Group.entries.forEach { group ->
+        groupsInDisplayOrder.forEach { group ->
             val keys = FeatureFlag.Key.entries.filter { it.group == group }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -3207,39 +3215,107 @@ private fun FeatureFlagsConfig(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                keys.forEach { key ->
-                    // Read overrides so Compose invalidates when a toggle changes.
-                    val enabled = overrides[key] ?: key.default
-                    val overridden = key in overrides
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                featureFlagLabel(key),
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                            if (overridden) {
+                if (group == FeatureFlag.Group.Country) {
+                    FeatureFlagCountryChips(
+                        keys = keys,
+                        overrides = overrides,
+                        onFlagsChanged = onFlagsChanged,
+                    )
+                } else {
+                    keys.forEach { key ->
+                        // Read overrides so Compose invalidates when a toggle changes.
+                        val enabled = overrides[key] ?: key.default
+                        val overridden = key in overrides
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                                 Text(
-                                    stringResource(R.string.dev_feature_flags_overridden),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    featureFlagLabel(key),
+                                    style = MaterialTheme.typography.bodyLarge,
                                 )
+                                if (overridden) {
+                                    Text(
+                                        stringResource(R.string.dev_feature_flags_overridden),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
                             }
+                            Switch(
+                                checked = enabled,
+                                onCheckedChange = { checked ->
+                                    FeatureFlag.setResolved(key, checked)
+                                    onFlagsChanged()
+                                },
+                            )
                         }
-                        Switch(
-                            checked = enabled,
-                            onCheckedChange = { checked ->
-                                FeatureFlag.setResolved(key, checked)
-                                onFlagsChanged()
-                            },
-                        )
                     }
                 }
             }
             HorizontalDivider()
+        }
+    }
+}
+
+/** Compact country toggles — same [FeatureFlag.setResolved] / override semantics as switch rows. */
+@Composable
+private fun FeatureFlagCountryChips(
+    keys: List<FeatureFlag.Key>,
+    overrides: Map<FeatureFlag.Key, Boolean>,
+    onFlagsChanged: () -> Unit,
+) {
+    CompositionLocalProvider(
+        LocalMinimumInteractiveComponentSize provides 24.dp,
+    ) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            keys.forEach { key ->
+                val enabled = overrides[key] ?: key.default
+                val overridden = key in overrides
+                FilterChip(
+                    selected = enabled,
+                    onClick = {
+                        FeatureFlag.setResolved(key, !enabled)
+                        onFlagsChanged()
+                    },
+                    label = {
+                        Text(
+                            text = featureFlagLabel(key),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                        )
+                    },
+                    modifier = Modifier.height(28.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = enabled,
+                        borderColor = if (overridden) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                        },
+                        selectedBorderColor = if (overridden) {
+                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.55f)
+                        } else {
+                            Color.Transparent
+                        },
+                        borderWidth = if (overridden) 1.5.dp else 1.dp,
+                        selectedBorderWidth = if (overridden) 1.5.dp else 0.dp,
+                    ),
+                )
+            }
         }
     }
 }
