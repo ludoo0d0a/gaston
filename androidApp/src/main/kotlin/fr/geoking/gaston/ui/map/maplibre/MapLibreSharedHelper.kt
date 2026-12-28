@@ -1,6 +1,7 @@
 package fr.geoking.gaston.ui.map.maplibre
 
 import android.content.Context
+import android.graphics.Bitmap
 import fr.geoking.gaston.aac.DangerZoneTriangle
 import fr.geoking.gaston.radar.RadarCorridorStyle
 import fr.geoking.gaston.road.RoadPolyline
@@ -39,6 +40,8 @@ object MapLibreSharedHelper {
     const val POI_SOURCE_ID = "poi-source"
     const val POI_LAYER_ID = "poi-layer"
     const val POI_ID_PROPERTY = "poi-id"
+    /** MapLibre style image id for the pin ([markerImageKey]); may be shared across POIs. */
+    const val POI_ICON_PROPERTY = "poi-icon"
     const val SEARCH_RADIUS_SOURCE_ID = "search-radius-source"
     const val SEARCH_RADIUS_LAYER_ID = "search-radius-layer"
     const val RADAR_CORRIDOR_SOURCE_ID = "radar-road-corridor-source"
@@ -68,28 +71,124 @@ object MapLibreSharedHelper {
     const val ROAD_VECTOR_LAYER_ID = "road-vector-layer"
 
     /**
+     * CPU-side POI layer payload: build on [Dispatchers.Default], apply on the map thread.
+     */
+    data class PoiLayerPayload(
+        val featureCollection: FeatureCollection,
+        /** Unique visual icons for this sync; [applyPoiLayerPayload] skips ones already in the style. */
+        val imagesToAdd: List<Pair<String, Bitmap>>,
+        val poisForLegacyDangerZones: List<Poi>,
+    )
+
+    /**
      * Initializes the POI source and symbol layer.
      */
     fun initPoiLayer(map: MapLibreMap) {
         map.getStyle { style ->
-            if (style.getSource(POI_SOURCE_ID) == null) {
-                style.addSource(GeoJsonSource(POI_SOURCE_ID))
-            }
-            if (style.getLayer(POI_LAYER_ID) == null) {
-                style.addLayer(
-                    SymbolLayer(POI_LAYER_ID, POI_SOURCE_ID).withProperties(
-                        PropertyFactory.iconImage("{$POI_ID_PROPERTY}"),
-                        PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
-                        PropertyFactory.iconAllowOverlap(true),
-                        PropertyFactory.iconIgnorePlacement(true)
-                    )
+            ensurePoiSourceAndLayer(style)
+        }
+    }
+
+    private fun ensurePoiSourceAndLayer(style: org.maplibre.android.maps.Style) {
+        if (style.getSource(POI_SOURCE_ID) == null) {
+            style.addSource(GeoJsonSource(POI_SOURCE_ID))
+        }
+        if (style.getLayer(POI_LAYER_ID) == null) {
+            style.addLayer(
+                SymbolLayer(POI_LAYER_ID, POI_SOURCE_ID).withProperties(
+                    PropertyFactory.iconImage("{$POI_ICON_PROPERTY}"),
+                    PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true)
                 )
-            }
+            )
+        } else {
+            // Older sessions keyed icons by poi-id; keep icon expression on poi-icon.
+            (style.getLayer(POI_LAYER_ID) as? SymbolLayer)?.setProperties(
+                PropertyFactory.iconImage("{$POI_ICON_PROPERTY}"),
+            )
         }
     }
 
     /**
-     * Synchronizes POI icons, status availability, and geojoson markers on the map style.
+     * Builds marker bitmaps + GeoJSON. Call from [Dispatchers.Default] for dense views.
+     * Bitmaps are deduped by visual [PoiMarkerHelper.markerImageKey] (shared across POIs).
+     */
+    fun buildPoiLayerPayload(
+        context: Context,
+        pois: List<Poi>,
+        selectedPoiId: String?,
+        availabilityByPoiId: Map<String, StationAvailabilitySummary>,
+        effectiveEnergyTypes: Set<String>,
+        effectivePowerLevels: Set<Int>,
+        sizeProvider: (Poi, Boolean) -> Int,
+        includeLegacyDangerZones: Boolean = fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawLegacySectorOverlays(),
+    ): PoiLayerPayload {
+        val imagesToAdd = LinkedHashMap<String, Bitmap>()
+        val features = ArrayList<Feature>(pois.size)
+        for (poi in pois) {
+            val isSelected = poi.id == selectedPoiId
+            val availability = poi.resolveAvailabilitySummary(availabilityByPoiId[poi.id])
+            val size = sizeProvider(poi, isSelected)
+            val imageKey = PoiMarkerHelper.markerImageKey(
+                poi = poi,
+                effectiveEnergyTypes = effectiveEnergyTypes,
+                effectivePowerLevels = effectivePowerLevels,
+                isSelected = isSelected,
+                cheapestRank = null,
+                sizePx = size,
+                availability = availability,
+                markerStyle = MarkerStyle.Bubble,
+            )
+            if (imageKey !in imagesToAdd) {
+                imagesToAdd[imageKey] = PoiMarkerHelper.getMarkerBitmap(
+                    context = context,
+                    poi = poi,
+                    effectiveEnergyTypes = effectiveEnergyTypes,
+                    effectivePowerLevels = effectivePowerLevels,
+                    isSelected = isSelected,
+                    cheapestRank = null,
+                    sizePx = size,
+                    availability = availability,
+                    markerStyle = MarkerStyle.Bubble,
+                )
+            }
+            features.add(
+                Feature.fromGeometry(Point.fromLngLat(poi.longitude, poi.latitude)).apply {
+                    addStringProperty(POI_ID_PROPERTY, poi.id)
+                    addStringProperty(POI_ICON_PROPERTY, imageKey)
+                }
+            )
+        }
+        return PoiLayerPayload(
+            featureCollection = FeatureCollection.fromFeatures(features),
+            imagesToAdd = imagesToAdd.toList(),
+            poisForLegacyDangerZones = if (includeLegacyDangerZones) pois else emptyList(),
+        )
+    }
+
+    /**
+     * Applies a [PoiLayerPayload] on the map style thread (lightweight: add missing images + setGeoJson).
+     * Does not remove/replace existing style images — avoids multi-second freezes in dense cities.
+     */
+    fun applyPoiLayerPayload(map: MapLibreMap, payload: PoiLayerPayload) {
+        map.getStyle { style ->
+            ensurePoiSourceAndLayer(style)
+            for ((imageKey, bitmap) in payload.imagesToAdd) {
+                if (style.getImage(imageKey) == null) {
+                    style.addImage(imageKey, bitmap)
+                }
+            }
+            style.getSourceAs<GeoJsonSource>(POI_SOURCE_ID)
+                ?.setGeoJson(payload.featureCollection)
+        }
+        syncRadarDangerZoneLayer(map, payload.poisForLegacyDangerZones)
+    }
+
+    /**
+     * Synchronizes POI icons, status availability, and geojson markers on the map style.
+     * Prefer [buildPoiLayerPayload] + [applyPoiLayerPayload] from a background dispatcher when
+     * updating large dense sets (e.g. Paris); this sync path remains for Auto / simple callers.
      */
     fun syncPoiLayer(
         context: Context,
@@ -101,59 +200,16 @@ object MapLibreSharedHelper {
         effectivePowerLevels: Set<Int>,
         sizeProvider: (Poi, Boolean) -> Int
     ) {
-        map.getStyle { style ->
-            if (style.getSource(POI_SOURCE_ID) == null) {
-                style.addSource(GeoJsonSource(POI_SOURCE_ID))
-            }
-            if (style.getLayer(POI_LAYER_ID) == null) {
-                style.addLayer(
-                    SymbolLayer(POI_LAYER_ID, POI_SOURCE_ID).withProperties(
-                        PropertyFactory.iconImage("{$POI_ID_PROPERTY}"),
-                        PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
-                        PropertyFactory.iconAllowOverlap(true),
-                        PropertyFactory.iconIgnorePlacement(true)
-                    )
-                )
-            }
-
-            val features = pois.map { poi ->
-                val isSelected = poi.id == selectedPoiId
-                val availability = poi.resolveAvailabilitySummary(availabilityByPoiId[poi.id])
-                val size = sizeProvider(poi, isSelected)
-
-                val markerBitmap = PoiMarkerHelper.getMarkerBitmap(
-                    context = context,
-                    poi = poi,
-                    effectiveEnergyTypes = effectiveEnergyTypes,
-                    effectivePowerLevels = effectivePowerLevels,
-                    isSelected = isSelected,
-                    cheapestRank = null,
-                    sizePx = size,
-                    availability = availability,
-                    markerStyle = MarkerStyle.Bubble
-                )
-
-                if (style.getImage(poi.id) != null) {
-                    style.removeImage(poi.id)
-                }
-                style.addImage(poi.id, markerBitmap)
-
-                Feature.fromGeometry(Point.fromLngLat(poi.longitude, poi.latitude)).apply {
-                    addStringProperty(POI_ID_PROPERTY, poi.id)
-                }
-            }
-
-            style.getSourceAs<GeoJsonSource>(POI_SOURCE_ID)
-                ?.setGeoJson(FeatureCollection.fromFeatures(features))
-        }
-        syncRadarDangerZoneLayer(
-            map,
-            if (fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawLegacySectorOverlays()) {
-                pois
-            } else {
-                emptyList()
-            },
+        val payload = buildPoiLayerPayload(
+            context = context,
+            pois = pois,
+            selectedPoiId = selectedPoiId,
+            availabilityByPoiId = availabilityByPoiId,
+            effectiveEnergyTypes = effectiveEnergyTypes,
+            effectivePowerLevels = effectivePowerLevels,
+            sizeProvider = sizeProvider,
         )
+        applyPoiLayerPayload(map, payload)
     }
 
     /**

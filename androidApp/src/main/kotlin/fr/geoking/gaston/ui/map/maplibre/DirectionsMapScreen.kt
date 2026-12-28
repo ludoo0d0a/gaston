@@ -37,13 +37,10 @@ import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.style.layers.LineLayer
-import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
-import org.maplibre.geojson.LineString
-import org.maplibre.geojson.Point
 import fr.geoking.gaston.ui.map.components.AutoMapHeading
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -206,19 +203,7 @@ fun DirectionsMapScreen(
                             )
                         }
 
-                        // Setup POI Source and Layer
-                        if (style.getSource("poi-source") == null) {
-                            style.addSource(GeoJsonSource("poi-source"))
-                        }
-                        if (style.getLayer("poi-layer") == null) {
-                            style.addLayer(
-                                SymbolLayer("poi-layer", "poi-source").withProperties(
-                                    PropertyFactory.iconImage("{poi-id}"),
-                                    PropertyFactory.iconAllowOverlap(true),
-                                    PropertyFactory.iconIgnorePlacement(true)
-                                )
-                            )
-                        }
+                        MapLibreSharedHelper.initPoiLayer(map)
                     }
                 },
                 update = { map ->
@@ -228,6 +213,7 @@ fun DirectionsMapScreen(
                         val fuelIdsForCheapest = energyTypes - "electric"
                         val minPrice = CheapestStationHighlight.minFuelPrice(filteredPois, fuelIdsForCheapest)
 
+                        // Shared visual icon keys + add-if-missing (no removeImage churn on Main).
                         val features = filteredPois.map { poi ->
                             val isCheapest = CheapestStationHighlight.isCheapestFuelStation(
                                 poi = poi,
@@ -235,30 +221,42 @@ fun DirectionsMapScreen(
                                 fuelIds = fuelIdsForCheapest
                             )
                             val cheapestRank = if (isCheapest) 1 else null
-                            // Update icon only if it doesn't exist
-                            if (style.getImage(poi.id) == null) {
-                                val markerBitmap = PoiMarkerHelper.getMarkerBitmap(
-                                    context = context,
-                                    poi = poi,
-                                    effectiveEnergyTypes = energyTypes,
-                                    effectivePowerLevels = powerLevels,
-                                    isSelected = false,
-                                    cheapestRank = cheapestRank,
-                                    sizePx = 120,
-                                    availability = null,
-                                    markerStyle = MarkerStyle.Bubble
+                            val imageKey = PoiMarkerHelper.markerImageKey(
+                                poi = poi,
+                                effectiveEnergyTypes = energyTypes,
+                                effectivePowerLevels = powerLevels,
+                                isSelected = false,
+                                cheapestRank = cheapestRank,
+                                sizePx = 120,
+                                availability = null,
+                                markerStyle = MarkerStyle.Bubble,
+                            )
+                            if (style.getImage(imageKey) == null) {
+                                style.addImage(
+                                    imageKey,
+                                    PoiMarkerHelper.getMarkerBitmap(
+                                        context = context,
+                                        poi = poi,
+                                        effectiveEnergyTypes = energyTypes,
+                                        effectivePowerLevels = powerLevels,
+                                        isSelected = false,
+                                        cheapestRank = cheapestRank,
+                                        sizePx = 120,
+                                        availability = null,
+                                        markerStyle = MarkerStyle.Bubble,
+                                    ),
                                 )
-                                style.addImage(poi.id, markerBitmap)
                             }
-
                             Feature.fromGeometry(
                                 org.maplibre.geojson.Point.fromLngLat(poi.longitude, poi.latitude)
                             ).apply {
-                                addStringProperty("poi-id", poi.id)
+                                addStringProperty(MapLibreSharedHelper.POI_ID_PROPERTY, poi.id)
+                                addStringProperty(MapLibreSharedHelper.POI_ICON_PROPERTY, imageKey)
                             }
                         }
 
-                        style.getSourceAs<GeoJsonSource>("poi-source")?.setGeoJson(FeatureCollection.fromFeatures(features))
+                        style.getSourceAs<GeoJsonSource>(MapLibreSharedHelper.POI_SOURCE_ID)
+                            ?.setGeoJson(FeatureCollection.fromFeatures(features))
 
                         MapLibreSharedHelper.syncRadarDangerZoneLayer(
                             map,

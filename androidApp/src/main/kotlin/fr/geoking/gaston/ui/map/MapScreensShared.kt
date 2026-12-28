@@ -65,6 +65,7 @@ import fr.geoking.gaston.shared.diagnostics.DiagnosticStore
 import fr.geoking.gaston.shared.location.approxDistanceKm
 import fr.geoking.gaston.shared.network.NetworkException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -74,6 +75,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 @Stable
@@ -333,14 +335,19 @@ fun rememberMapDataState(
                         )
                     ).collect { result ->
                         if (result.errors.isEmpty() || result.pois.isNotEmpty()) {
-                            cachedPois = trimMapPois(
-                                PoiMerger.mergeInto(cachedPois, result.pois),
-                                centerLat,
-                                centerLng,
-                            )
+                            val previousPois = cachedPois
+                            // Merge + distance trim can be O(n log n) on dense cities — keep off Main.
+                            val merged = withContext(Dispatchers.Default) {
+                                trimMapPois(
+                                    PoiMerger.mergeInto(previousPois, result.pois),
+                                    centerLat,
+                                    centerLng,
+                                )
+                            }
+                            cachedPois = merged
                             // Partial provider failures (e.g. Lufop) must not freeze later searches
                             // once another source (Overpass) has returned pins.
-                            if (cachedPois.isNotEmpty()) {
+                            if (merged.isNotEmpty()) {
                                 isErrorPaused = false
                                 mapErrorMessage = null
                                 isLoading = false
@@ -352,11 +359,13 @@ fun rememberMapDataState(
                                 if (availabilityProvider != null) {
                                     val availabilityRadiusKm = requiredRadiusKm.coerceAtMost(20).coerceAtLeast(10)
                                     val availabilities = availabilityProvider.getAvailability(centerLat, centerLng, availabilityRadiusKm)
-                                    val poisForAvailability = cachedPois.filter { poi ->
-                                        approxDistanceKm(centerLat, centerLng, poi.latitude, poi.longitude) <= availabilityRadiusKm * 1.05
+                                    // Filter + match can be heavy in dense cities — keep off Main.
+                                    availabilityByPoiId = withContext(Dispatchers.Default) {
+                                        val nearby = merged.filter { poi ->
+                                            approxDistanceKm(centerLat, centerLng, poi.latitude, poi.longitude) <= availabilityRadiusKm * 1.05
+                                        }
+                                        matchAvailabilityToPois(availabilities, nearby)
                                     }
-                                    val matched = matchAvailabilityToPois(availabilities, poisForAvailability)
-                                    availabilityByPoiId = matched
                                 }
                             } else {
                                 availabilityByPoiId = emptyMap()

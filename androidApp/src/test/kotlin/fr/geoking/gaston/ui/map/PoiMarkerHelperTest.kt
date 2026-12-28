@@ -287,6 +287,97 @@ class PoiMarkerHelperTest {
     }
 
     @Test
+    fun `markerImageKey is shared for identical looking gas pins`() {
+        val a = Poi(
+            id = "station-a",
+            name = "Independent A",
+            address = "Rue A",
+            latitude = 48.85,
+            longitude = 2.35,
+            fuelPrices = listOf(FuelPrice("sp95", 1.85)),
+            poiCategory = PoiCategory.Gas,
+        )
+        val b = Poi(
+            id = "station-b",
+            name = "Independent B",
+            address = "Rue B",
+            latitude = 48.86,
+            longitude = 2.36,
+            fuelPrices = listOf(FuelPrice("sp95", 1.85)),
+            poiCategory = PoiCategory.Gas,
+        )
+        val keyA = PoiMarkerHelper.markerImageKey(a, setOf("sp95"), emptySet(), sizePx = 120)
+        val keyB = PoiMarkerHelper.markerImageKey(b, setOf("sp95"), emptySet(), sizePx = 120)
+        assertEquals(keyA, keyB)
+        assertFalse(keyA.contains("station-a"))
+        assertFalse(keyA.contains("station-b"))
+    }
+
+    @Test
+    fun `markerImageKey differs when price label differs`() {
+        val cheap = Poi(
+            id = "cheap",
+            name = "Cheap",
+            address = "",
+            latitude = 0.0,
+            longitude = 0.0,
+            fuelPrices = listOf(FuelPrice("sp95", 1.50)),
+            poiCategory = PoiCategory.Gas,
+        )
+        val expensive = Poi(
+            id = "expensive",
+            name = "Expensive",
+            address = "",
+            latitude = 0.0,
+            longitude = 0.0,
+            fuelPrices = listOf(FuelPrice("sp95", 2.10)),
+            poiCategory = PoiCategory.Gas,
+        )
+        val keyCheap = PoiMarkerHelper.markerImageKey(cheap, setOf("sp95"), emptySet(), sizePx = 120)
+        val keyExpensive = PoiMarkerHelper.markerImageKey(expensive, setOf("sp95"), emptySet(), sizePx = 120)
+        assertTrue(keyCheap != keyExpensive)
+    }
+
+    @Test
+    fun `getMarkerBitmap reuses same instance for identical visuals`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        PoiMarkerHelper.clearCache()
+        val a = Poi(
+            id = "reuse-a",
+            name = "A",
+            address = "",
+            latitude = 48.85,
+            longitude = 2.35,
+            fuelPrices = listOf(FuelPrice("sp95", 1.85)),
+            poiCategory = PoiCategory.Gas,
+        )
+        val b = Poi(
+            id = "reuse-b",
+            name = "B",
+            address = "",
+            latitude = 48.86,
+            longitude = 2.36,
+            fuelPrices = listOf(FuelPrice("sp95", 1.85)),
+            poiCategory = PoiCategory.Gas,
+        )
+        val bitmapA = PoiMarkerHelper.getMarkerBitmap(
+            context = context,
+            poi = a,
+            effectiveEnergyTypes = setOf("sp95"),
+            effectivePowerLevels = emptySet(),
+            sizePx = 120,
+        )
+        val bitmapB = PoiMarkerHelper.getMarkerBitmap(
+            context = context,
+            poi = b,
+            effectiveEnergyTypes = setOf("sp95"),
+            effectivePowerLevels = emptySet(),
+            sizePx = 120,
+        )
+        assertTrue(bitmapA === bitmapB)
+    }
+
+    @Test
     fun `availability bars only when electric filter is active on a charging station`() {
         val summary = StationAvailabilitySummary(availableCount = 2, totalCount = 4)
         val evPoi = Poi(

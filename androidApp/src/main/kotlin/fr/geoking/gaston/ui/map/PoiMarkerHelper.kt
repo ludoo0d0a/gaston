@@ -59,24 +59,26 @@ object PoiMarkerHelper {
             availability.totalCount > 0
     }
 
-    /**
-     * Builds a column marker bitmap: optional label pill (top) → rounded head (circle + logo in asset) → triangle pin (bottom).
-     * The pin tip is at the bottom center (for default map anchor u=0.5, v=1).
-     *
-     * @param sizePx base width in px; height is derived from the layout.
-     * @param markerStyle reserved for future pin layout variants (does not change rendering yet).
-     */
-    fun getMarkerBitmap(
-        context: Context,
+    private data class MarkerVisualSpec(
+        val label: String?,
+        val brandInfo: BrandHelper.BrandInfo?,
+        val amenityStyle: AmenityIconCatalog.Style?,
+        val categoryColor: Int,
+        val labelFillColor: Int,
+        val showAvailBars: Boolean,
+        val imageKey: String,
+    )
+
+    private fun resolveMarkerVisualSpec(
         poi: Poi,
         effectiveEnergyTypes: Set<String>,
         effectivePowerLevels: Set<Int>,
-        isSelected: Boolean = false,
-        cheapestRank: Int? = null,
-        sizePx: Int = 120,
-        availability: StationAvailabilitySummary? = null,
-        markerStyle: MarkerStyle = MarkerStyle.Circle
-    ): Bitmap {
+        isSelected: Boolean,
+        cheapestRank: Int?,
+        sizePx: Int,
+        availability: StationAvailabilitySummary?,
+        markerStyle: MarkerStyle,
+    ): MarkerVisualSpec {
         when (markerStyle) {
             MarkerStyle.Circle,
             MarkerStyle.Bubble -> Unit
@@ -95,7 +97,6 @@ object PoiMarkerHelper {
         val categoryColor = getPoiColor(poi, category, effectiveEnergyTypes, effectivePowerLevels)
         // Radar: pin tip + icon stay red; label pill follows VMA / chantier color.
         val labelFillColor = radarLabelFillColorArgb(poi) ?: categoryColor
-
         val showAvailBars = shouldShowAvailabilityBars(poi, effectiveEnergyTypes, availability)
         val availKey = if (showAvailBars && availability != null) {
             "${availability.availableCount}/${availability.totalCount}"
@@ -107,7 +108,79 @@ object PoiMarkerHelper {
         } else {
             headDrawableId.toString()
         }
-        val cacheKey = "${poi.id}_${label}_${headKey}_${categoryColor}_${labelFillColor}_${isSelected}_${cheapestRank}_${sizePx}_${availKey}_$MARKER_LAYOUT_CACHE_TAG"
+        // Visual-only key (no poi.id) so identical pins share one bitmap / MapLibre image.
+        val imageKey =
+            "${label}_${headKey}_${categoryColor}_${labelFillColor}_${isSelected}_${cheapestRank}_${sizePx}_${availKey}_$MARKER_LAYOUT_CACHE_TAG"
+        return MarkerVisualSpec(
+            label = label,
+            brandInfo = brandInfo,
+            amenityStyle = amenityStyle,
+            categoryColor = categoryColor,
+            labelFillColor = labelFillColor,
+            showAvailBars = showAvailBars,
+            imageKey = imageKey,
+        )
+    }
+
+    /**
+     * Visual identity for a marker bitmap (no POI id).
+     * Identical-looking pins share one cache entry and one MapLibre style image.
+     */
+    fun markerImageKey(
+        poi: Poi,
+        effectiveEnergyTypes: Set<String>,
+        effectivePowerLevels: Set<Int>,
+        isSelected: Boolean = false,
+        cheapestRank: Int? = null,
+        sizePx: Int = 120,
+        availability: StationAvailabilitySummary? = null,
+        markerStyle: MarkerStyle = MarkerStyle.Circle,
+    ): String = resolveMarkerVisualSpec(
+        poi = poi,
+        effectiveEnergyTypes = effectiveEnergyTypes,
+        effectivePowerLevels = effectivePowerLevels,
+        isSelected = isSelected,
+        cheapestRank = cheapestRank,
+        sizePx = sizePx,
+        availability = availability,
+        markerStyle = markerStyle,
+    ).imageKey
+
+    /**
+     * Builds a column marker bitmap: optional label pill (top) → rounded head (circle + logo in asset) → triangle pin (bottom).
+     * The pin tip is at the bottom center (for default map anchor u=0.5, v=1).
+     *
+     * @param sizePx base width in px; height is derived from the layout.
+     * @param markerStyle reserved for future pin layout variants (does not change rendering yet).
+     */
+    fun getMarkerBitmap(
+        context: Context,
+        poi: Poi,
+        effectiveEnergyTypes: Set<String>,
+        effectivePowerLevels: Set<Int>,
+        isSelected: Boolean = false,
+        cheapestRank: Int? = null,
+        sizePx: Int = 120,
+        availability: StationAvailabilitySummary? = null,
+        markerStyle: MarkerStyle = MarkerStyle.Circle
+    ): Bitmap {
+        val spec = resolveMarkerVisualSpec(
+            poi = poi,
+            effectiveEnergyTypes = effectiveEnergyTypes,
+            effectivePowerLevels = effectivePowerLevels,
+            isSelected = isSelected,
+            cheapestRank = cheapestRank,
+            sizePx = sizePx,
+            availability = availability,
+            markerStyle = markerStyle,
+        )
+        val label = spec.label
+        val brandInfo = spec.brandInfo
+        val amenityStyle = spec.amenityStyle
+        val categoryColor = spec.categoryColor
+        val labelFillColor = spec.labelFillColor
+        val showAvailBars = spec.showAvailBars
+        val cacheKey = spec.imageKey
         synchronized(cache) {
             cache.get(cacheKey)?.let { return it }
         }
