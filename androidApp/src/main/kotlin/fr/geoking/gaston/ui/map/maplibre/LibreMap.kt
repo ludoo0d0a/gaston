@@ -99,36 +99,54 @@ fun LibreMap(
     }
     val corridorRings by fr.geoking.gaston.radar.RadarCorridorStore.rings.collectAsState()
 
-    val syncToken = remember(
+    // Heavy POI/icon/GeoJSON work off Main so map gestures stay responsive in dense cities.
+    LaunchedEffect(
+        mapLibreMap,
         poisInView,
         selectedPoiId,
         availabilityByPoiId,
         effectiveEnergyTypes,
         effectivePowerLevels,
-        userLat,
-        userLon,
-        userHeading,
-        rainViewerTileUrl,
-        weatherRadarEnabled,
-        trafficEvents,
-        corridorRings,
-        drawCorridors,
     ) {
-        arrayOf(
-            poisInView,
-            selectedPoiId,
-            availabilityByPoiId,
-            effectiveEnergyTypes,
-            effectivePowerLevels,
-            userLat,
-            userLon,
-            userHeading,
-            rainViewerTileUrl,
-            weatherRadarEnabled,
-            trafficEvents,
-            corridorRings,
-            drawCorridors,
+        val map = mapLibreMap ?: return@LaunchedEffect
+        val payload = withContext(Dispatchers.Default) {
+            MapLibreSharedHelper.buildPoiLayerPayload(
+                context = context,
+                pois = poisInView,
+                selectedPoiId = selectedPoiId,
+                availabilityByPoiId = availabilityByPoiId,
+                effectiveEnergyTypes = effectiveEnergyTypes,
+                effectivePowerLevels = effectivePowerLevels,
+                sizeProvider = { _, isSelected -> if (isSelected) 150 else 120 },
+            )
+        }
+        MapLibreSharedHelper.applyPoiLayerPayload(map, payload)
+    }
+
+    LaunchedEffect(mapLibreMap, trafficEvents) {
+        val map = mapLibreMap ?: return@LaunchedEffect
+        MapLibreSharedHelper.syncTrafficLayer(map, trafficEvents)
+    }
+
+    LaunchedEffect(mapLibreMap, corridorRings, drawCorridors) {
+        val map = mapLibreMap ?: return@LaunchedEffect
+        MapLibreSharedHelper.syncRadarRoadCorridorLayer(
+            map,
+            if (drawCorridors) corridorRings else emptyList(),
         )
+    }
+
+    LaunchedEffect(mapLibreMap, rainViewerTileUrl, weatherRadarEnabled) {
+        val map = mapLibreMap ?: return@LaunchedEffect
+        MapLibreSharedHelper.syncRainViewerLayer(
+            map = map,
+            tileUrlTemplate = if (weatherRadarEnabled) rainViewerTileUrl else null,
+        )
+    }
+
+    // Lightweight frame updates only (padding + user arrow). Do not rebuild POI icons here.
+    val lightSyncToken = remember(userLat, userLon, userHeading, paddingBottomPx) {
+        listOf(userLat, userLon, userHeading, paddingBottomPx)
     }
 
     MapLibreView(
@@ -160,33 +178,14 @@ fun LibreMap(
             }
             onPoiClick(nearestPoi)
         },
-        syncToken = syncToken,
+        syncToken = lightSyncToken,
         update = { map ->
             if (lastPaddingBottomPx[0] != paddingBottomPx) {
                 map.moveCamera(CameraUpdateFactory.paddingTo(0.0, 0.0, 0.0, paddingBottomPx.toDouble()))
                 lastPaddingBottomPx[0] = paddingBottomPx
             }
-            MapLibreSharedHelper.syncRainViewerLayer(
-                map = map,
-                tileUrlTemplate = if (weatherRadarEnabled) rainViewerTileUrl else null,
-            )
-            MapLibreSharedHelper.syncTrafficLayer(map, trafficEvents)
             // Never draw the dense Overpass cyan road web on the normal Carte.
             MapLibreSharedHelper.syncRoadVectorLayer(map, emptyList())
-            MapLibreSharedHelper.syncRadarRoadCorridorLayer(
-                map,
-                if (drawCorridors) corridorRings else emptyList(),
-            )
-            MapLibreSharedHelper.syncPoiLayer(
-                context = context,
-                map = map,
-                pois = poisInView,
-                selectedPoiId = selectedPoiId,
-                availabilityByPoiId = availabilityByPoiId,
-                effectiveEnergyTypes = effectiveEnergyTypes,
-                effectivePowerLevels = effectivePowerLevels,
-                sizeProvider = { _, isSelected -> if (isSelected) 150 else 120 }
-            )
             MapLibreSharedHelper.syncUserLocationLayer(
                 context = context,
                 map = map,
