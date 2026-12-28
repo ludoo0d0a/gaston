@@ -38,7 +38,9 @@ concurrency:
 jobs:
   fuel-fr:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Prices mode finishes in minutes; brands mode downloads ~22 regional PBFs
+    # + osmium in parallel (raised from 20 → 45 for cold cache / first weekly run).
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: backend
@@ -76,14 +78,17 @@ jobs:
       - name: Install osmium (brand catalog)
         if: steps.mode.outputs.mode == 'brands' || steps.mode.outputs.mode == 'both'
         run: sudo apt-get update -qq && sudo apt-get install -y osmium-tool
-      - name: Cache OSM fuels extract
+      - name: Cache OSM regional fuels extracts
         if: steps.mode.outputs.mode == 'brands' || steps.mode.outputs.mode == 'both'
         uses: actions/cache@v4
         with:
-          path: backend/.cache/fuel-fr/osm/france-fuels.osm.pbf
-          key: fuel-fr-osm-fuels-${{ github.run_id }}
+          path: |
+            backend/.cache/fuel-fr/osm/cache-meta.json
+            backend/.cache/fuel-fr/osm/france-fuels.geojsonseq
+            backend/.cache/fuel-fr/osm/regions
+          key: fuel-fr-osm-regions-${{ github.run_id }}
           restore-keys: |
-            fuel-fr-osm-fuels-
+            fuel-fr-osm-regions-
       - name: Publish brand catalog
         if: steps.mode.outputs.mode == 'brands' || steps.mode.outputs.mode == 'both'
         env:

@@ -1,6 +1,11 @@
 /**
  * Build / refresh the fuel-fr brand catalog for every station_id.
- * Sources (never invent): previous catalog → gas-api rows → OSM fuel → address heuristics.
+ * Sources (never invent):
+ *   1. OSM ref:FR:prix-carburants → official station id
+ *   2. gas-api by station id
+ *   3. previous catalog
+ *   4. OSM spatial match (distance + single brand)
+ *   5. address heuristics
  */
 import { findBrand, isGenericBrand } from "./brandNormalize.mjs";
 
@@ -25,7 +30,7 @@ export function haversineMeters(lat1, lon1, lat2, lon2) {
  *   stations: Array<{id:string, lat:number, lon:number, adresse?:string, ville?:string, address?:string}>,
  *   previous?: Record<string, BrandEntry>|null,
  *   gasApiStations?: Array<{id:string, brand?:string|null, name?:string|null}>|null,
- *   osmFuels?: Array<{lat:number, lon:number, brand?:string|null, name?:string|null, operator?:string|null}>|null,
+ *   osmFuels?: Array<{lat:number, lon:number, brand?:string|null, name?:string|null, operator?:string|null, refPrixCarburants?: string|null}>|null,
  *   osmMaxMeters?: number,
  *   generatedAt?: string,
  * }} opts
@@ -42,11 +47,20 @@ export function buildBrandCatalog(opts) {
   const osmMax = opts.osmMaxMeters ?? 100;
   const generatedAt = opts.generatedAt || new Date().toISOString();
 
+  /** OSM rows indexed by ref:FR:prix-carburants (official station id). */
+  const osmByRef = new Map();
+  for (const o of osm) {
+    if (!o?.refPrixCarburants) continue;
+    const ref = String(o.refPrixCarburants);
+    if (!osmByRef.has(ref)) osmByRef.set(ref, o);
+  }
+
   /** @type {Record<string, BrandEntry>} */
   const out = {};
   const sourceCounts = {
-    previous: 0,
+    osm_ref: 0,
     gas_api: 0,
+    previous: 0,
     osm: 0,
     address_heuristic: 0,
     none: 0,
@@ -58,18 +72,34 @@ export function buildBrandCatalog(opts) {
     let name = null;
     let brandSource = null;
 
-    // 1. Gas API by official station id (highest confidence when present)
-    const gas = gasById.get(id);
-    if (gas) {
-      const resolved = findBrand(gas.name, gas.brand);
+    // 1. OSM official prix-carburants ref (highest confidence spatial join)
+    const osmRef = osmByRef.get(id);
+    if (osmRef) {
+      const resolved = findBrand(
+        [osmRef.name, osmRef.operator].filter(Boolean).join(" "),
+        osmRef.brand,
+      );
       if (resolved && !isGenericBrand(resolved)) {
         brand = resolved;
-        name = gas.name || null;
-        brandSource = "gas_api";
+        name = osmRef.name || resolved;
+        brandSource = "osm_ref";
       }
     }
 
-    // 2. Previous catalog (stable across price refreshes)
+    // 2. Gas API by official station id
+    if (!brand) {
+      const gas = gasById.get(id);
+      if (gas) {
+        const resolved = findBrand(gas.name, gas.brand);
+        if (resolved && !isGenericBrand(resolved)) {
+          brand = resolved;
+          name = gas.name || null;
+          brandSource = "gas_api";
+        }
+      }
+    }
+
+    // 3. Previous catalog (stable across price refreshes)
     if (!brand) {
       const prev = previous[id];
       if (prev?.brand && !isGenericBrand(prev.brand)) {
@@ -82,7 +112,7 @@ export function buildBrandCatalog(opts) {
       }
     }
 
-    // 3. OSM amenity=fuel spatial match (single closest within radius; skip multi-brand parks)
+    // 4. OSM amenity=fuel spatial match (single closest within radius; skip multi-brand parks)
     if (!brand && osm.length) {
       const nearby = [];
       for (const o of osm) {
@@ -109,7 +139,7 @@ export function buildBrandCatalog(opts) {
       }
     }
 
-    // 4. Address / ville heuristics (supermarket & oil majors in text)
+    // 5. Address / ville heuristics (supermarket & oil majors in text)
     if (!brand) {
       const hay = [st.adresse, st.ville, st.address].filter(Boolean).join(" ");
       const resolved = findBrand(hay, null);

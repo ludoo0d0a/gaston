@@ -17,19 +17,30 @@ const osm = JSON.parse(
   readFileSync(join(__dirname, "fixtures/osm-fuels-sample.json"), "utf8"),
 );
 
-test("buildBrandCatalog prefers gas-api by station id", () => {
-  const catalog = buildBrandCatalog({ stations, gasApiStations: gasApi });
+test("buildBrandCatalog prefers OSM ref:FR:prix-carburants over gas-api", () => {
+  const catalog = buildBrandCatalog({
+    stations,
+    gasApiStations: gasApi,
+    osmFuels: osm,
+  });
   assert.equal(catalog.stations["57280001"].brand, "Auchan");
-  assert.equal(catalog.stations["57280001"].brandSource, "gas_api");
+  assert.equal(catalog.stations["57280001"].brandSource, "osm_ref");
   assert.equal(catalog.stations["57525001"].brand, "Super U");
   assert.ok(catalog.brandCoveragePct >= 50);
 });
 
+test("buildBrandCatalog uses gas-api when OSM ref missing", () => {
+  const catalog = buildBrandCatalog({ stations, gasApiStations: gasApi, osmFuels: [] });
+  assert.equal(catalog.stations["57280001"].brand, "Auchan");
+  assert.equal(catalog.stations["57280001"].brandSource, "gas_api");
+});
+
 test("buildBrandCatalog falls back to OSM spatial match", () => {
+  const spatialOnly = osm.map((o) => ({ ...o, refPrixCarburants: null }));
   const catalog = buildBrandCatalog({
     stations,
     gasApiStations: [],
-    osmFuels: osm,
+    osmFuels: spatialOnly,
   });
   assert.equal(catalog.stations["57280001"].brand, "Auchan");
   assert.equal(catalog.stations["57280001"].brandSource, "osm");
