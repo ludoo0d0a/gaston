@@ -195,7 +195,10 @@ fun LibreMap(
         onStyleLoaded = {
             // Custom sources/layers are gone after setStyle — bump so overlay effects re-run.
             styleEpoch++
-            mapLibreMap?.let { MapLibreSharedHelper.initPoiLayer(it) }
+            mapLibreMap?.let { map ->
+                MapLibreSharedHelper.resetPoiLayerImageTracking(map)
+                MapLibreSharedHelper.initPoiLayer(map)
+            }
         },
         onMapClick = { latLng ->
             val map = mapLibreMap ?: return@MapLibreView

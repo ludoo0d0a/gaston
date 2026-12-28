@@ -76,17 +76,13 @@ fun DirectionsMapScreen(
             onDispose { }
         } else {
             cameraPosition = map.cameraPosition
+            // Idle-only: avoid Compose recomposition on every pan frame.
             val idleListener = MapLibreMap.OnCameraIdleListener {
                 cameraPosition = map.cameraPosition
             }
-            val moveListener = MapLibreMap.OnCameraMoveListener {
-                cameraPosition = map.cameraPosition
-            }
             map.addOnCameraIdleListener(idleListener)
-            map.addOnCameraMoveListener(moveListener)
             onDispose {
                 map.removeOnCameraIdleListener(idleListener)
-                map.removeOnCameraMoveListener(moveListener)
             }
         }
     }
