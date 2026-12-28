@@ -190,6 +190,11 @@ enum class PoiProviderType(
     QualiCharge(providesElectric = true, fetchKind = PoiProviderFetchKind.File),
     /** Gireve IRVE — national CSV static + dynamic dumps. */
     Gireve(providesElectric = true, fetchKind = PoiProviderFetchKind.File),
+    /**
+     * French IRVE via Gaston Cloudflare R2 geohash tiles
+     * (`/v1/stations/irve-fr/...`). Gated by [fr.geoking.gaston.FeatureFlag.IRVE_FR_CLOUDFLARE_TILES].
+     */
+    IrveFrCloudflareTiles(providesElectric = true),
     Atlante(providesElectric = true),
     Freshmile(providesElectric = true),
     OpenChargeMap(providesElectric = true),

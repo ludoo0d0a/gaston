@@ -8,6 +8,7 @@ import fr.geoking.gaston.poi.Poi
 import fr.geoking.gaston.poi.PoiCategory
 import fr.geoking.gaston.poi.PoiProviderType
 import fr.geoking.gaston.poi.RADAR_POI_PROVIDERS
+import fr.geoking.gaston.poi.applyIrveFrCloudflareTilesFlag
 import fr.geoking.gaston.poi.autoProvidersForCountries
 import fr.geoking.gaston.poi.calculateBoundsFromMapViewport
 import java.util.Locale
@@ -253,10 +254,13 @@ fun AppSettings.effectiveProviders(countryCodes: List<String> = emptyList()): Se
         withoutTraffic.filterNot { it.providesRadar }.toSet()
     }
 
+    val withIrveFrFlag = withoutRadar.applyIrveFrCloudflareTilesFlag(
+        countryCodes = enabledCountries,
+    )
     if (useVehicleFilter && fuelCard == FuelCard.Routex) {
-        return withoutRadar + setOf(PoiProviderType.Routex, PoiProviderType.Overpass)
+        return withIrveFrFlag + setOf(PoiProviderType.Routex, PoiProviderType.Overpass)
     }
-    return withoutRadar
+    return withIrveFrFlag
 }
 
 /** ISO country codes for [latitude]/[longitude] when it falls in known [ParkingRegion]s or within 10km of their borders. */

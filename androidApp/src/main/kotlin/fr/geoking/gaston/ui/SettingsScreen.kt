@@ -181,6 +181,7 @@ private fun poiProviderLabelRes(type: PoiProviderType): Int = when (type) {
     PoiProviderType.DataGouvElec -> R.string.provider_datagouv_elec
     PoiProviderType.QualiCharge -> R.string.provider_qualicharge
     PoiProviderType.Gireve -> R.string.provider_gireve
+    PoiProviderType.IrveFrCloudflareTiles -> R.string.provider_irve_fr_cloudflare
     PoiProviderType.Atlante -> R.string.provider_atlante
     PoiProviderType.Freshmile -> R.string.provider_freshmile
     PoiProviderType.Chargy -> R.string.provider_chargy
@@ -1018,6 +1019,7 @@ private fun SourcesConfig(
         ProviderUiInfo(PoiProviderType.DataGouvElec, listOf("FR")),
         ProviderUiInfo(PoiProviderType.QualiCharge, listOf("FR")),
         ProviderUiInfo(PoiProviderType.Gireve, listOf("FR")),
+        ProviderUiInfo(PoiProviderType.IrveFrCloudflareTiles, listOf("FR")),
         ProviderUiInfo(PoiProviderType.Atlante, listOf("IT", "FR", "ES", "PT")),
         ProviderUiInfo(PoiProviderType.Freshmile, listOf("FR", "DE", "IT", "ES", "PT", "BE", "NL", "LU", "CH", "AT", "UK", "GB", "IE", "SE", "NO", "FI", "DK", "PL", "CZ", "SK", "HU", "RO", "BG", "GR", "HR", "SI", "EE", "LV", "LT", "AD", "MC", "SM", "VA", "LI", "MT", "CY")),
         ProviderUiInfo(PoiProviderType.Chargy, listOf("LU")),
@@ -3325,10 +3327,14 @@ private fun FeatureFlagCountryChips(
 
 private fun featureFlagLabel(key: FeatureFlag.Key): String {
     key.countryCode?.let { return it }
-    return key.name
-        .lowercase()
-        .split('_')
-        .joinToString(" ") { part -> part.replaceFirstChar { it.uppercase() } }
+    return when (key) {
+        FeatureFlag.Key.IRVE_FR_CLOUDFLARE_TILES ->
+            "IRVE FR — API Cloudflare (tuiles R2) ↔ full local"
+        else -> key.name
+            .lowercase()
+            .split('_')
+            .joinToString(" ") { part -> part.replaceFirstChar { it.uppercase() } }
+    }
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFF0F172A)

@@ -452,6 +452,7 @@
     <string name="provider_datagouv_elec">data.gouv.fr (électrique)</string>
     <string name="provider_qualicharge">QualiCharge (France)</string>
     <string name="provider_gireve">Gireve IRVE (France)</string>
+    <string name="provider_irve_fr_cloudflare">IRVE FR tuiles Cloudflare (R2)</string>
     <string name="provider_atlante">Atlante (IT, FR, ES, PT)</string>
     <string name="provider_freshmile">Freshmile (Europe)</string>
     <string name="provider_chargy">Chargy (Luxembourg)</string>
@@ -964,7 +965,7 @@
     <string name="dev_feature_flags_overridden">surchargé</string>
     <string name="dev_feature_flags_group_countries">Pays</string>
     <string name="dev_feature_flags_group_layers">Couches (radar / météo / trafic)</string>
-    <string name="dev_feature_flags_group_features">Fonctionnalités (parking / constat / entretien / estimation des prix / réseau)</string>
+    <string name="dev_feature_flags_group_features">Fonctionnalités (parking / constat / entretien / estimation des prix / réseau / IRVE FR Cloudflare)</string>
     <string name="dev_feature_flags_group_phone_map">Moteurs de carte téléphone</string>
     <string name="dev_feature_flags_group_aa_map">Modes de carte Android Auto</string>
     <string name="dev_developer_settings">Paramètres développeur</string>

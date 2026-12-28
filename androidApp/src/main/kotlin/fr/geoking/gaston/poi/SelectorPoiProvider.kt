@@ -78,6 +78,7 @@ class SelectorPoiProvider(
     private val dataGouvElec: PoiProvider,
     private val qualiCharge: PoiProvider,
     private val gireve: PoiProvider,
+    private val irveFrCloudflareTiles: PoiProvider,
     private val atlante: PoiProvider,
     private val freshmile: PoiProvider,
     private val openChargeMap: PoiProvider,
@@ -262,6 +263,7 @@ class SelectorPoiProvider(
         PoiProviderType.DataGouvElec -> dataGouvElec
         PoiProviderType.QualiCharge -> qualiCharge
         PoiProviderType.Gireve -> gireve
+        PoiProviderType.IrveFrCloudflareTiles -> irveFrCloudflareTiles
         PoiProviderType.Atlante -> atlante
         PoiProviderType.Freshmile -> freshmile
         PoiProviderType.OpenChargeMap -> openChargeMap
