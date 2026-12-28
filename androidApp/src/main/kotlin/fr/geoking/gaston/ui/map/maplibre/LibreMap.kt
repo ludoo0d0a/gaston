@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,9 +58,11 @@ fun LibreMap(
     val settingsManager = koinInject<SettingsManager>()
     val settings by settingsManager.settings.collectAsState()
     val radarMapLayerOn = settings.isRadarMapLayerOn()
-    val drawCorridors = RadarMapOverlayPolicy.shouldDrawCorridorsOnMap() && radarMapLayerOn
+    val drawCorridors = RadarMapOverlayPolicy.shouldDrawCorridorsOnPhoneMap(radarMapLayerOn)
 
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
+    /** Bumped after every MapLibre setStyle; overlay LaunchedEffects must key on this. */
+    var styleEpoch by remember { mutableIntStateOf(0) }
     val lastPaddingBottomPx = remember { intArrayOf(-1) }
     var rainViewerTileUrl by remember { mutableStateOf<String?>(null) }
 
@@ -100,8 +103,10 @@ fun LibreMap(
     val corridorRings by fr.geoking.gaston.radar.RadarCorridorStore.rings.collectAsState()
 
     // Heavy POI/icon/GeoJSON work off Main so map gestures stay responsive in dense cities.
+    // styleEpoch: setStyle clears custom layers — re-apply after every style load.
     LaunchedEffect(
         mapLibreMap,
+        styleEpoch,
         poisInView,
         selectedPoiId,
         availabilityByPoiId,
@@ -109,6 +114,7 @@ fun LibreMap(
         effectivePowerLevels,
     ) {
         val map = mapLibreMap ?: return@LaunchedEffect
+        if (!MapLibreOverlaySync.shouldApplyOverlays(styleEpoch)) return@LaunchedEffect
         val payload = withContext(Dispatchers.Default) {
             MapLibreSharedHelper.buildPoiLayerPayload(
                 context = context,
@@ -123,21 +129,24 @@ fun LibreMap(
         MapLibreSharedHelper.applyPoiLayerPayload(map, payload)
     }
 
-    LaunchedEffect(mapLibreMap, trafficEvents) {
+    LaunchedEffect(mapLibreMap, styleEpoch, trafficEvents) {
         val map = mapLibreMap ?: return@LaunchedEffect
+        if (!MapLibreOverlaySync.shouldApplyOverlays(styleEpoch)) return@LaunchedEffect
         MapLibreSharedHelper.syncTrafficLayer(map, trafficEvents)
     }
 
-    LaunchedEffect(mapLibreMap, corridorRings, drawCorridors) {
+    LaunchedEffect(mapLibreMap, styleEpoch, corridorRings, drawCorridors) {
         val map = mapLibreMap ?: return@LaunchedEffect
+        if (!MapLibreOverlaySync.shouldApplyOverlays(styleEpoch)) return@LaunchedEffect
         MapLibreSharedHelper.syncRadarRoadCorridorLayer(
             map,
             if (drawCorridors) corridorRings else emptyList(),
         )
     }
 
-    LaunchedEffect(mapLibreMap, rainViewerTileUrl, weatherRadarEnabled) {
+    LaunchedEffect(mapLibreMap, styleEpoch, rainViewerTileUrl, weatherRadarEnabled) {
         val map = mapLibreMap ?: return@LaunchedEffect
+        if (!MapLibreOverlaySync.shouldApplyOverlays(styleEpoch)) return@LaunchedEffect
         MapLibreSharedHelper.syncRainViewerLayer(
             map = map,
             tileUrlTemplate = if (weatherRadarEnabled) rainViewerTileUrl else null,
@@ -145,8 +154,8 @@ fun LibreMap(
     }
 
     // Lightweight frame updates only (padding + user arrow). Do not rebuild POI icons here.
-    val lightSyncToken = remember(userLat, userLon, userHeading, paddingBottomPx) {
-        listOf(userLat, userLon, userHeading, paddingBottomPx)
+    val lightSyncToken = remember(userLat, userLon, userHeading, paddingBottomPx, styleEpoch) {
+        listOf(userLat, userLon, userHeading, paddingBottomPx, styleEpoch)
     }
 
     MapLibreView(
@@ -162,7 +171,11 @@ fun LibreMap(
             map.moveCamera(CameraUpdateFactory.paddingTo(0.0, 0.0, 0.0, paddingBottomPx.toDouble()))
             lastPaddingBottomPx[0] = paddingBottomPx
             onMapReady(map)
-            MapLibreSharedHelper.initPoiLayer(map)
+        },
+        onStyleLoaded = {
+            // Custom sources/layers are gone after setStyle — bump so overlay effects re-run.
+            styleEpoch++
+            mapLibreMap?.let { MapLibreSharedHelper.initPoiLayer(it) }
         },
         onMapClick = { latLng ->
             val map = mapLibreMap ?: return@MapLibreView

@@ -237,8 +237,9 @@ fun MapScreen(
     val cameraTarget = cameraPositionState.position.target
     // Road-following corridors when Zone de danger amenity is on (R2 tiles / radar-roads).
     val drawCorridors =
-        fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnMap() &&
-            settings.isRadarMapLayerOn()
+        fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnPhoneMap(
+            radarAmenitySelected = settings.isRadarMapLayerOn(),
+        )
     LaunchedEffect(cameraTarget.latitude, cameraTarget.longitude, drawCorridors) {
         if (drawCorridors) {
             fr.geoking.gaston.radar.RadarCorridorStore.request(cameraTarget.latitude, cameraTarget.longitude)
@@ -664,7 +665,7 @@ fun MapScreen(
                                 Polygon(
                                     points = overlay.points.map { (lat, lon) -> LatLng(lat, lon) },
                                     strokeColor = Color(stroke.toLong() and 0xFFFFFFFFL),
-                                    strokeWidth = 3f,
+                                    strokeWidth = 4.5f,
                                     fillColor = Color(fill.toLong() and 0xFFFFFFFFL),
                                 )
                             }

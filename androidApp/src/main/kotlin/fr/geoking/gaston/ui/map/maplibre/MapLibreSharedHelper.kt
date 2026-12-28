@@ -237,7 +237,7 @@ object MapLibreSharedHelper {
             if (style.getLayer(RADAR_CORRIDOR_LINE_LAYER_ID) == null) {
                 val line = LineLayer(RADAR_CORRIDOR_LINE_LAYER_ID, RADAR_CORRIDOR_SOURCE_ID).withProperties(
                     PropertyFactory.lineColor(Expression.get(RADAR_ZONE_STROKE_COLOR_PROPERTY)),
-                    PropertyFactory.lineWidth(3f),
+                    PropertyFactory.lineWidth(4.5f),
                     PropertyFactory.lineOpacity(0.95f),
                 )
                 if (style.getLayer(POI_LAYER_ID) != null) {

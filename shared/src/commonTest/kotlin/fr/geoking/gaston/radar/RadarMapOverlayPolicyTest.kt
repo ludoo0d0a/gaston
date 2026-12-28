@@ -33,6 +33,30 @@ class RadarMapOverlayPolicyTest {
     }
 
     @Test
+    fun phoneMapCorridorsRequireAmenityAndFlag() {
+        assertTrue(
+            RadarMapOverlayPolicy.shouldDrawCorridorsOnPhoneMap(
+                radarAmenitySelected = true,
+                radarEnabled = true,
+            ),
+        )
+        assertFalse(
+            RadarMapOverlayPolicy.shouldDrawCorridorsOnPhoneMap(
+                radarAmenitySelected = false,
+                radarEnabled = true,
+            ),
+            "Zone de danger amenity off → no phone corridors",
+        )
+        assertFalse(
+            RadarMapOverlayPolicy.shouldDrawCorridorsOnPhoneMap(
+                radarAmenitySelected = true,
+                radarEnabled = false,
+            ),
+            "FeatureFlag.RADAR off → no phone corridors",
+        )
+    }
+
+    @Test
     fun legacySectorOverlaysNeverDrawnOnMap() {
         assertFalse(
             RadarMapOverlayPolicy.shouldDrawLegacySectorOverlays(radarEnabled = true),

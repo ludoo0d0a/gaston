@@ -31,7 +31,7 @@ object AutoMapOverlayHelper {
         }
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 3f * density
+            strokeWidth = 4.5f * density
             strokeJoin = Paint.Join.ROUND
         }
 

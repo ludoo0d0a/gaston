@@ -28,6 +28,8 @@ fun MapLibreView(
     styleJson: String? = null,
     cameraPosition: CameraPosition? = null,
     onMapReady: (MapLibreMap) -> Unit = {},
+    /** Fired after each successful [MapLibreMap.setStyle] (initial + theme changes). */
+    onStyleLoaded: () -> Unit = {},
     onMapClick: (LatLng) -> Unit = {},
     syncToken: Any? = null,
     update: (MapLibreMap) -> Unit = {}
@@ -37,6 +39,7 @@ fun MapLibreView(
     var styleEpoch by remember { mutableIntStateOf(0) }
     val currentOnMapClick by rememberUpdatedState(onMapClick)
     val currentOnMapReady by rememberUpdatedState(onMapReady)
+    val currentOnStyleLoaded by rememberUpdatedState(onStyleLoaded)
 
     // Initialize MapLibre singleton safely
     remember {
@@ -47,16 +50,13 @@ fun MapLibreView(
         }
     }
 
-    val initialStyleUrl = styleUrl
-    val initialStyleJson = styleJson
-
     val mapView = remember {
         MapView(context).apply {
             onCreate(null)
             getMapAsync { map ->
-                applyMapLibreStyle(map, initialStyleUrl, initialStyleJson) {
-                    styleEpoch++
-                }
+                // Style is owned solely by LaunchedEffect(styleUrl, styleJson) below.
+                // Applying it here too caused a double setStyle on first frame that wiped
+                // custom overlay layers (radar corridors, traffic, …) before they could stick.
                 cameraPosition?.let { map.cameraPosition = it }
                 map.addOnMapClickListener { point ->
                     currentOnMapClick(point)
@@ -110,11 +110,12 @@ fun MapLibreView(
         }
     )
 
-    // Update style if it changes
+    // Single owner of setStyle: initial load + theme / styleUrl changes.
     LaunchedEffect(styleUrl, styleJson) {
         mapView.getMapAsync { map ->
             applyMapLibreStyle(map, styleUrl, styleJson) {
                 styleEpoch++
+                currentOnStyleLoaded()
             }
         }
     }

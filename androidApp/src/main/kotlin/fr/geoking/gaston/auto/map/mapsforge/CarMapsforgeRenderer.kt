@@ -409,7 +409,7 @@ class CarMapsforgeRenderer(
         val radarLayerOn = runCatching {
             GlobalContext.get().get<SettingsManager>().settings.value.isRadarMapLayerOn()
         }.getOrDefault(false)
-        if (fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnMap() && radarLayerOn) {
+        if (fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnPhoneMap(radarLayerOn)) {
             fr.geoking.gaston.radar.RadarCorridorStore.request(newLat, newLon)
         }
         lastPositionUpdateTime = System.currentTimeMillis()
@@ -1318,7 +1318,7 @@ class CarMapsforgeRenderer(
             GlobalContext.get().get<SettingsManager>().settings.value.isRadarMapLayerOn()
         }.getOrDefault(false)
         val drawCorridors =
-            fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnMap() && radarMapLayerOn
+            fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnPhoneMap(radarMapLayerOn)
 
         AutoMapOverlayHelper.drawRadarRoadCorridors(
             canvas = canvas,
