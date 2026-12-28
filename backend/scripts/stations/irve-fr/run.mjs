@@ -16,7 +16,6 @@ import {
 } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
 import { fetchText } from "../../ingest/lib/fetch.mjs";
 import { saveRawDump } from "../../ingest/lib/cache.mjs";
 import {
@@ -25,7 +24,8 @@ import {
 } from "./aggregateStations.mjs";
 import { buildIrveFrTiles, readManifest } from "./buildTiles.mjs";
 import { planAndUploadTiles, writeUploadPlan } from "./uploadTiles.mjs";
-import { R2_PREFIX } from "./tileScheme.mjs";
+import { manifestObjectKey } from "./tileScheme.mjs";
+import { r2GetJson } from "../../lib/r2Http.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BACKEND_ROOT = join(__dirname, "../../..");
@@ -56,36 +56,31 @@ async function fetchQualiChargeStatic() {
   return text;
 }
 
-function fetchRemoteManifest() {
-  const dest = join(OUT_ROOT, "previous-manifest.json");
+async function fetchRemoteManifest() {
   mkdirSync(OUT_ROOT, { recursive: true });
-  const result = spawnSync(
-    "npx",
-    [
-      "wrangler",
-      "r2",
-      "object",
-      "get",
-      `gaston-dumps/${R2_PREFIX}/manifest.json`,
-      "--file",
-      dest,
-      "--remote",
-    ],
-    { cwd: BACKEND_ROOT, encoding: "utf8", env: process.env },
-  );
-  if (result.status !== 0) {
+  try {
+    const json = await r2GetJson({
+      bucket: "gaston-dumps",
+      key: manifestObjectKey(),
+    });
+    if (!json) {
+      console.warn(
+        JSON.stringify({ event: "irve_fr_prev_manifest_missing" }),
+      );
+      return null;
+    }
+    const dest = join(OUT_ROOT, "previous-manifest.json");
+    writeFileSync(dest, JSON.stringify(json, null, 2), "utf8");
+    return json;
+  } catch (e) {
     console.warn(
       JSON.stringify({
         event: "irve_fr_prev_manifest_missing",
-        error: String(result.stderr || result.stdout || "r2 get failed").slice(
-          0,
-          400,
-        ),
+        error: String(e?.message || e).slice(0, 400),
       }),
     );
     return null;
   }
-  return readManifest(dest);
 }
 
 async function main() {
@@ -126,7 +121,7 @@ async function main() {
   mkdirSync(OUT_ROOT, { recursive: true });
   const prev =
     readManifest(join(OUT_ROOT, "manifest.json")) ||
-    (upload && !dryRun ? fetchRemoteManifest() : null);
+    (upload && !dryRun ? await fetchRemoteManifest() : null);
 
   const built = buildIrveFrTiles({
     stations,
@@ -143,7 +138,7 @@ async function main() {
     "utf8",
   );
 
-  const { plan } = planAndUploadTiles({
+  const { plan } = await planAndUploadTiles({
     outDir: OUT_ROOT,
     manifest: built.manifest,
     previousManifest: prev,

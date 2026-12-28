@@ -30,6 +30,8 @@ test("buildFuelTiles joins brands and writes manifest metrics", () => {
     assert.ok(manifest.brandedCount >= 3);
     assert.ok(manifest.brandCoveragePct > 0);
     assert.ok(manifest.tileCount >= 1);
+    assert.equal(manifest.precision, 4);
+    assert.equal(manifest.tiles[0].cell.length, 4);
     const auchan = enriched.find((s) => s.id === "57280001");
     assert.equal(auchan.brand, "Auchan");
     assert.equal(auchan.source, "CloudflareFuelFr");

@@ -27,9 +27,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: irve-fr-tiles
+  cancel-in-progress: false
+
 jobs:
   build-tiles:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: backend
