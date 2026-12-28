@@ -81,8 +81,18 @@ object MapLibreSharedHelper {
         val featureCollection: FeatureCollection,
         /** Unique visual icons for this sync; [applyPoiLayerPayload] skips ones already in the style. */
         val imagesToAdd: List<Pair<String, Bitmap>>,
+        /** All style image ids referenced by [featureCollection] (for atlas prune). */
+        val referencedImageKeys: Set<String>,
+        /**
+         * Stable signature of id→icon pairs. [applyPoiLayerPayload] skips setGeoJson when unchanged
+         * and every referenced image is already uploaded.
+         */
+        val contentSignature: String,
         val poisForLegacyDangerZones: List<Poi>,
     )
+
+    private val uploadedImageKeysByMap = java.util.concurrent.ConcurrentHashMap<Int, MutableSet<String>>()
+    private val lastAppliedSignatureByMap = java.util.concurrent.ConcurrentHashMap<Int, String>()
 
     /**
      * Initializes the POI source and symbol layer.
@@ -130,6 +140,7 @@ object MapLibreSharedHelper {
     ): PoiLayerPayload {
         val imagesToAdd = LinkedHashMap<String, Bitmap>()
         val features = ArrayList<Feature>(pois.size)
+        val signature = StringBuilder(pois.size * 48)
         for (poi in pois) {
             val isSelected = poi.id == selectedPoiId
             val availability = poi.resolveAvailabilitySummary(availabilityByPoiId[poi.id])
@@ -163,30 +174,58 @@ object MapLibreSharedHelper {
                     addStringProperty(POI_ICON_PROPERTY, imageKey)
                 }
             )
+            signature.append(poi.id).append('=').append(imageKey).append(';')
         }
+        val referenced = imagesToAdd.keys.toSet()
         return PoiLayerPayload(
             featureCollection = FeatureCollection.fromFeatures(features),
             imagesToAdd = imagesToAdd.toList(),
+            referencedImageKeys = referenced,
+            contentSignature = signature.toString(),
             poisForLegacyDangerZones = if (includeLegacyDangerZones) pois else emptyList(),
         )
     }
 
     /**
      * Applies a [PoiLayerPayload] on the map style thread (lightweight: add missing images + setGeoJson).
-     * Does not remove/replace existing style images — avoids multi-second freezes in dense cities.
+     * Skips work when [PoiLayerPayload.contentSignature] matches the last apply and images are present.
+     * Prunes style images previously uploaded for POIs that are no longer referenced (Paris pan atlas growth).
      */
     fun applyPoiLayerPayload(map: MapLibreMap, payload: PoiLayerPayload) {
+        val mapKey = System.identityHashCode(map)
         map.getStyle { style ->
             ensurePoiSourceAndLayer(style)
+            val uploaded = uploadedImageKeysByMap.getOrPut(mapKey) { mutableSetOf() }
+            val allPresent = payload.referencedImageKeys.all { key ->
+                key in uploaded && style.getImage(key) != null
+            }
+            if (lastAppliedSignatureByMap[mapKey] == payload.contentSignature && allPresent) {
+                return@getStyle
+            }
             for ((imageKey, bitmap) in payload.imagesToAdd) {
                 if (style.getImage(imageKey) == null) {
                     style.addImage(imageKey, bitmap)
                 }
+                uploaded.add(imageKey)
+            }
+            // Drop atlas entries no longer needed so pan-across-Paris does not unbounded-grow sprites.
+            val stale = uploaded.filter { it !in payload.referencedImageKeys }
+            for (key in stale) {
+                style.removeImage(key)
+                uploaded.remove(key)
             }
             style.getSourceAs<GeoJsonSource>(POI_SOURCE_ID)
                 ?.setGeoJson(payload.featureCollection)
+            lastAppliedSignatureByMap[mapKey] = payload.contentSignature
         }
         syncRadarDangerZoneLayer(map, payload.poisForLegacyDangerZones)
+    }
+
+    /** Clears per-map bookkeeping (e.g. after style reload wiped custom images). */
+    fun resetPoiLayerImageTracking(map: MapLibreMap) {
+        val mapKey = System.identityHashCode(map)
+        uploadedImageKeysByMap.remove(mapKey)
+        lastAppliedSignatureByMap.remove(mapKey)
     }
 
     /**

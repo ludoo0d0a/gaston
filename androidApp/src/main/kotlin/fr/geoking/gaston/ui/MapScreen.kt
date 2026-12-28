@@ -60,6 +60,7 @@ import fr.geoking.gaston.SettingsManager
 import fr.geoking.gaston.ThemeMode
 import fr.geoking.gaston.feature.location.LocationHelper
 import fr.geoking.gaston.poi.MapViewport
+import fr.geoking.gaston.poi.MapVisiblePoiSync
 import fr.geoking.gaston.poi.Poi
 import fr.geoking.gaston.poi.PoiProvider
 import fr.geoking.gaston.poi.PoiProviderType
@@ -67,6 +68,7 @@ import fr.geoking.gaston.poi.PoiSearchRequest
 import fr.geoking.gaston.poi.PoiSearchResult
 import fr.geoking.gaston.poi.PoiCategory
 import fr.geoking.gaston.poi.MapPoiFilter
+import fr.geoking.gaston.poi.calculateBoundsFromMapViewport
 import fr.geoking.gaston.filterPoisByViewport
 import fr.geoking.gaston.poi.anyProvidesElectric
 import fr.geoking.gaston.poi.anyProvidesFuel
@@ -116,6 +118,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import fr.geoking.gaston.ui.map.LastMapCameraStore
@@ -234,7 +237,14 @@ fun MapScreen(
         position = CameraPosition.fromLatLngZoom(LatLng(defaultLat, defaultLng), defaultZoom)
     }
 
-    val cameraTarget = cameraPositionState.position.target
+    /** Idle center for providers / corridors — not the live drag target. */
+    var idleCameraTarget by remember {
+        mutableStateOf(cameraPositionState.position.target)
+    }
+    var syncedPoiViewport by remember { mutableStateOf<MapViewport?>(null) }
+    var mapSizePx by remember { mutableStateOf(IntSize.Zero) }
+
+    val cameraTarget = idleCameraTarget
     // Road-following corridors when Zone de danger amenity is on (R2 tiles / radar-roads).
     val drawCorridors =
         fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnPhoneMap(
@@ -263,22 +273,45 @@ fun MapScreen(
         }
     }
 
-    var mapSizePx by remember { mutableStateOf(IntSize.Zero) }
-    LaunchedEffect(
-        cameraTarget.latitude,
-        cameraTarget.longitude,
-        cameraPositionState.position.zoom,
-        mapSizePx.width,
-        mapSizePx.height,
-    ) {
-        LastMapCameraStore.update(
-            cameraTarget.latitude,
-            cameraTarget.longitude,
-            cameraPositionState.position.zoom,
-            mapSizePx.width,
-            mapSizePx.height,
-        )
+    // Freeze POI cull + LastMapCameraStore until the gesture settles (and apply padded hysteresis).
+    LaunchedEffect(cameraPositionState, mapSizePx.width, mapSizePx.height) {
+        snapshotFlow { cameraPositionState.isMoving to cameraPositionState.position }
+            .collect { (moving, pos) ->
+                if (moving) return@collect
+                idleCameraTarget = pos.target
+                LastMapCameraStore.update(
+                    pos.target.latitude,
+                    pos.target.longitude,
+                    pos.zoom,
+                    mapSizePx.width,
+                    mapSizePx.height,
+                )
+                val bounds = cameraPositionState.projection?.visibleRegion?.latLngBounds
+                val visible = if (bounds != null) {
+                    MapViewport(
+                        zoom = pos.zoom,
+                        mapWidthPx = mapSizePx.width.coerceAtLeast(1),
+                        mapHeightPx = mapSizePx.height.coerceAtLeast(1),
+                        minLat = bounds.southwest.latitude,
+                        maxLat = bounds.northeast.latitude,
+                        minLng = bounds.southwest.longitude,
+                        maxLng = bounds.northeast.longitude,
+                    )
+                } else {
+                    calculateBoundsFromMapViewport(
+                        pos.target.latitude,
+                        pos.target.longitude,
+                        pos.zoom,
+                        mapSizePx.width.coerceAtLeast(1),
+                        mapSizePx.height.coerceAtLeast(1),
+                    )
+                }
+                if (MapVisiblePoiSync.shouldRefreshSyncedViewport(syncedPoiViewport, visible)) {
+                    syncedPoiViewport = MapVisiblePoiSync.expand(visible)
+                }
+            }
     }
+
     var selectedPoi by remember { mutableStateOf<Poi?>(initialSelectedPoi) }
     var detailRequestPoiId by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -295,10 +328,14 @@ fun MapScreen(
     }
 
     val cameraFlow = remember(cameraPositionState) {
-        snapshotFlow { cameraPositionState.position }
-            .map { pos -> MapCameraSample(pos.target.latitude, pos.target.longitude, pos.zoom) }
+        snapshotFlow { cameraPositionState.isMoving to cameraPositionState.position }
+            .map { (moving, pos) ->
+                if (moving) null
+                else MapCameraSample(pos.target.latitude, pos.target.longitude, pos.zoom)
+            }
+            .filterNotNull()
             .distinctUntilChanged()
-            .debounce(350)
+            .debounce(200)
     }
 
     val (mapData, mapActions) = rememberMapDataState(
@@ -317,32 +354,29 @@ fun MapScreen(
         requestLocationPermission = { launcher.launch(Manifest.permission.ACCESS_FINE_LOCATION) }
     )
 
-    val poisInView = remember(
-        mapData.cachedPois,
-        cameraPositionState.position.target,
-        cameraPositionState.position.zoom,
-        mapSizePx,
-        settings,
-        effectiveProviders,
-        cameraPositionState.projection?.visibleRegion?.latLngBounds,
-    ) {
-        val filteredByFilters = StationMapFilters.apply(
+    val filteredBySettings = remember(mapData.cachedPois, settings, effectiveProviders) {
+        StationMapFilters.apply(
             settings = settings,
             pois = mapData.cachedPois,
             providers = effectiveProviders,
             skipWhenOnlyOverpass = true
         )
+    }
 
-        val latLngBounds = cameraPositionState.projection?.visibleRegion?.latLngBounds
-        if (latLngBounds != null) {
-            filteredByFilters.filter { poi ->
-                latLngBounds.contains(LatLng(poi.latitude, poi.longitude))
-            }
+    val poisInView = remember(
+        filteredBySettings,
+        syncedPoiViewport,
+        cameraTarget,
+        mapSizePx,
+    ) {
+        val viewport = syncedPoiViewport
+        if (viewport != null) {
+            filterPoisByViewport(filteredBySettings, viewport)
         } else {
             filterPoisByViewport(
-                pois = filteredByFilters,
-                lat = cameraPositionState.position.target.latitude,
-                lon = cameraPositionState.position.target.longitude,
+                pois = filteredBySettings,
+                lat = cameraTarget.latitude,
+                lon = cameraTarget.longitude,
                 zoom = cameraPositionState.position.zoom,
                 widthPx = mapSizePx.width,
                 heightPx = mapSizePx.height
@@ -358,10 +392,10 @@ fun MapScreen(
         }
     }
 
-    val isLuxembourg = remember(cameraPositionState.position.target) {
+    val isLuxembourg = remember(cameraTarget) {
         fr.geoking.gaston.countryCodesAtMapPosition(
-            cameraPositionState.position.target.latitude,
-            cameraPositionState.position.target.longitude
+            cameraTarget.latitude,
+            cameraTarget.longitude
         ).contains("LU")
     }
 

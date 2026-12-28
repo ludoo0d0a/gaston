@@ -58,6 +58,7 @@ import fr.geoking.gaston.ui.dashboard.PhoneDashboardDestinationSearch
 import fr.geoking.gaston.feature.location.LocationHelper
 import fr.geoking.gaston.intent.IntentNavigationHelper
 import fr.geoking.gaston.poi.MapViewport
+import fr.geoking.gaston.poi.MapVisiblePoiSync
 import fr.geoking.gaston.poi.Poi
 import fr.geoking.gaston.poi.PoiMerger
 import fr.geoking.gaston.poi.PoiProvider
@@ -67,6 +68,7 @@ import fr.geoking.gaston.shared.diagnostics.DiagnosticStore
 import fr.geoking.gaston.shared.network.NetworkException
 import fr.geoking.gaston.ui.SettingsScreen
 import fr.geoking.gaston.ui.SettingsScreenPage
+import android.os.SystemClock
 import android.widget.Toast
 import fr.geoking.gaston.ui.components.SearchMode
 import fr.geoking.gaston.ui.components.rememberSearchMode
@@ -93,17 +95,21 @@ import fr.geoking.gaston.ui.map.rememberMapDataState
 import fr.geoking.gaston.ui.map.PoiOverlayHost
 import fr.geoking.gaston.ui.map.STATION_OVERLAY_CARD_HEIGHT
 import fr.geoking.gaston.ui.anim.AnimationPalette
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.snapshotFlow
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import fr.geoking.gaston.ui.map.components.AutoMapHeading
+
+/** Min interval between Compose overlay (scale/compass) updates while the camera is moving. */
+private const val OVERLAY_MOVE_THROTTLE_MS = 100L
+
 @OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun VectorMapScreen(
@@ -173,9 +179,18 @@ fun VectorMapScreen(
         }
     }
 
+    val defaultLat = initialSelectedPoi?.latitude ?: initialCenter?.latitude ?: settings.lastKnownLat ?: 48.8566
+    val defaultLng = initialSelectedPoi?.longitude ?: initialCenter?.longitude ?: settings.lastKnownLon ?: 2.3522
+    val defaultZoom = (initialZoom?.toDouble()) ?: if (initialSelectedPoi != null || initialCenter != null) 15.0 else 12.0
+
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
+    /** Idle camera only — never update on every OnCameraMove frame (Paris pan jank). */
     var cameraPosition by remember { mutableStateOf<CameraPosition?>(null) }
-    var visibleMapViewport by remember { mutableStateOf<MapViewport?>(null) }
+    /** Padded bbox used to cull POIs for map + menu; refreshed on idle with hysteresis. */
+    var syncedPoiViewport by remember { mutableStateOf<MapViewport?>(null) }
+    var overlayZoom by remember { mutableFloatStateOf(defaultZoom.toFloat()) }
+    var overlayBearing by remember { mutableFloatStateOf(0f) }
+    var overlayLat by remember { mutableDoubleStateOf(defaultLat) }
     var showAddPoiSheet by remember { mutableStateOf(false) }
     var addPoiLinkedOfficialId by remember { mutableStateOf<String?>(null) }
     var addPoiInitialName by remember { mutableStateOf("") }
@@ -183,10 +198,6 @@ fun VectorMapScreen(
     var addPoiInitialLat by remember { mutableStateOf<Double?>(null) }
     var addPoiInitialLng by remember { mutableStateOf<Double?>(null) }
     var addPoiExistingCommunityId by remember { mutableStateOf<String?>(null) }
-
-    val defaultLat = initialSelectedPoi?.latitude ?: initialCenter?.latitude ?: settings.lastKnownLat ?: 48.8566
-    val defaultLng = initialSelectedPoi?.longitude ?: initialCenter?.longitude ?: settings.lastKnownLon ?: 2.3522
-    val defaultZoom = (initialZoom?.toDouble()) ?: if (initialSelectedPoi != null || initialCenter != null) 15.0 else 12.0
 
     LaunchedEffect(favoritesRepo) {
         if (favoritesRepo != null) {
@@ -198,14 +209,15 @@ fun VectorMapScreen(
         val map = mapLibreMap
         if (map == null) {
             cameraPosition = null
-            visibleMapViewport = null
+            syncedPoiViewport = null
             onDispose { }
         } else {
-            fun syncCamera() {
-                cameraPosition = map.cameraPosition
+            val lastOverlayMoveMs = longArrayOf(0L)
+
+            fun readVisibleViewport(): MapViewport {
                 val bounds = map.projection.getVisibleRegion(/* ignorePadding = */ false).latLngBounds
                 val zoom = map.cameraPosition.zoom.toFloat()
-                visibleMapViewport = MapViewport(
+                return MapViewport(
                     zoom = zoom,
                     mapWidthPx = mapSizePx.width.coerceAtLeast(1),
                     mapHeightPx = mapSizePx.height.coerceAtLeast(1),
@@ -214,20 +226,47 @@ fun VectorMapScreen(
                     minLng = bounds.longitudeWest,
                     maxLng = bounds.longitudeEast,
                 )
-                val target = map.cameraPosition.target
+            }
+
+            fun syncOverlayFromCamera() {
+                val pos = map.cameraPosition
+                overlayZoom = pos.zoom.toFloat()
+                overlayBearing = pos.bearing.toFloat()
+                pos.target?.let { overlayLat = it.latitude }
+            }
+
+            fun syncIdleCamera() {
+                val pos = map.cameraPosition
+                cameraPosition = pos
+                syncOverlayFromCamera()
+                val visible = readVisibleViewport()
+                val target = pos.target
                 if (target != null) {
                     LastMapCameraStore.update(
                         target.latitude,
                         target.longitude,
-                        zoom,
+                        visible.zoom,
                         mapSizePx.width,
                         mapSizePx.height,
                     )
                 }
+                // Keep previous POI set while the new view is still inside the padded region.
+                if (!MapVisiblePoiSync.shouldRefreshSyncedViewport(syncedPoiViewport, visible)) {
+                    return
+                }
+                syncedPoiViewport = MapVisiblePoiSync.expand(visible)
             }
-            syncCamera()
-            val idleListener = MapLibreMap.OnCameraIdleListener { syncCamera() }
-            val moveListener = MapLibreMap.OnCameraMoveListener { syncCamera() }
+
+            fun syncMoveOverlayThrottled() {
+                val now = SystemClock.uptimeMillis()
+                if (now - lastOverlayMoveMs[0] < OVERLAY_MOVE_THROTTLE_MS) return
+                lastOverlayMoveMs[0] = now
+                syncOverlayFromCamera()
+            }
+
+            syncIdleCamera()
+            val idleListener = MapLibreMap.OnCameraIdleListener { syncIdleCamera() }
+            val moveListener = MapLibreMap.OnCameraMoveListener { syncMoveOverlayThrottled() }
             map.addOnCameraIdleListener(idleListener)
             map.addOnCameraMoveListener(moveListener)
             onDispose {
@@ -249,6 +288,7 @@ fun VectorMapScreen(
         return MapCameraSample(target.latitude, target.longitude, zoom)
     }
 
+    // cameraPosition updates only on idle → search no longer churns during fling/drag.
     val cameraFlow = remember {
         snapshotFlow { cameraPosition }
             .filterNotNull()
@@ -257,7 +297,7 @@ fun VectorMapScreen(
                 MapCameraSample(target.latitude, target.longitude, pos.zoom.toFloat())
             }
             .distinctUntilChanged()
-            .debounce(350)
+            .debounce(200)
     }
 
     val (mapData, mapActions) = rememberMapDataState(
@@ -276,21 +316,24 @@ fun VectorMapScreen(
         requestLocationPermission = { launcher.launch(Manifest.permission.ACCESS_FINE_LOCATION) }
     )
 
-    val poisInView = remember(mapData.cachedPois, currentTarget, cameraPosition?.zoom, mapSizePx, settings, effectiveProviders, visibleMapViewport) {
-        val filteredByFilters = StationMapFilters.apply(
+    // Heavy filter once when cache/settings change; viewport cull is a cheap bbox pass.
+    val filteredBySettings = remember(mapData.cachedPois, settings, effectiveProviders) {
+        StationMapFilters.apply(
             settings = settings,
             pois = mapData.cachedPois,
             providers = effectiveProviders,
             skipWhenOnlyOverpass = true
         )
+    }
 
-        val viewport = visibleMapViewport
+    val poisInView = remember(filteredBySettings, syncedPoiViewport, currentTarget, cameraPosition?.zoom, mapSizePx) {
+        val viewport = syncedPoiViewport
         if (viewport != null) {
-            filterPoisByViewport(filteredByFilters, viewport)
+            filterPoisByViewport(filteredBySettings, viewport)
         } else {
             val currentZoom = (cameraPosition?.zoom ?: defaultZoom).toFloat()
             filterPoisByViewport(
-                pois = filteredByFilters,
+                pois = filteredBySettings,
                 lat = currentTarget.latitude,
                 lon = currentTarget.longitude,
                 zoom = currentZoom,
@@ -587,11 +630,11 @@ fun VectorMapScreen(
                             .zIndex(1f)
                     )
 
-                    // Map overlay scale widget (placed at the bottom-left, shifts up if bottom sheet is shown)
+                    // Scale/compass use throttled overlay state so pan does not recompose POI layers.
                     MapOverlayWidgets(
-                        bearing = (cameraPosition?.bearing ?: 0.0).toFloat(),
-                        zoom = (cameraPosition?.zoom ?: defaultZoom).toFloat(),
-                        latitude = currentTarget.latitude,
+                        bearing = overlayBearing,
+                        zoom = overlayZoom,
+                        latitude = overlayLat,
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(start = 16.dp, bottom = mapPaddingBottom + 16.dp)
@@ -599,7 +642,7 @@ fun VectorMapScreen(
                     )
 
                     MapControlsOverlay(
-                        bearing = (cameraPosition?.bearing ?: 0.0).toFloat(),
+                        bearing = overlayBearing,
                         onResetNorth = {
                             val map = mapLibreMap ?: return@MapControlsOverlay
                             val current = map.cameraPosition
@@ -622,7 +665,7 @@ fun VectorMapScreen(
                                     mapLibreMap?.animateCamera(
                                         CameraUpdateFactory.newLatLngZoom(
                                             LatLng(targetLat, targetLon),
-                                            (cameraPosition?.zoom ?: defaultZoom).coerceAtLeast(15.0)
+                                            overlayZoom.toDouble().coerceAtLeast(15.0)
                                         )
                                     )
                                 } else {
