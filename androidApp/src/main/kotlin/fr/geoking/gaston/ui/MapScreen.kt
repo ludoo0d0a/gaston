@@ -118,6 +118,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import fr.geoking.gaston.ui.map.LastMapCameraStore
 import fr.geoking.gaston.ui.map.MapCameraSample
 import fr.geoking.gaston.ui.map.MapErrorBanner
 import fr.geoking.gaston.ui.map.rememberErrorClipboardCopyHandler
@@ -262,6 +263,21 @@ fun MapScreen(
     }
 
     var mapSizePx by remember { mutableStateOf(IntSize.Zero) }
+    LaunchedEffect(
+        cameraTarget.latitude,
+        cameraTarget.longitude,
+        cameraPositionState.position.zoom,
+        mapSizePx.width,
+        mapSizePx.height,
+    ) {
+        LastMapCameraStore.update(
+            cameraTarget.latitude,
+            cameraTarget.longitude,
+            cameraPositionState.position.zoom,
+            mapSizePx.width,
+            mapSizePx.height,
+        )
+    }
     var selectedPoi by remember { mutableStateOf<Poi?>(initialSelectedPoi) }
     var detailRequestPoiId by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -370,13 +386,16 @@ fun MapScreen(
     }
 
     if (showMapSettings) {
+        val cameraForSettings = currentMapCameraSample()
+        LastMapCameraStore.update(cameraForSettings, mapSizePx.width, mapSizePx.height)
         SettingsScreen(
             settingsManager = settingsManager,
             authManager = authManager,
             errorLog = errorLog,
             onDismiss = { showMapSettings = false },
             initialScreenStack = listOf(initialSettingsPage),
-            onClearErrorLog = { diagnostics.clearErrors() }
+            onClearErrorLog = { diagnostics.clearErrors() },
+            mapCamera = cameraForSettings,
         )
         return
     }

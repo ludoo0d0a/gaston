@@ -944,6 +944,8 @@
     <string name="dev_test_aa_map_surface">test AA map surface</string>
     <string name="dev_radar_debug_title">Radar debug control</string>
     <string name="dev_radar_debug_subtitle">Around / next / out-of-zone / tiers / tile cache status</string>
+    <string name="dev_radar_debug_query">Map / query position</string>
+    <string name="dev_radar_debug_gps_label">GPS: %1$s</string>
     <string name="dev_radar_debug_data_status">Data status</string>
     <string name="dev_radar_debug_next">Next radar on approach</string>
     <string name="dev_radar_debug_nearest_out">Nearest out of zone</string>

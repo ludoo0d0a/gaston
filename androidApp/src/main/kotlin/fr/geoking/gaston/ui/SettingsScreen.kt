@@ -244,6 +244,8 @@ fun SettingsScreen(
     onClearErrorLog: () -> Unit = {},
     onOpenAutoDebug: () -> Unit = {},
     onOpenMaintenanceLog: () -> Unit = {},
+    /** Map camera when settings were opened from the phone map (radar debug viewport). */
+    mapCamera: fr.geoking.gaston.ui.map.MapCameraSample? = null,
 ) {
     val current by settingsManager.settings.collectAsState()
     val context = LocalContext.current
@@ -380,6 +382,7 @@ fun SettingsScreen(
                             onDismiss()
                         }
                     },
+                    mapCamera = mapCamera,
                 )
             }
         }
