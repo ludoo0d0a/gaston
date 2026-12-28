@@ -60,6 +60,7 @@ import fr.geoking.gaston.poi.blockingMapErrors
 import fr.geoking.gaston.poi.isNonBlockingMapError
 import fr.geoking.gaston.poi.radiusKmFromMapViewport
 import fr.geoking.gaston.poi.calculateBoundsFromMapViewport
+import fr.geoking.gaston.poi.wantsEvAvailabilityFetch
 import fr.geoking.gaston.shared.diagnostics.DiagnosticStore
 import fr.geoking.gaston.shared.location.approxDistanceKm
 import fr.geoking.gaston.shared.network.NetworkException
@@ -345,15 +346,20 @@ fun rememberMapDataState(
                                 isLoading = false
                             }
 
-                            val availabilityProvider = availabilityProviderFactory?.getProvider(centerLat, centerLng)
-                            if (availabilityProvider != null) {
-                                val availabilityRadiusKm = requiredRadiusKm.coerceAtMost(20).coerceAtLeast(10)
-                                val availabilities = availabilityProvider.getAvailability(centerLat, centerLng, availabilityRadiusKm)
-                                val poisForAvailability = cachedPois.filter { poi ->
-                                    approxDistanceKm(centerLat, centerLng, poi.latitude, poi.longitude) <= availabilityRadiusKm * 1.05
+                            // EV availability is station-only — skip in radar / Other amenity modes.
+                            if (settingsManager.settings.value.wantsEvAvailabilityFetch()) {
+                                val availabilityProvider = availabilityProviderFactory?.getProvider(centerLat, centerLng)
+                                if (availabilityProvider != null) {
+                                    val availabilityRadiusKm = requiredRadiusKm.coerceAtMost(20).coerceAtLeast(10)
+                                    val availabilities = availabilityProvider.getAvailability(centerLat, centerLng, availabilityRadiusKm)
+                                    val poisForAvailability = cachedPois.filter { poi ->
+                                        approxDistanceKm(centerLat, centerLng, poi.latitude, poi.longitude) <= availabilityRadiusKm * 1.05
+                                    }
+                                    val matched = matchAvailabilityToPois(availabilities, poisForAvailability)
+                                    availabilityByPoiId = matched
                                 }
-                                val matched = matchAvailabilityToPois(availabilities, poisForAvailability)
-                                availabilityByPoiId = matched
+                            } else {
+                                availabilityByPoiId = emptyMap()
                             }
                         }
 
