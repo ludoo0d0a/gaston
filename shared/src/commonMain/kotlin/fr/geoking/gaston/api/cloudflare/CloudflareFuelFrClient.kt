@@ -85,11 +85,19 @@ class CloudflareFuelFrClient(
     }
 
     companion object {
+        /** Must match backend `FUEL_FR_PRECISION` (geohash-4 tiles). */
+        const val FUEL_FR_PRECISION: Int = 4
+
         fun cellsForViewport(
             latitude: Double,
             longitude: Double,
             radiusKm: Double,
-        ): List<String> = Geohash.cellsAround(latitude, longitude, radiusKm).take(40)
+        ): List<String> = Geohash.cellsAround(
+            latitude = latitude,
+            longitude = longitude,
+            radiusKm = radiusKm,
+            precision = FUEL_FR_PRECISION,
+        ).take(40)
     }
 }
 
@@ -119,7 +127,7 @@ data class FuelFrManifestDto(
     val dataset: String = "fuel-fr",
     val version: String = "",
     val generatedAt: String? = null,
-    val precision: Int = 5,
+    val precision: Int = 4,
     val stationCount: Int = 0,
     val brandedCount: Int = 0,
     val brandCoveragePct: Double = 0.0,
@@ -130,7 +138,7 @@ data class FuelFrManifestDto(
 @Serializable
 data class FuelFrManifestTileDto(
     val cell: String,
-    val precision: Int = 5,
+    val precision: Int = 4,
     val hash: String? = null,
     val stationCount: Int = 0,
 )
@@ -138,7 +146,7 @@ data class FuelFrManifestTileDto(
 @Serializable
 data class FuelFrTileDto(
     val cell: String = "",
-    val precision: Int = 5,
+    val precision: Int = 4,
     val datasetVersion: String? = null,
     val generatedAt: String? = null,
     val stations: List<FuelFrStationDto> = emptyList(),

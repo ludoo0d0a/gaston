@@ -4,7 +4,8 @@
  */
 
 export const FUEL_FR_PREFIX = "stations/fuel-fr/v1";
-export const FUEL_FR_PRECISION = 5;
+/** Must match backend/scripts/stations/fuel-fr/fuelFrScheme.mjs */
+export const FUEL_FR_PRECISION = 4;
 
 export type FuelFrManifest = {
   scheme: string;

@@ -1,6 +1,7 @@
 /**
  * Optional Gas API (gas-api.ovh) brand crawl — match official station ids.
- * Best-effort: Cloudflare challenges / rate limits must not fail the catalog.
+ * Best-effort: Cloudflare challenges / rate limits / timeouts must not hang CI.
+ * Fast circuit breaker: abort after first challenge or N consecutive failures.
  */
 const BASE = "https://gas-api.ovh";
 
@@ -23,15 +24,27 @@ function parseBrand(obj) {
 }
 
 /**
- * @param {{ points?: Array<{lat:number,lon:number}>, radiusKm?: number, limit?: number, sleepMs?: number, fetchImpl?: typeof fetch, onProgress?: Function }} [opts]
+ * @param {{
+ *   points?: Array<{lat:number,lon:number}>,
+ *   radiusKm?: number,
+ *   limit?: number,
+ *   sleepMs?: number,
+ *   timeoutMs?: number,
+ *   maxConsecutiveFailures?: number,
+ *   fetchImpl?: typeof fetch,
+ *   onProgress?: Function,
+ * }} [opts]
  */
 export async function fetchGasApiBrands(opts = {}) {
   const points = opts.points || franceGridPoints();
   const radiusKm = opts.radiusKm ?? 75;
   const limit = opts.limit ?? 100;
-  const sleepMs = opts.sleepMs ?? 400;
+  const sleepMs = opts.sleepMs ?? 200;
+  const timeoutMs = opts.timeoutMs ?? 5_000;
+  const maxConsecutiveFailures = opts.maxConsecutiveFailures ?? 3;
   const fetchImpl = opts.fetchImpl || fetch;
   const byId = new Map();
+  let consecutiveFailures = 0;
 
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
@@ -50,22 +63,45 @@ export async function fetchGasApiBrands(opts = {}) {
           limit,
           offset: 0,
         }),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) {
-        opts.onProgress?.({ index: i, total: points.length, status: res.status });
+        consecutiveFailures += 1;
+        opts.onProgress?.({
+          index: i,
+          total: points.length,
+          status: res.status,
+          consecutiveFailures,
+        });
+        if (consecutiveFailures >= maxConsecutiveFailures) {
+          opts.onProgress?.({
+            circuit_open: true,
+            reason: `http_${res.status}`,
+            unique: byId.size,
+          });
+          break;
+        }
         continue;
       }
       const text = await res.text();
       if (text.includes("Just a moment") || text.trim().startsWith("<!DOCTYPE")) {
-        opts.onProgress?.({ index: i, total: points.length, blocked: true });
+        opts.onProgress?.({
+          index: i,
+          total: points.length,
+          blocked: true,
+          circuit_open: true,
+        });
         break;
       }
       let data;
       try {
         data = JSON.parse(text);
       } catch {
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= maxConsecutiveFailures) break;
         continue;
       }
+      consecutiveFailures = 0;
       const arr = Array.isArray(data)
         ? data
         : data?.["hydra:member"] || data?.data || data?.stations || [];
@@ -82,11 +118,21 @@ export async function fetchGasApiBrands(opts = {}) {
         unique: byId.size,
       });
     } catch (e) {
+      consecutiveFailures += 1;
       opts.onProgress?.({
         index: i,
         total: points.length,
         error: String(e?.message || e),
+        consecutiveFailures,
       });
+      if (consecutiveFailures >= maxConsecutiveFailures) {
+        opts.onProgress?.({
+          circuit_open: true,
+          reason: "timeout_or_network",
+          unique: byId.size,
+        });
+        break;
+      }
     }
     if (sleepMs > 0 && i < points.length - 1) {
       await new Promise((r) => setTimeout(r, sleepMs));

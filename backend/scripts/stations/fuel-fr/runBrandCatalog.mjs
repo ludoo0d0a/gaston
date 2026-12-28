@@ -2,6 +2,9 @@
 /**
  * Daily/weekly brand catalog refresh → R2 stations/fuel-fr/v1/brands.json
  *
+ * OSM brands from Geofabrik / openstreetmap.fr PBF + osmium (no public Overpass).
+ * gas-api.ovh is best-effort with tight timeouts + circuit breaker.
+ *
  * Usage:
  *   node scripts/stations/fuel-fr/runBrandCatalog.mjs [--upload] [--fixture] [--skip-osm] [--skip-gas-api]
  */
@@ -13,8 +16,10 @@ import { parseInstantXml } from "./parseInstantXml.mjs";
 import { buildBrandCatalog } from "./buildBrandCatalog.mjs";
 import { fetchOsmFuels } from "./fetchOsmFuels.mjs";
 import { fetchGasApiBrands } from "./fetchGasApiBrands.mjs";
-import { fetchPreviousBrandCatalog } from "./uploadFuelTiles.mjs";
-import { BRANDS_OBJECT_KEY } from "./fuelFrScheme.mjs";
+import {
+  fetchPreviousBrandCatalog,
+  uploadBrandCatalog,
+} from "./uploadFuelTiles.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BACKEND_ROOT = join(__dirname, "../../..");
@@ -34,13 +39,13 @@ function args() {
 async function downloadInstantXml() {
   const res = await fetch(INSTANT_URL, {
     headers: { "user-agent": "gaston-fuel-fr-brand-catalog/1.0" },
+    signal: AbortSignal.timeout(120_000),
   });
   if (!res.ok) throw new Error(`instantane download failed: ${res.status}`);
   const buf = Buffer.from(await res.arrayBuffer());
   const zipPath = join(OUT_DIR, "instant.zip");
   mkdirSync(OUT_DIR, { recursive: true });
   writeFileSync(zipPath, buf);
-  // Prefer system unzip for ISO-8859-1 XML inside zip
   execFileSync("unzip", ["-o", zipPath, "-d", OUT_DIR], { stdio: "pipe" });
   const xmlName = "PrixCarburants_instantane.xml";
   const xmlPath = join(OUT_DIR, xmlName);
@@ -58,6 +63,7 @@ function loadFixtureStations() {
 async function main() {
   const opts = args();
   mkdirSync(OUT_DIR, { recursive: true });
+  const started = Date.now();
 
   let stations;
   if (opts.fixture) {
@@ -71,7 +77,7 @@ async function main() {
   let previous = null;
   if (!opts.fixture) {
     try {
-      previous = fetchPreviousBrandCatalog();
+      previous = await fetchPreviousBrandCatalog();
     } catch (e) {
       console.warn("previous brands fetch skipped:", e.message || e);
     }
@@ -83,11 +89,14 @@ async function main() {
 
   let gasApiStations = [];
   if (!opts.skipGasApi && !opts.fixture) {
-    console.log("fetching gas-api brands…");
+    console.log("fetching gas-api brands (timeout + circuit breaker)…");
     gasApiStations = await fetchGasApiBrands({
       onProgress: (p) => {
-        if (p.blocked) console.warn("gas-api blocked by challenge — continuing");
-        else if (p.index % 20 === 0) console.log("gas-api", p);
+        if (p.circuit_open || p.blocked) {
+          console.warn("gas-api circuit open — continuing without full crawl", p);
+        } else if (p.index != null && p.index % 25 === 0) {
+          console.log("gas-api", p);
+        }
       },
     });
     console.log(`gas-api branded ids=${gasApiStations.length}`);
@@ -99,7 +108,7 @@ async function main() {
 
   let osmFuels = [];
   if (!opts.skipOsm && !opts.fixture) {
-    console.log("fetching OSM fuel brands…");
+    console.log("fetching OSM fuel brands via osmium (no Overpass)…");
     osmFuels = await fetchOsmFuels({
       onProgress: (p) => console.log("osm", p),
     });
@@ -119,6 +128,7 @@ async function main() {
 
   const brandsPath = join(OUT_DIR, "brands.json");
   writeFileSync(brandsPath, JSON.stringify(catalog, null, 2));
+  const elapsedMs = Date.now() - started;
   console.log(
     JSON.stringify(
       {
@@ -126,6 +136,7 @@ async function main() {
         stationCount: catalog.stationCount,
         brandCoveragePct: catalog.brandCoveragePct,
         sourceCounts: catalog.sourceCounts,
+        elapsedMs,
         uploaded: false,
       },
       null,
@@ -134,30 +145,8 @@ async function main() {
   );
 
   if (opts.upload) {
-    // Reuse upload helper: put brands.json only (empty tile plan)
-    const { spawnSync } = await import("node:child_process");
-    const result = spawnSync(
-      "npx",
-      [
-        "wrangler",
-        "r2",
-        "object",
-        "put",
-        `gaston-dumps/${BRANDS_OBJECT_KEY}`,
-        "--file",
-        brandsPath,
-        "--content-type",
-        "application/json; charset=utf-8",
-        "--remote",
-      ],
-      { cwd: BACKEND_ROOT, encoding: "utf8", maxBuffer: 10 * 1024 * 1024 },
-    );
-    if (result.status !== 0) {
-      throw new Error(
-        `R2 brands upload failed: ${(result.stderr || result.stdout || "").slice(0, 800)}`,
-      );
-    }
-    console.log(`uploaded ${BRANDS_OBJECT_KEY}`);
+    await uploadBrandCatalog(brandsPath);
+    console.log(`uploaded stations/fuel-fr/v1/brands.json in ${elapsedMs}ms wall so far`);
   }
 }
 

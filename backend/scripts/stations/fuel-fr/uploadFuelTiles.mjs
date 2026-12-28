@@ -1,9 +1,12 @@
 /**
- * Upload changed fuel-fr tiles + manifest (+ optional brands.json) to R2 gaston-dumps.
- * Reuses existing CLOUDFLARE_RADAR_API_TOKEN / CLOUDFLARE_ACCOUNT_ID via wrangler.
+ * Upload changed fuel-fr tiles + manifest to R2 gaston-dumps.
+ * Uses direct Cloudflare R2 HTTP API with bounded parallel PUTs (not wrangler-per-tile).
+ * Reuses CLOUDFLARE_RADAR_API_TOKEN / CLOUDFLARE_ACCOUNT_ID — no new secrets.
+ *
+ * NOTE: brands.json is intentionally NOT uploaded from prices mode.
+ * Only runBrandCatalog.mjs (via uploadBrandCatalog / uploadBrands:true) may publish it.
  */
-import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -11,69 +14,22 @@ import {
   MANIFEST_OBJECT_KEY,
   cellObjectKey,
 } from "./fuelFrScheme.mjs";
+import {
+  r2GetJson,
+  r2PutFiles,
+  r2PutObject,
+  DEFAULT_R2_CONCURRENCY,
+} from "../../lib/r2Http.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const BACKEND_ROOT = join(__dirname, "../../..");
 const BUCKET = "gaston-dumps";
 
-function wranglerPut(key, localPath, { dryRun = false } = {}) {
-  if (dryRun) return { key, dry_run: true };
-  const result = spawnSync(
-    "npx",
-    [
-      "wrangler",
-      "r2",
-      "object",
-      "put",
-      `${BUCKET}/${key}`,
-      "--file",
-      localPath,
-      "--content-type",
-      "application/json; charset=utf-8",
-      "--remote",
-    ],
-    { cwd: BACKEND_ROOT, encoding: "utf8", maxBuffer: 10 * 1024 * 1024 },
-  );
-  if (result.status !== 0) {
-    throw new Error(
-      `R2 put failed ${key}: ${(result.stderr || result.stdout || "").slice(0, 800)}`,
-    );
-  }
-  return { key };
+export async function fetchPreviousManifest() {
+  return r2GetJson({ bucket: BUCKET, key: MANIFEST_OBJECT_KEY });
 }
 
-function wranglerGetJson(key) {
-  const tmpDir = join(BACKEND_ROOT, ".cache/fuel-fr");
-  mkdirSync(tmpDir, { recursive: true });
-  const tmp = join(tmpDir, `get-${key.replace(/\//g, "_")}`);
-  const result = spawnSync(
-    "npx",
-    [
-      "wrangler",
-      "r2",
-      "object",
-      "get",
-      `${BUCKET}/${key}`,
-      "--file",
-      tmp,
-      "--remote",
-    ],
-    { cwd: BACKEND_ROOT, encoding: "utf8", maxBuffer: 20 * 1024 * 1024 },
-  );
-  if (result.status !== 0 || !existsSync(tmp)) return null;
-  try {
-    return JSON.parse(readFileSync(tmp, "utf8"));
-  } catch {
-    return null;
-  }
-}
-
-export function fetchPreviousManifest() {
-  return wranglerGetJson(MANIFEST_OBJECT_KEY);
-}
-
-export function fetchPreviousBrandCatalog() {
-  return wranglerGetJson(BRANDS_OBJECT_KEY);
+export async function fetchPreviousBrandCatalog() {
+  return r2GetJson({ bucket: BUCKET, key: BRANDS_OBJECT_KEY });
 }
 
 /**
@@ -84,9 +40,14 @@ export function fetchPreviousBrandCatalog() {
  *   previousManifest?: object|null,
  *   upload?: boolean,
  *   dryRun?: boolean,
+ *   concurrency?: number,
+ *   fetchImpl?: typeof fetch,
+ *   accountId?: string,
+ *   token?: string,
+ *   uploadBrands?: boolean,
  * }} opts
  */
-export function planAndUploadFuelTiles(opts) {
+export async function planAndUploadFuelTiles(opts) {
   const { outDir, manifest } = opts;
   const prev = opts.previousManifest || null;
   const prevByCell = new Map((prev?.tiles || []).map((t) => [t.cell, t.hash]));
@@ -108,6 +69,8 @@ export function planAndUploadFuelTiles(opts) {
     tiles_upload: toUpload.length,
     tiles_unchanged: unchanged.length,
     brand_coverage_pct: manifest.brandCoveragePct,
+    concurrency: opts.concurrency ?? DEFAULT_R2_CONCURRENCY,
+    upload_brands: Boolean(opts.uploadBrands && opts.brandsPath),
     dry_run: Boolean(opts.dryRun) || opts.upload === false,
   };
 
@@ -115,22 +78,66 @@ export function planAndUploadFuelTiles(opts) {
     return { plan, uploaded: [] };
   }
 
-  const uploaded = [];
+  const items = [];
   for (const t of toUpload) {
     const local = join(outDir, `${t.cell}.json`);
     if (!existsSync(local)) {
       throw new Error(`Missing tile file ${local}`);
     }
-    uploaded.push(wranglerPut(cellObjectKey(t.cell), local));
+    items.push({ key: cellObjectKey(t.cell), localPath: local });
   }
+
+  const creds = {
+    fetchImpl: opts.fetchImpl,
+    accountId: opts.accountId,
+    token: opts.token,
+  };
+
+  const uploaded = await r2PutFiles({
+    bucket: BUCKET,
+    items,
+    concurrency: opts.concurrency ?? DEFAULT_R2_CONCURRENCY,
+    ...creds,
+    onProgress: (p) => {
+      if (p.done === p.total || p.done % 50 === 0) {
+        console.log(`r2 upload ${p.done}/${p.total}`);
+      }
+    },
+  });
 
   const manifestPath = join(outDir, "manifest.json");
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
-  uploaded.push(wranglerPut(MANIFEST_OBJECT_KEY, manifestPath));
+  await r2PutObject({
+    bucket: BUCKET,
+    key: MANIFEST_OBJECT_KEY,
+    body: readFileSync(manifestPath),
+    ...creds,
+  });
+  uploaded.push({ key: MANIFEST_OBJECT_KEY });
 
-  if (opts.brandsPath && existsSync(opts.brandsPath)) {
-    uploaded.push(wranglerPut(BRANDS_OBJECT_KEY, opts.brandsPath));
+  if (opts.uploadBrands && opts.brandsPath && existsSync(opts.brandsPath)) {
+    await r2PutObject({
+      bucket: BUCKET,
+      key: BRANDS_OBJECT_KEY,
+      body: readFileSync(opts.brandsPath),
+      ...creds,
+    });
+    uploaded.push({ key: BRANDS_OBJECT_KEY });
   }
 
   return { plan, uploaded };
+}
+
+/** Upload a single brands.json (brand catalog path only). */
+export async function uploadBrandCatalog(brandsPath, { fetchImpl } = {}) {
+  if (!existsSync(brandsPath)) {
+    throw new Error(`brands.json missing at ${brandsPath}`);
+  }
+  await r2PutObject({
+    bucket: BUCKET,
+    key: BRANDS_OBJECT_KEY,
+    body: readFileSync(brandsPath),
+    fetchImpl,
+  });
+  return { key: BRANDS_OBJECT_KEY };
 }

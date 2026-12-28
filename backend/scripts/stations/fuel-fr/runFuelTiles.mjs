@@ -3,6 +3,9 @@
  * Frequent price tile publisher (e.g. every 30 min).
  * Downloads official instant ZIP, joins brand catalog, writes/uploads geohash tiles.
  *
+ * Prices mode NEVER uploads brands.json — only tiles + manifest.
+ * Brand catalog is owned exclusively by runBrandCatalog.mjs.
+ *
  * Usage:
  *   node scripts/stations/fuel-fr/runFuelTiles.mjs [--upload] [--fixture] [--dry-run]
  */
@@ -78,15 +81,15 @@ async function main() {
         });
   } else {
     try {
-      brandCatalog = fetchPreviousBrandCatalog();
+      brandCatalog = await fetchPreviousBrandCatalog();
     } catch (e) {
       console.warn("brand catalog fetch failed:", e.message || e);
     }
     if (!brandCatalog?.stations) {
-      // Lightweight fallback: address heuristics only (no network brand crawl here).
+      // In-memory heuristics only — do NOT publish brands.json from prices mode.
       brandCatalog = buildBrandCatalog({ stations });
       console.warn(
-        `no R2 brands.json — heuristic-only coverage=${brandCatalog.brandCoveragePct}%`,
+        `no R2 brands.json — heuristic-only coverage=${brandCatalog.brandCoveragePct}% (not uploaded)`,
       );
     }
   }
@@ -97,26 +100,31 @@ async function main() {
     outDir: OUT_DIR,
   });
 
-  const brandsPath = join(OUT_DIR, "brands.json");
-  writeFileSync(brandsPath, JSON.stringify(brandCatalog, null, 2));
+  // Local debug copy only — never uploaded from this job.
+  writeFileSync(join(OUT_DIR, "brands.local.json"), JSON.stringify(brandCatalog, null, 2));
 
   let previousManifest = null;
   if (!opts.fixture && opts.upload) {
     try {
-      previousManifest = fetchPreviousManifest();
+      previousManifest = await fetchPreviousManifest();
     } catch {
       previousManifest = null;
     }
   }
 
-  const { plan, uploaded } = planAndUploadFuelTiles({
+  const { plan, uploaded } = await planAndUploadFuelTiles({
     outDir: OUT_DIR,
     manifest,
-    brandsPath: opts.fixture ? null : brandsPath,
+    brandsPath: null,
+    uploadBrands: false,
     previousManifest,
     upload: opts.upload,
     dryRun: opts.dryRun,
   });
+
+  if (plan.upload_brands) {
+    throw new Error("prices mode must never upload brands.json");
+  }
 
   console.log(
     JSON.stringify(
@@ -126,6 +134,7 @@ async function main() {
         brandedCount: manifest.brandedCount,
         brandCoveragePct: manifest.brandCoveragePct,
         tileCount: manifest.tileCount,
+        precision: manifest.precision,
         plan,
         uploaded: uploaded.length,
       },

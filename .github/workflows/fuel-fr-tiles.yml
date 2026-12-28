@@ -31,9 +31,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: fuel-fr-tiles
+  cancel-in-progress: false
+
 jobs:
   fuel-fr:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: backend
@@ -48,7 +53,7 @@ jobs:
         run: npm ci
       - name: Unit tests (fuel-fr)
         run: |
-          node --test scripts/stations/fuel-fr/*.test.mjs src/fuelFrTiles.test.ts
+          node --test scripts/lib/*.test.mjs scripts/stations/fuel-fr/*.test.mjs src/fuelFrTiles.test.ts
       - name: Resolve mode
         id: mode
         run: |
@@ -68,6 +73,17 @@ jobs:
             echo "mode=${{ github.event.inputs.mode || 'prices' }}" >> "$GITHUB_OUTPUT"
             echo "upload=${{ github.event.inputs.upload || 'true' }}" >> "$GITHUB_OUTPUT"
           fi
+      - name: Install osmium (brand catalog)
+        if: steps.mode.outputs.mode == 'brands' || steps.mode.outputs.mode == 'both'
+        run: sudo apt-get update -qq && sudo apt-get install -y osmium-tool
+      - name: Cache OSM fuels extract
+        if: steps.mode.outputs.mode == 'brands' || steps.mode.outputs.mode == 'both'
+        uses: actions/cache@v4
+        with:
+          path: backend/.cache/fuel-fr/osm/france-fuels.osm.pbf
+          key: fuel-fr-osm-fuels-${{ github.run_id }}
+          restore-keys: |
+            fuel-fr-osm-fuels-
       - name: Publish brand catalog
         if: steps.mode.outputs.mode == 'brands' || steps.mode.outputs.mode == 'both'
         env:

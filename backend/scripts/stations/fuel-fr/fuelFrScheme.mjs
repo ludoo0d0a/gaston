@@ -6,7 +6,8 @@ import { createHash } from "node:crypto";
 import { encodeGeohash } from "../../ingest/lib/geohash.mjs";
 
 export const FUEL_FR_PREFIX = "stations/fuel-fr/v1";
-export const FUEL_FR_PRECISION = 5;
+/** Geohash-4 ≈ 20–30 stations/tile across FR (~350–500 tiles vs ~5.7k at precision 5). */
+export const FUEL_FR_PRECISION = 4;
 export const BRANDS_OBJECT_KEY = `${FUEL_FR_PREFIX}/brands.json`;
 export const MANIFEST_OBJECT_KEY = `${FUEL_FR_PREFIX}/manifest.json`;
 

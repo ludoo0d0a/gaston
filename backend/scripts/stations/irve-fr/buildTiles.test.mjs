@@ -48,7 +48,7 @@ describe("irve-fr tile scheme", () => {
 });
 
 describe("buildIrveFrTiles", () => {
-  it("writes tiles + manifest with stable hashes", () => {
+  it("writes tiles + manifest with stable hashes", async () => {
     const dir = mkdtempSync(join(tmpdir(), "gaston-irve-fr-"));
     try {
       const stations = aggregateToStations(
@@ -87,13 +87,13 @@ describe("buildIrveFrTiles", () => {
       }
       assert.equal(b.manifest.previous_version, "test-irve-v1");
 
-      const plan = planAndUploadTiles({
+      const { plan } = await planAndUploadTiles({
         outDir: dir,
         manifest: b.manifest,
         previousManifest: a.manifest,
         upload: false,
         dryRun: true,
-      }).plan;
+      });
       assert.equal(plan.tiles_upload, 0);
       assert.equal(plan.tiles_unchanged, b.manifest.tiles.length);
     } finally {
