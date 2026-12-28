@@ -1,14 +1,20 @@
 # Publish French fuel station geohash tiles to R2 (gaston-dumps).
-# Prices: every 30 min. Brand catalog: weekly + manual.
+# Prices: data-driven daytime probes (not blind 30-min 24h). Brand catalog: weekly + manual.
 # Secrets: reuse CLOUDFLARE_RADAR_API_TOKEN + CLOUDFLARE_ACCOUNT_ID (no new secrets).
 
 name: Fuel FR tiles (R2)
 
 on:
   schedule:
-    # Price tiles ~ every 30 minutes
-    - cron: "5,35 * * * *"
-    # Brand catalog Sunday 03:20 UTC
+    # --- Prices (UTC windows covering CET/CEST Paris daytime) ---
+    # Peak morning Paris ~06:30–12:30: every 30 min. In-script night guard skips
+    # residual CET 05:xx slots (UTC 4) in seconds.
+    - cron: "5,35 4-10 * * *"
+    # Afternoon Paris ~12–18: hourly
+    - cron: "20 11-16 * * *"
+    # Evening Paris ~18–22: hourly (stops before Paris 23:00 in both CET/CEST)
+    - cron: "20 17-20 * * *"
+    # Brand catalog Sunday 03:20 UTC (night for prices — brands only)
     - cron: "20 3 * * 0"
   workflow_dispatch:
     inputs:
@@ -27,6 +33,11 @@ on:
         required: true
         default: true
         type: boolean
+      force:
+        description: "Force price publish (ignore night/probe/thresholds)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -38,7 +49,9 @@ concurrency:
 jobs:
   fuel-fr:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Prices mode finishes in minutes (often seconds on probe skip); brands mode
+    # downloads ~22 regional PBFs + osmium (cold cache).
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: backend
@@ -69,21 +82,26 @@ jobs:
               echo "mode=prices" >> "$GITHUB_OUTPUT"
             fi
             echo "upload=true" >> "$GITHUB_OUTPUT"
+            echo "force=false" >> "$GITHUB_OUTPUT"
           else
             echo "mode=${{ github.event.inputs.mode || 'prices' }}" >> "$GITHUB_OUTPUT"
             echo "upload=${{ github.event.inputs.upload || 'true' }}" >> "$GITHUB_OUTPUT"
+            echo "force=${{ github.event.inputs.force || 'false' }}" >> "$GITHUB_OUTPUT"
           fi
       - name: Install osmium (brand catalog)
         if: steps.mode.outputs.mode == 'brands' || steps.mode.outputs.mode == 'both'
         run: sudo apt-get update -qq && sudo apt-get install -y osmium-tool
-      - name: Cache OSM fuels extract
+      - name: Cache OSM regional fuels extracts
         if: steps.mode.outputs.mode == 'brands' || steps.mode.outputs.mode == 'both'
         uses: actions/cache@v4
         with:
-          path: backend/.cache/fuel-fr/osm/france-fuels.osm.pbf
-          key: fuel-fr-osm-fuels-${{ github.run_id }}
+          path: |
+            backend/.cache/fuel-fr/osm/cache-meta.json
+            backend/.cache/fuel-fr/osm/france-fuels.geojsonseq
+            backend/.cache/fuel-fr/osm/regions
+          key: fuel-fr-osm-regions-${{ github.run_id }}
           restore-keys: |
-            fuel-fr-osm-fuels-
+            fuel-fr-osm-regions-
       - name: Publish brand catalog
         if: steps.mode.outputs.mode == 'brands' || steps.mode.outputs.mode == 'both'
         env:
@@ -107,6 +125,9 @@ jobs:
           EXTRA="--dry-run"
           if [ "${{ steps.mode.outputs.upload }}" = "true" ] && [ "$MODE" != "fixture" ]; then
             EXTRA="--upload"
+          fi
+          if [ "${{ steps.mode.outputs.force }}" = "true" ]; then
+            EXTRA="$EXTRA --force"
           fi
           if [ "$MODE" = "fixture" ]; then
             node scripts/stations/fuel-fr/runFuelTiles.mjs --fixture --dry-run

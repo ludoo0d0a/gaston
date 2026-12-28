@@ -4,13 +4,19 @@
     "lon": 6.1501,
     "brand": "Auchan",
     "name": "Auchan Drive",
-    "operator": null
+    "operator": null,
+    "refPrixCarburants": "57280001",
+    "osmType": "node",
+    "osmId": "1"
   },
   {
     "lat": 49.2412,
     "lon": 6.1721,
     "brand": "Système U",
     "name": "Super U",
-    "operator": null
+    "operator": null,
+    "refPrixCarburants": null,
+    "osmType": "node",
+    "osmId": "2"
   }
 ]

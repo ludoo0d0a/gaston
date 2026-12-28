@@ -118,6 +118,10 @@ export function buildFuelTiles(opts) {
     tileCount: tilesMeta.length,
     brandCatalogGeneratedAt: opts.brandCatalog?.generatedAt || null,
     brandSourceCounts: opts.brandCatalog?.sourceCounts || null,
+    // Source freshness (used by price refresh probe / change-threshold rule).
+    sourceLastModified: opts.sourceLastModified || null,
+    sourcePriceSetHash: opts.sourcePriceSetHash || null,
+    sourceMaxMaj: opts.sourceMaxMaj || null,
     tiles: tilesMeta,
   };
 
