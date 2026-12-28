@@ -77,6 +77,7 @@ import fr.geoking.gaston.poi.PoiProvider
 import fr.geoking.gaston.poi.PoiProviderError
 import fr.geoking.gaston.poi.PoiProviderType
 import fr.geoking.gaston.poi.PoiSearchRequest
+import fr.geoking.gaston.poi.getProviderIfStationsWanted
 import fr.geoking.gaston.poi.mergeLoadedRegion
 import fr.geoking.gaston.toll.TollCalculator
 import kotlinx.coroutines.CancellationException
@@ -558,7 +559,7 @@ class MapsforgePoiScreen(
                     refitCameraForVisibleAreaIfNeeded()
                     invalidate()
 
-                    val provider = availabilityProviderFactory.getProvider(lat, lon)
+                    val provider = availabilityProviderFactory.getProviderIfStationsWanted(settings, lat, lon)
                     if (provider != null) {
                         val availabilities = try {
                             provider.getAvailability(lat, lon, 10)
@@ -598,7 +599,7 @@ class MapsforgePoiScreen(
                             refitCameraForVisibleAreaIfNeeded()
                             invalidate()
 
-                            val provider = availabilityProviderFactory.getProvider(lat, lon)
+                            val provider = availabilityProviderFactory.getProviderIfStationsWanted(settings, lat, lon)
                             if (provider != null) {
                                 val availabilityRadiusKm = currentSearchRadiusKm().toInt().coerceIn(10, 20)
                                 val availabilities = try {

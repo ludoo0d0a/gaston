@@ -2,7 +2,6 @@ package fr.geoking.gaston.poi
 
 import android.util.Log
 import fr.geoking.gaston.AppSettings
-import fr.geoking.gaston.FeatureFlag
 import fr.geoking.gaston.StationMapFilters
 import fr.geoking.gaston.effectiveProviders
 import fr.geoking.gaston.SettingsManager
@@ -189,48 +188,26 @@ class SelectorPoiProvider(
         return providers.filterNot { it.isBulkFileDownload }.toSet()
     }
 
-    private fun resolveEffectiveProviders(
+    /**
+     * Central policy: categories + providers for this search (settings, feature flags,
+     * Other/radar exclusivity, bulk-file Wi‑Fi gate). See [resolvePoiFetchPlan].
+     */
+    private fun resolveFetchPlan(
         settings: AppSettings,
         isoCountries: List<String>,
-    ): Set<PoiProviderType> {
-        val raw = try {
+        extraCategories: Set<PoiCategory>,
+    ): PoiFetchPlan {
+        val baseProviders = try {
             settings.effectiveProviders(countryCodes = isoCountries)
         } catch (e: Exception) {
             Log.e("SelectorPoiProvider", "Failed to resolve providers from settings", e)
             settings.selectedPoiProviders
         }
-        return applyBulkFileNetworkPolicy(raw)
-    }
-
-    /**
-     * When the danger-zone amenity is requested, always query primary radar feeds
-     * ([PoiProviderType.LufopOpenSpeedCam], [PoiProviderType.LuxembourgRadars]).
-     * Corridors / approaches come from R2 tiles — do **not** inject Overpass
-     * `highway=speed_camera` (quota / rate-limit storms).
-     */
-    private fun withRadarProvidersForAmenity(
-        providers: Set<PoiProviderType>,
-        categories: Set<PoiCategory>,
-        isoCountries: List<String>,
-        latitude: Double,
-        longitude: Double,
-    ): Set<PoiProviderType> {
-        if (!FeatureFlag.RADAR || PoiCategory.Radar !in categories) return providers
-        // Active map radar feeds only. FranceRadars stays opt-in via Sources.
-        val radarSources = setOf(
-            PoiProviderType.LufopOpenSpeedCam,
-            PoiProviderType.LuxembourgRadars,
+        return settings.resolvePoiFetchPlan(
+            countryCodes = isoCountries,
+            extraCategories = extraCategories,
+            selectedProvidersOverride = applyBulkFileNetworkPolicy(baseProviders),
         )
-        return applyBulkFileNetworkPolicy(providers + radarSources)
-    }
-
-    /** When the weather amenity is requested, always query Open-Meteo weather grid. */
-    private fun withWeatherProvidersForAmenity(
-        providers: Set<PoiProviderType>,
-        categories: Set<PoiCategory>,
-    ): Set<PoiProviderType> {
-        if (PoiCategory.Weather !in categories) return providers
-        return applyBulkFileNetworkPolicy(providers + PoiProviderType.OpenMeteoWeather)
     }
 
     /**
@@ -609,23 +586,16 @@ class SelectorPoiProvider(
             hasViewport = request.viewport != null
         )
 
-        val categoriesToFetch = resolveCategoriesToFetch(settings, request.categories)
-        val providers = withWeatherProvidersForAmenity(
-            providers = withRadarProvidersForAmenity(
-                providers = resolveEffectiveProviders(settings, isoCountries),
-                categories = categoriesToFetch,
-                isoCountries = isoCountries,
-                latitude = request.latitude,
-                longitude = request.longitude,
-            ),
-            categories = categoriesToFetch,
-        )
+        val plan = resolveFetchPlan(settings, isoCountries, request.categories)
+        val categoriesToFetch = plan.categories
+        val providers = plan.providers
 
         if (providers.isEmpty()) {
             traceProvider(
                 phase = ProviderTracePhase.Skipped,
                 message = "searchFlow: no effective providers",
                 countries = isoCountries,
+                categories = categoriesToFetch.map { it.name },
             )
             send(PoiSearchResult())
             return@channelFlow
@@ -952,23 +922,16 @@ class SelectorPoiProvider(
             hasViewport = request.viewport != null
         )
 
-        val categoriesToFetch = resolveCategoriesToFetch(settings, request.categories)
-        val providers = withWeatherProvidersForAmenity(
-            providers = withRadarProvidersForAmenity(
-                providers = resolveEffectiveProviders(settings, isoCountries),
-                categories = categoriesToFetch,
-                isoCountries = isoCountries,
-                latitude = request.latitude,
-                longitude = request.longitude,
-            ),
-            categories = categoriesToFetch,
-        )
+        val plan = resolveFetchPlan(settings, isoCountries, request.categories)
+        val categoriesToFetch = plan.categories
+        val providers = plan.providers
 
         if (providers.isEmpty()) {
             traceProvider(
                 phase = ProviderTracePhase.Skipped,
                 message = "searchResult: no effective providers",
                 countries = isoCountries,
+                categories = categoriesToFetch.map { it.name },
             )
             return PoiSearchResult()
         }
@@ -1233,7 +1196,8 @@ class SelectorPoiProvider(
         if (refreshedPoi == null) {
             val settings = settingsManager.settings.value
             val isoCountries = getCountryCodes(poi.latitude, poi.longitude, radiusKm = 1, hasViewport = false)
-            val effectiveProviders = resolveEffectiveProviders(settings, isoCountries)
+            val plan = resolveFetchPlan(settings, isoCountries, setOf(cat))
+            val effectiveProviders = plan.providers
 
             val req = PoiSearchRequest(
                 latitude = poi.latitude,
@@ -1715,7 +1679,8 @@ class SelectorPoiProvider(
             hasViewport = viewport != null
         )
 
-        val providers = resolveEffectiveProviders(settings, isoCountries)
+        val plan = resolveFetchPlan(settings, isoCountries, setOf(PoiCategory.Gas))
+        val providers = plan.providers
 
         if (providers.isEmpty()) {
             traceProvider(
@@ -1730,7 +1695,7 @@ class SelectorPoiProvider(
             source = "getGasStations",
             providers = providers,
             countries = isoCountries,
-            categories = setOf(PoiCategory.Gas),
+            categories = plan.categories,
             selectionMode = settings.poiProviderSelectionMode.name,
             radiusKm = radiusKm,
         )
