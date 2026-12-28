@@ -21,10 +21,20 @@ const ICONS = {
 };
 
 /**
- * @param {{ active: string, title: string, trailingHtml?: string }} opts
+ * @param {{
+ *   active: string,
+ *   title: string,
+ *   trailingHtml?: string,
+ *   drawerTopHtml?: string,
+ * }} opts
  */
 export function mountAppNav(opts) {
-  const { active, title, trailingHtml = "" } = opts;
+  const {
+    active,
+    title,
+    trailingHtml = "",
+    drawerTopHtml = "",
+  } = opts;
   document.body.classList.add("has-app-nav");
 
   let root = document.getElementById("app-nav-root");
@@ -43,8 +53,6 @@ export function mountAppNav(opts) {
       </a>`;
     }).join("");
 
-  const trailing = `${themeToggleHtml()}${trailingHtml}`;
-
   root.innerHTML = `
     <header class="app-top-bar" role="banner">
       <button type="button" class="app-icon-btn app-nav-open" aria-label="Ouvrir le menu" aria-controls="app-nav-drawer" aria-expanded="false">
@@ -54,10 +62,12 @@ export function mountAppNav(opts) {
         <a class="app-brand" href="/">Gaston</a>
         <h1 class="app-page-title">${escapeHtml(title)}</h1>
       </div>
-      <div class="app-top-trailing">${trailing}</div>
+      <div class="app-top-trailing">${trailingHtml}</div>
     </header>
     <nav class="app-nav-rail" aria-label="Navigation principale">
       ${links("rail")}
+      <div class="app-nav-rail-spacer"></div>
+      ${themeToggleHtml("rail")}
     </nav>
     <div class="app-nav-scrim" hidden></div>
     <aside class="app-nav-drawer" id="app-nav-drawer" hidden aria-label="Menu">
@@ -65,7 +75,11 @@ export function mountAppNav(opts) {
         <strong>Gaston</strong>
         <button type="button" class="app-icon-btn app-nav-close" aria-label="Fermer le menu">${ICONS.close}</button>
       </div>
+      ${drawerTopHtml ? `<div class="app-nav-drawer-top">${drawerTopHtml}</div>` : ""}
       <nav class="app-nav-drawer-list">${links("drawer")}</nav>
+      <div class="app-nav-drawer-footer">
+        ${themeToggleHtml("drawer")}
+      </div>
     </aside>
   `;
 

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Gaston — Détail radar</title>
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="dark light">
+  <script>(function(){try{var k="gaston-theme",v=localStorage.getItem(k);if(v!=="light"&&v!=="system"&&v!=="dark")v="dark";var r=v==="light"?"light":v==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):"dark";document.documentElement.setAttribute("data-theme",r);document.documentElement.style.colorScheme=r;}catch(e){document.documentElement.setAttribute("data-theme","dark");document.documentElement.style.colorScheme="dark";}})();</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/radar-map.css?v=20251228-m3-tooltip">
+</head>
+<body class="admin-page" data-nav-active="map">
+  <div id="app-nav-root"></div>
+
+  <main class="admin-shell app-main radar-detail-page">
+    <header class="admin-hero">
+      <p class="m3-hint" id="radarBreadcrumb">
+        <a href="/">← Carte</a>
+      </p>
+      <div class="radar-detail-pills" id="radarPills"></div>
+      <h2 id="radarTitle">Radar</h2>
+      <p class="m3-hint" id="radarSubtitle">Chargement…</p>
+    </header>
+
+    <div id="detailPanel"></div>
+
+    <section class="m3-card" id="summaryCard" hidden>
+      <h2>Résumé</h2>
+      <dl class="radar-detail-dl" id="summaryList"></dl>
+      <div class="radar-detail-actions" id="summaryActions"></div>
+    </section>
+
+    <section class="m3-card" id="approachesCard" hidden>
+      <h2>Approches</h2>
+      <div id="approachesList" class="radar-approach-list"></div>
+    </section>
+
+    <section class="m3-card" id="provenanceCard" hidden>
+      <h2>Sources &amp; provenance</h2>
+      <ul class="radar-prov-list" id="provenanceList"></ul>
+      <details class="radar-raw-details" id="rawDetails" hidden>
+        <summary>Données brutes (debug)</summary>
+        <pre class="admin-out" id="rawJson"></pre>
+      </details>
+    </section>
+  </main>
+
+  <script type="module" src="/radar.js?v=20251228-m3-tooltip"></script>
+</body>
+</html>

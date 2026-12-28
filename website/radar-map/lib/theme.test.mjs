@@ -13,6 +13,7 @@ describe("theme boot + workflows config", () => {
       "stats.html",
       "admin.html",
       "radar-edit.html",
+      "radar.html",
       "about.html",
     ]) {
       const html = readFileSync(join(HERE, "..", file), "utf8");

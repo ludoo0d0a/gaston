@@ -1,5 +1,5 @@
 /* Gaston radar-map service worker — network-first HTML, skipWaiting on update. */
-const CACHE_VERSION = "gaston-radar-v20251226-quota1";
+const CACHE_VERSION = "gaston-radar-v20251228-m3-tooltip";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());

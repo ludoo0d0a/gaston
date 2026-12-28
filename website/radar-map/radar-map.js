@@ -6,7 +6,7 @@
  */
 import { mountAppNav } from "./lib/appNav.js";
 import { classifyLoadError, fetchJson } from "./lib/fetchJson.js";
-import { readResponseJson, responseErrorMessage } from "./lib/httpJson.js";
+import { readResponseJson } from "./lib/httpJson.js";
 import {
   clearPanel,
   renderPanelMessage,
@@ -20,17 +20,16 @@ import {
 
 registerAppServiceWorker();
 
-const STATUS = document.getElementById("status");
 const LIST = document.getElementById("radarList");
 const LIST_PANEL = document.getElementById("listPanel");
 const ATTR = document.getElementById("attribution");
 const LIMITED = document.getElementById("limitedNotice");
 const SHEET = document.getElementById("radarSheet");
 const SHEET_HANDLE = document.getElementById("sheetHandle");
-const LEGEND = document.getElementById("categoryLegend");
 
 const params = new URLSearchParams(location.search);
-const hasDeepLink = params.has("lat");
+const hasDeepLink = params.has("lat") || params.has("lon");
+const hasRadarDeepLink = params.has("id") || params.has("radar_id");
 
 const isLocalHost =
   location.hostname === "localhost" ||
@@ -48,7 +47,24 @@ mountAppNav({
   active: "map",
   title: "Carte",
   trailingHtml: trailingWrap.outerHTML,
+  drawerTopHtml: `
+    <div class="nav-map-summary" aria-live="polite">
+      <p class="nav-map-summary-title">Cadre carte</p>
+      <p class="sheet-status" id="status">Prêt — déplacez la carte.</p>
+      <div class="sheet-legend" id="categoryLegend" hidden></div>
+    </div>
+  `,
 });
+
+const STATUS_NODES = [
+  document.getElementById("status"),
+  document.getElementById("statusDesktop"),
+].filter(Boolean);
+const LEGEND_NODES = [
+  document.getElementById("categoryLegend"),
+  document.getElementById("categoryLegendDesktop"),
+].filter(Boolean);
+
 const FORM = document.getElementById("controls");
 const DEV_BOX = document.getElementById("devSettings");
 if (DEV_BOX && !devOn) DEV_BOX.hidden = true;
@@ -89,7 +105,12 @@ geolocateCtrl.on("error", () => {
   setStatus("Impossible d’obtenir la position (permission ou GPS)", true);
 });
 
-let popup = new maplibregl.Popup({ closeButton: true, maxWidth: "min(360px, 92vw)" });
+let popup = new maplibregl.Popup({
+  closeButton: true,
+  maxWidth: "min(300px, 88vw)",
+  className: "radar-popup",
+  offset: 14,
+});
 let lastData = null;
 let abortCtrl = null;
 let debounceTimer = null;
@@ -97,6 +118,9 @@ let suppressMoveFetch = false;
 let selectedId = null;
 let lastResolvedTheme = resolveTheme();
 let overlayHandlersBound = false;
+/** True once the user pans/zooms — GPS auto-center must not override. */
+let userMovedMap = false;
+let gpsCentered = false;
 
 function ensureOverlayLayers() {
   if (!map.getSource("danger-zones")) {
@@ -113,7 +137,10 @@ function ensureOverlayLayers() {
       id: "danger-fill",
       type: "fill",
       source: "danger-zones",
-      paint: { "fill-color": "#e53935", "fill-opacity": 0.2 },
+      paint: {
+        "fill-color": ["coalesce", ["get", "category_color"], "#e53935"],
+        "fill-opacity": 0.22,
+      },
     });
   }
   if (!map.getLayer("danger-outline")) {
@@ -122,9 +149,9 @@ function ensureOverlayLayers() {
       type: "line",
       source: "danger-zones",
       paint: {
-        "line-color": "#c62828",
+        "line-color": ["coalesce", ["get", "category_color"], "#c62828"],
         "line-width": 2,
-        "line-opacity": 0.85,
+        "line-opacity": 0.9,
       },
     });
   }
@@ -134,17 +161,9 @@ function ensureOverlayLayers() {
       type: "line",
       source: "approaches",
       paint: {
-        "line-color": [
-          "match",
-          ["get", "leg"],
-          0,
-          "#1e88e5",
-          1,
-          "#00897b",
-          "#5e35b1",
-        ],
+        "line-color": ["coalesce", ["get", "category_color"], "#c62828"],
         "line-width": 4,
-        "line-opacity": 0.9,
+        "line-opacity": 0.92,
       },
       layout: { "line-cap": "round", "line-join": "round" },
     });
@@ -240,8 +259,10 @@ function circlePolygon(lon, lat, radiusM, steps = 64) {
 }
 
 function setStatus(msg, isError = false) {
-  STATUS.textContent = msg;
-  STATUS.classList.toggle("error", isError);
+  for (const el of STATUS_NODES) {
+    el.textContent = msg;
+    el.classList.toggle("error", isError);
+  }
 }
 
 function formValues() {
@@ -484,15 +505,24 @@ async function loadMap(ev) {
   await fetchRadars(q, { fly: true });
 }
 
+function radarCategoryColor(r) {
+  return r?.category?.color || "#c62828";
+}
+
 function renderData(data) {
   const radarFeatures = [];
   const dangerFeatures = [];
   const approachFeatures = [];
   const corridors = data.danger_corridors || [];
   const radarsWithCorridor = new Set(corridors.map((c) => c.radar_id));
+  const colorByRadar = new Map();
+  for (const r of data.radars || []) {
+    colorByRadar.set(r.id, radarCategoryColor(r));
+  }
 
   for (const c of corridors) {
     if (!c.coordinates || c.coordinates.length < 4) continue;
+    const color = colorByRadar.get(c.radar_id) || "#c62828";
     dangerFeatures.push({
       type: "Feature",
       id: `dz:${c.radar_id}:${c.approach_id}`,
@@ -502,11 +532,13 @@ function renderData(data) {
         approach_id: c.approach_id,
         kind: "corridor",
         half_width_m: c.half_width_m,
+        category_color: color,
       },
     });
   }
 
   for (const r of data.radars || []) {
+    const color = radarCategoryColor(r);
     radarFeatures.push({
       type: "Feature",
       id: r.id,
@@ -518,7 +550,7 @@ function renderData(data) {
         country: r.country,
         bidirectional: r.bidirectional,
         danger_radius_m: r.danger_radius_m,
-        category_color: r.category?.color || "#c62828",
+        category_color: color,
         category_id: r.category?.id || "fixe",
       },
     });
@@ -534,6 +566,7 @@ function renderData(data) {
           id: r.id,
           radius_m: r.danger_radius_m,
           kind: "disc_fallback",
+          category_color: color,
         },
       });
     }
@@ -545,6 +578,7 @@ function renderData(data) {
     byRadar.get(a.radar_id).push(a);
   }
   for (const [radarId, list] of byRadar) {
+    const color = colorByRadar.get(radarId) || "#c62828";
     list.forEach((a, leg) => {
       approachFeatures.push({
         type: "Feature",
@@ -557,6 +591,7 @@ function renderData(data) {
           distance_m: a.distance_m,
           bearing: a.approach_bearing_deg,
           name: a.name || a.ref || "",
+          category_color: color,
         },
       });
     });
@@ -599,13 +634,7 @@ function renderData(data) {
       props.name ||
       props.num_ro_de_radar ||
       "";
-    const place =
-      r.address_label ||
-      [r.address?.street, r.address?.city].filter(Boolean).join(", ") ||
-      props.commune ||
-      props.dir ||
-      r.country ||
-      "";
+    const place = humanAddress(r);
     const dirLabel = r.bidirectional
       ? "double sens"
       : approaches[0]?.approach_bearing_deg != null
@@ -617,12 +646,10 @@ function renderData(data) {
     const typeLabel = cat.label || r.type || r.kind || "radar";
     const vma = r.vma ?? props.vma ?? "?";
     const color = cat.color || "#c62828";
-    const editHref =
-      `/radar-edit.html?id=${encodeURIComponent(r.id)}` +
-      `&lat=${encodeURIComponent(String(r.lat))}` +
-      `&lon=${encodeURIComponent(String(r.lon))}`;
+    const detailHref = radarDetailHref(r);
+    const editHref = radarEditHref(r);
     const editLink = window.__gastonIsAdmin
-      ? `<a class="row-edit" href="${escapeHtml(editHref)}" title="Modifier">✎</a>`
+      ? `<a class="row-edit" href="${escapeHtml(editHref)}" title="modifier">✎</a>`
       : "";
     li.innerHTML = `
       <span class="vma-badge" title="VMA" style="--cat-color:${escapeHtml(color)}">${escapeHtml(String(vma))}</span>
@@ -630,11 +657,12 @@ function renderData(data) {
         <div class="row-title"><i class="cat-dot" style="background:${escapeHtml(color)}"></i>${escapeHtml(typeLabel)}${road ? ` · ${escapeHtml(String(road))}` : ""}</div>
         <div class="row-meta">${escapeHtml(String(place))}${place && dirLabel ? " · " : ""}${escapeHtml(String(dirLabel))}</div>
       </div>
+      <a class="row-detail" href="${escapeHtml(detailHref)}" title="Détails">→</a>
       ${editLink}
       <span class="row-dist">${escapeHtml(distLabel)}</span>
     `;
     li.addEventListener("click", (ev) => {
-      if (ev.target.closest("a.row-edit")) return;
+      if (ev.target.closest("a.row-edit, a.row-detail")) return;
       if (SHEET && window.matchMedia("(max-width: 899px)").matches) {
         setSheetState("half");
       }
@@ -644,25 +672,77 @@ function renderData(data) {
   }
 }
 
+function radarDetailHref(r) {
+  return (
+    `/radar.html?id=${encodeURIComponent(r.id)}` +
+    `&lat=${encodeURIComponent(String(r.lat))}` +
+    `&lon=${encodeURIComponent(String(r.lon))}`
+  );
+}
+
+function radarEditHref(r) {
+  return (
+    `/radar-edit.html?id=${encodeURIComponent(r.id)}` +
+    `&lat=${encodeURIComponent(String(r.lat))}` +
+    `&lon=${encodeURIComponent(String(r.lon))}`
+  );
+}
+
+function humanAddress(r) {
+  if (r.address_label && !String(r.address_label).trim().startsWith("{")) {
+    return r.address_label;
+  }
+  const a = r.address;
+  if (a && typeof a === "object") {
+    if (a.label && !String(a.label).trim().startsWith("{")) return a.label;
+    const line = [
+      [a.housenumber, a.street].filter(Boolean).join(" "),
+      [a.postcode, a.city].filter(Boolean).join(" "),
+    ]
+      .filter(Boolean)
+      .join(", ");
+    if (line) return line;
+  }
+  const props = r.props || {};
+  return [props.commune, props.dir, r.country].filter(Boolean).join(" · ");
+}
+
+function approachSummary(approaches) {
+  const n = approaches.length;
+  if (n === 0) return "Aucune approche";
+  const lengths = approaches
+    .map((a) => Number(a.distance_m))
+    .filter((d) => Number.isFinite(d) && d > 0);
+  const total = lengths.reduce((s, d) => s + d, 0);
+  const max = lengths.length ? Math.max(...lengths) : 0;
+  if (n === 1 && max > 0) return `1 approche · ${Math.round(max)} m`;
+  if (total > 0) {
+    return `${n} approche${n > 1 ? "s" : ""} · ${Math.round(total)} m`;
+  }
+  return `${n} approche${n > 1 ? "s" : ""}`;
+}
+
 function renderLegend(legend, radars) {
-  if (!LEGEND) return;
+  if (!LEGEND_NODES.length) return;
   const present = new Set(
     (radars || []).map((r) => r.category?.id).filter(Boolean),
   );
   const items = (legend || []).filter((c) => present.has(c.id));
-  if (items.length === 0) {
-    LEGEND.hidden = true;
-    LEGEND.innerHTML = "";
-    return;
+  const html =
+    items.length === 0
+      ? ""
+      : items
+          .map(
+            (c) =>
+              `<span><i style="background:${escapeHtml(c.color)}"></i>${escapeHtml(c.label)}</span>`,
+          )
+          .join("");
+  for (const el of LEGEND_NODES) {
+    el.hidden = items.length === 0;
+    el.innerHTML = html;
   }
-  LEGEND.hidden = false;
-  LEGEND.innerHTML = items
-    .map(
-      (c) =>
-        `<span><i style="background:${escapeHtml(c.color)}"></i>${escapeHtml(c.label)}</span>`,
-    )
-    .join("");
 }
+
 
 function haversineKm(lat1, lon1, lat2, lon2) {
   const R = 6371;
@@ -763,11 +843,6 @@ function clearSelection({ keepPopup = false } = {}) {
   if (!keepPopup && popup.isOpen()) popup.remove();
 }
 
-function row(label, value) {
-  if (value == null || value === "") return "";
-  return `<div class="pop-row"><span>${escapeHtml(label)}</span> ${escapeHtml(String(value))}</div>`;
-}
-
 function focusRadar(id, { fly = true } = {}) {
   if (!lastData) return;
   const r = (lastData.radars || []).find((x) => x.id === id);
@@ -784,90 +859,32 @@ function focusRadar(id, { fly = true } = {}) {
   const approaches = (lastData.approaches || []).filter(
     (a) => a.radar_id === id,
   );
-  const props = r.props || {};
-  const provenance = r.provenance || props.provenance || [];
-  const propSkip = new Set(["provenance", "aac_zone"]);
-  const propLines = Object.entries(props)
-    .filter(([k, v]) => !propSkip.has(k) && v != null && v !== "")
-    .map(([k, v]) => row(k, typeof v === "object" ? JSON.stringify(v) : v))
-    .join("");
-  const approachHtml = approaches
-    .map((a, i) => {
-      const prov = (a.provenance || [])
-        .map(
-          (p) =>
-            `${p.provider || "?"}:${p.external_id || ""}${p.dataset_version ? ` (${p.dataset_version})` : ""}`,
-        )
-        .join(", ");
-      return (
-        `<div class="pop-block"><strong>Approche ${i + 1}</strong>` +
-        row("longueur", a.distance_m != null ? `${Math.round(a.distance_m)} m` : null) +
-        row(
-          "bearing",
-          a.approach_bearing_deg != null
-            ? `${Math.round(a.approach_bearing_deg)}°`
-            : null,
-        ) +
-        row("route", a.ref || a.name) +
-        row("maxspeed", a.maxspeed) +
-        row("provider", a.provider) +
-        row("feature", a.provider_feature_id) +
-        row("dataset", a.dataset_version) +
-        row("provenance", prov || null) +
-        `</div>`
-      );
-    })
-    .join("");
-  const provHtml = (Array.isArray(provenance) ? provenance : [])
-    .map((p) => {
-      const manuel = p.provider === "manuel";
-      return (
-        `<div class="pop-row${manuel ? " pop-manuel" : ""}">` +
-        `${escapeHtml(p.provider || "?")} · ${escapeHtml(p.external_id || "")}` +
-        (manuel && p.author ? ` · ${escapeHtml(p.author)}` : "") +
-        (manuel && p.note ? ` · ${escapeHtml(p.note)}` : "") +
-        (p.imported_at ? ` · ${escapeHtml(p.imported_at)}` : "") +
-        `</div>`
-      );
-    })
-    .join("");
-
   const cat = r.category || {};
-  const addr =
-    r.address_label ||
-    [r.address?.housenumber, r.address?.street, r.address?.postcode, r.address?.city]
-      .filter(Boolean)
-      .join(" ");
-  const editHref =
-    `/radar-edit.html?id=${encodeURIComponent(r.id)}` +
-    `&lat=${encodeURIComponent(String(r.lat))}` +
-    `&lon=${encodeURIComponent(String(r.lon))}`;
-  const adminLink = window.__gastonIsAdmin
-    ? `<div class="pop-block pop-admin"><a class="pop-edit" href="${escapeHtml(editHref)}">Modifier</a></div>`
-    : "";
+  const color = cat.color || "#c62828";
+  const addr = humanAddress(r);
+  const vma = r.vma ?? r.props?.vma;
+  const detailHref = radarDetailHref(r);
+  const pills = [
+    `<span class="pop-pill" style="--pill-color:${escapeHtml(color)}">${escapeHtml(cat.label || r.type || "Radar")}</span>`,
+  ];
+  if (vma != null && vma !== "") {
+    pills.push(
+      `<span class="pop-pill pop-pill-tonal">${escapeHtml(String(vma))} km/h</span>`,
+    );
+  }
   popup
     .setLngLat([r.lon, r.lat])
     .setHTML(
-      `<div class="pop">` +
-        `<strong>${escapeHtml(cat.label || r.type || r.id)}</strong>` +
-        row("code", r.type) +
-        row("adresse", addr) +
-        row("pays", r.country) +
-        row("source", r.source) +
-        row("VMA", r.vma) +
-        row("lat", r.lat) +
-        row("lon", r.lon) +
-        row(
-          "corridor",
-          `${r.danger_radius_m} m${r.bidirectional ? " · double sens" : ""}`,
-        ) +
-        (propLines ? `<div class="pop-block"><em>Champs source</em>${propLines}</div>` : "") +
-        (provHtml
-          ? `<div class="pop-block"><em>Provenance</em>${provHtml}</div>`
-          : "") +
-        adminLink +
-        (approachHtml || "<div>Pas d’approche en base</div>") +
+      `<div class="pop pop-m3">` +
+        `<div class="pop-pills">${pills.join("")}</div>` +
+        (addr
+          ? `<p class="pop-address">${escapeHtml(addr)}</p>`
+          : `<p class="pop-address pop-address-muted">Adresse non renseignée</p>`) +
+        `<p class="pop-approach">${escapeHtml(approachSummary(approaches))}</p>` +
+        `<div class="pop-actions">` +
+        `<a class="pop-cta" href="${escapeHtml(detailHref)}">Détails →</a>` +
         `<button type="button" class="pop-clear" id="popClear">Tout afficher</button>` +
+        `</div>` +
         `</div>`,
     )
     .addTo(map);
@@ -941,5 +958,49 @@ void fetchJson("/api/admin", { credentials: "same-origin", timeoutMs: 8_000 })
 if (hasDeepLink) {
   map.once("load", () => {
     void loadMap();
+    const deepId = (params.get("id") || params.get("radar_id") || "").trim();
+    if (deepId) {
+      map.once("idle", () => {
+        if (lastData?.radars?.some((r) => r.id === deepId)) {
+          focusRadar(deepId, { fly: true });
+        }
+      });
+    }
   });
 }
+
+/** One-shot GPS center on open — never fights a deep-link or a user pan. */
+function maybeCenterOnGps() {
+  if (hasDeepLink || hasRadarDeepLink || gpsCentered || userMovedMap) return;
+  if (!navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      if (userMovedMap || gpsCentered || hasDeepLink) return;
+      gpsCentered = true;
+      suppressMoveFetch = true;
+      map.flyTo({
+        center: [pos.coords.longitude, pos.coords.latitude],
+        zoom: 12.5,
+        essential: true,
+      });
+      map.once("moveend", () => {
+        suppressMoveFetch = false;
+        scheduleViewportFetch();
+      });
+    },
+    () => {
+      /* Keep default center if denied / unavailable. */
+    },
+    { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 },
+  );
+}
+
+map.once("load", () => {
+  map.on("dragstart", () => {
+    if (!suppressMoveFetch) userMovedMap = true;
+  });
+  map.on("zoomstart", (ev) => {
+    if (!suppressMoveFetch && ev?.originalEvent) userMovedMap = true;
+  });
+  maybeCenterOnGps();
+});
