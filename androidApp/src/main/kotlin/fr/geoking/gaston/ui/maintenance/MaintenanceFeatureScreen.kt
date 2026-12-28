@@ -2,6 +2,7 @@ package fr.geoking.gaston.ui.maintenance
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -12,13 +13,26 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ShowChart
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Euro
+import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -27,13 +41,15 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,12 +60,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import fr.geoking.gaston.R
 import fr.geoking.gaston.SettingsManager
@@ -69,14 +87,12 @@ import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import java.text.DateFormat
+import java.text.NumberFormat
 import java.util.Date
-
-private val MaintenanceAccent = Color(0xFF1565C0)
-private val MaintenanceOnAccent = Color.White
+import java.util.Locale
 
 private enum class MaintenanceDest {
     Hub,
-    AddType,
     EditEvent,
     Stats,
     Intervals,
@@ -113,7 +129,7 @@ fun MaintenanceFeatureScreen(
     BackHandler {
         when (dest) {
             MaintenanceDest.Hub -> onBack()
-            MaintenanceDest.EditEvent, MaintenanceDest.AddType -> dest = MaintenanceDest.Hub
+            MaintenanceDest.EditEvent -> dest = MaintenanceDest.Hub
             MaintenanceDest.Stats, MaintenanceDest.Intervals -> dest = MaintenanceDest.Hub
             MaintenanceDest.EditInterval -> dest = MaintenanceDest.Intervals
         }
@@ -141,6 +157,10 @@ fun MaintenanceFeatureScreen(
                 selectedVehicle = selectedVehicle,
                 events = events,
                 dueReminders = dueReminders,
+                intervals = intervals,
+                latestOdometer = latestOdometer,
+                stats = stats,
+                statsPeriod = statsPeriod,
                 listState = hubListState,
                 onBack = onBack,
                 onSelectVehicle = { id ->
@@ -152,7 +172,10 @@ fun MaintenanceFeatureScreen(
                         paywallTrigger = Feature.MultiVehicle
                     }
                 },
-                onOpenAdd = { dest = MaintenanceDest.AddType },
+                onPickType = { type ->
+                    editingEvent = viewModel.buildNewEventDraft(type)
+                    dest = MaintenanceDest.EditEvent
+                },
                 onOpenEvent = {
                     editingEvent = it
                     dest = MaintenanceDest.EditEvent
@@ -171,14 +194,6 @@ fun MaintenanceFeatureScreen(
                     } else {
                         paywallTrigger = Feature.MaintenanceExport
                     }
-                },
-            )
-            MaintenanceDest.AddType -> AddEventTypeScreen(
-                vehicleEnergy = selectedVehicle?.energy.orEmpty(),
-                onBack = { dest = MaintenanceDest.Hub },
-                onPick = { type ->
-                    editingEvent = viewModel.buildNewEventDraft(type)
-                    dest = MaintenanceDest.EditEvent
                 },
             )
             MaintenanceDest.EditEvent -> {
@@ -258,19 +273,73 @@ private fun MaintenanceHubScreen(
     selectedVehicle: UserVehicle?,
     events: List<MaintenanceEvent>,
     dueReminders: List<MaintenanceReminderEvaluator.DueReminder>,
+    intervals: List<ServiceInterval>,
+    latestOdometer: Int?,
+    stats: MaintenanceStatsCalculator.FillStats,
+    statsPeriod: StatsPeriod,
     listState: LazyListState,
     onBack: () -> Unit,
     onSelectVehicle: (String) -> Unit,
-    onOpenAdd: () -> Unit,
+    onPickType: (MaintenanceEventType) -> Unit,
     onOpenEvent: (MaintenanceEvent) -> Unit,
     onOpenStats: () -> Unit,
     onOpenIntervals: () -> Unit,
     onExport: () -> Unit,
 ) {
+    var showStats by remember { mutableStateOf(false) }
+    var showAddSheet by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf<MaintenanceEventType?>(null) }
+    val sheetState = rememberModalBottomSheetState()
+    val numberFormat = remember { NumberFormat.getIntegerInstance(Locale.getDefault()) }
+
+    val nextDue = remember(dueReminders, intervals, latestOdometer) {
+        dueReminders.firstOrNull()
+            ?: intervals.mapNotNull { interval ->
+                val kmRem = MaintenanceReminderEvaluator.kmRemaining(interval, latestOdometer)
+                val daysRem = MaintenanceReminderEvaluator.daysRemaining(interval, System.currentTimeMillis())
+                if (kmRem == null && daysRem == null) null
+                else MaintenanceReminderEvaluator.DueReminder(
+                    interval = interval,
+                    dueByKm = (kmRem ?: 1) <= 0,
+                    dueByDate = (daysRem ?: 1) <= 0,
+                    kmRemaining = kmRem,
+                    daysRemaining = daysRem,
+                )
+            }.minByOrNull { rem ->
+                listOfNotNull(
+                    rem.kmRemaining?.coerceAtLeast(0),
+                    rem.daysRemaining?.coerceAtLeast(0)?.times(50),
+                ).minOrNull() ?: Int.MAX_VALUE
+            }
+    }
+
+    val filteredEvents = remember(events, filter) {
+        if (filter == null) events else events.filter { it.type == filter }
+    }
+
+    val addTypes = remember(selectedVehicle?.energy) {
+        buildList {
+            add(MaintenanceEventType.FUEL)
+            add(MaintenanceEventType.CHARGE)
+            add(MaintenanceEventType.SERVICE)
+            add(MaintenanceEventType.ODOMETER)
+            add(MaintenanceEventType.EXPENSE)
+            when (selectedVehicle?.energy) {
+                "electric" -> remove(MaintenanceEventType.FUEL)
+                "gas", null, "" -> remove(MaintenanceEventType.CHARGE)
+            }
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.maintenance_title)) },
+                title = {
+                    Text(
+                        text = stringResource(R.string.maintenance_title),
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -280,9 +349,20 @@ private fun MaintenanceHubScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showStats = !showStats }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ShowChart,
+                            contentDescription = stringResource(R.string.maintenance_stats),
+                            tint = if (showStats) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
                     IconButton(onClick = onExport) {
                         Icon(
-                            painterResource(R.drawable.ic_share),
+                            imageVector = Icons.Default.Download,
                             contentDescription = stringResource(R.string.maintenance_export),
                         )
                     }
@@ -295,12 +375,13 @@ private fun MaintenanceHubScreen(
         },
         floatingActionButton = {
             FloatingActionButton(
-                onClick = onOpenAdd,
-                containerColor = MaintenanceAccent,
-                contentColor = MaintenanceOnAccent,
+                onClick = { showAddSheet = true },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.testTag("maintenance_add_fab"),
             ) {
-                Icon(painterResource(R.drawable.ic_add), contentDescription = stringResource(R.string.maintenance_add))
+                Icon(Icons.Default.Add, contentDescription = stringResource(R.string.maintenance_add))
             }
         },
         containerColor = MaterialTheme.colorScheme.background,
@@ -309,28 +390,22 @@ private fun MaintenanceHubScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 14.dp)
                 .testTag("maintenance_hub"),
             state = listState,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            item { Spacer(Modifier.height(4.dp)) }
+            item { Spacer(Modifier.height(2.dp)) }
 
-            item {
-                Text(
-                    text = stringResource(R.string.maintenance_hub_intro),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-            }
-
-            if (vehicles.isNotEmpty()) {
+            if (vehicles.size > 1) {
                 item {
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         vehicles.forEachIndexed { index, vehicle ->
                             val label = vehicle.displayLabel()
+                                .substringBefore(" · ")
                                 .ifBlank { stringResource(R.string.vehicle_unnamed, index + 1) }
                             FilterChip(
                                 selected = vehicle.id == selectedVehicle?.id,
@@ -340,7 +415,7 @@ private fun MaintenanceHubScreen(
                         }
                     }
                 }
-            } else {
+            } else if (vehicles.isEmpty()) {
                 item {
                     Text(
                         text = stringResource(R.string.maintenance_no_vehicle),
@@ -349,160 +424,395 @@ private fun MaintenanceHubScreen(
                 }
             }
 
-            if (dueReminders.isNotEmpty()) {
-                item {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Card(
                         onClick = onOpenIntervals,
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1.3f)
                             .testTag("maintenance_due_card"),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E0)),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFE4D6)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        shape = RoundedCornerShape(18.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Notifications,
+                                    contentDescription = null,
+                                    tint = Color(0xFFC2410C),
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.maintenance_due_label),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFC2410C),
+                                )
+                            }
                             Text(
-                                text = stringResource(R.string.maintenance_due_count, dueReminders.size),
+                                text = nextDue?.let { serviceKindLabel(it.interval.serviceKind) }
+                                    ?: stringResource(R.string.maintenance_intervals),
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFE65100),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = stringResource(R.string.maintenance_due_hint),
-                                style = MaterialTheme.typography.bodySmall,
+                                text = nextDue?.let { formatDueSubtitle(it) }
+                                    ?: stringResource(R.string.maintenance_auto_none_due),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Card(
+                        modifier = Modifier.weight(1f),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        shape = RoundedCornerShape(18.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Speed,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = selectedVehicle?.displayLabel()?.substringBefore(" · ")
+                                        ?: stringResource(R.string.search_mode_my_car),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = latestOdometer?.let { numberFormat.format(it) } ?: "—",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = stringResource(R.string.maintenance_odometer_unit),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
                 }
             }
 
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(onClick = onOpenStats, modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.maintenance_stats))
-                    }
-                    OutlinedButton(onClick = onOpenIntervals, modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.maintenance_intervals))
+            if (showStats) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        CompactStatTile(
+                            value = stats.litersPer100Km?.let { String.format("%.1f", it) }
+                                ?: stats.kwhPer100Km?.let { String.format("%.1f", it) }
+                                ?: "—",
+                            unit = if (stats.kwhPer100Km != null && stats.litersPer100Km == null) {
+                                "kWh/100"
+                            } else {
+                                stringResource(R.string.maintenance_stats_l100_short)
+                            },
+                            onClick = onOpenStats,
+                            modifier = Modifier.weight(1f),
+                        )
+                        CompactStatTile(
+                            value = stats.costPer100Km?.let { String.format("%.1f €", it) } ?: "—",
+                            unit = stringResource(R.string.maintenance_stats_cost100_short),
+                            onClick = onOpenStats,
+                            modifier = Modifier.weight(1f),
+                        )
+                        CompactStatTile(
+                            value = String.format("%.0f €", stats.totalCostEur),
+                            unit = when (val days = statsPeriod.days) {
+                                null -> stringResource(R.string.maintenance_period_all)
+                                else -> stringResource(R.string.maintenance_stats_period_short, days)
+                            },
+                            onClick = onOpenStats,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
 
-            if (events.isEmpty()) {
+            item {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilterChip(
+                        selected = filter == null,
+                        onClick = { filter = null },
+                        label = { Text(stringResource(R.string.maintenance_filter_all)) },
+                    )
+                    listOf(
+                        MaintenanceEventType.FUEL,
+                        MaintenanceEventType.CHARGE,
+                        MaintenanceEventType.SERVICE,
+                        MaintenanceEventType.ODOMETER,
+                    ).forEach { type ->
+                        FilterChip(
+                            selected = filter == type,
+                            onClick = { filter = if (filter == type) null else type },
+                            label = { Text(eventTypeChipLabel(type)) },
+                            leadingIcon = if (filter == type) null else {
+                                {
+                                    Icon(
+                                        imageVector = eventTypeIcon(type),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (filteredEvents.isEmpty()) {
                 item {
                     Text(
                         text = stringResource(R.string.maintenance_empty),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp),
                     )
                 }
             } else {
                 items(
-                    items = events,
+                    items = filteredEvents,
                     key = { it.id },
                     contentType = { "maintenance_event" },
                 ) { event ->
-                    EventRow(event = event, onClick = { onOpenEvent(event) })
+                    DenseEventRow(event = event, onClick = { onOpenEvent(event) })
                 }
             }
 
             item { Spacer(Modifier.height(72.dp)) }
         }
     }
+
+    if (showAddSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showAddSheet = false },
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                addTypes.forEach { type ->
+                    val style = eventTypeStyle(type)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(4.dp),
+                    ) {
+                        Surface(
+                            onClick = {
+                                showAddSheet = false
+                                onPickType(type)
+                            },
+                            shape = CircleShape,
+                            color = style.bg,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = style.icon,
+                                contentDescription = eventTypeChipLabel(type),
+                                tint = style.fg,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = eventTypeChipLabel(type),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+    }
 }
 
 @Composable
-private fun EventRow(event: MaintenanceEvent, onClick: () -> Unit) {
+private fun CompactStatTile(
+    value: String,
+    unit: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = modifier,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            Text(
+                text = unit,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DenseEventRow(event: MaintenanceEvent, onClick: () -> Unit) {
     val dateLabel = remember(event.dateEpochMs) {
         DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(event.dateEpochMs))
     }
+    val style = eventTypeStyle(event.type)
+    val title = event.title.ifBlank {
+        event.serviceKind?.let { serviceKindLabel(it) } ?: eventTypeLabel(event.type)
+    }
+    val meta = buildList {
+        add(dateLabel)
+        event.odometerKm?.let { add(stringResource(R.string.maintenance_km_value, it)) }
+    }.joinToString(" · ")
+    val value = buildList {
+        event.volumeLiters?.let { add(stringResource(R.string.maintenance_liters_value, it)) }
+        event.energyKwh?.let { add(stringResource(R.string.maintenance_kwh_value, it)) }
+        event.amountEur?.let { add(stringResource(R.string.maintenance_eur_value, it)) }
+    }.joinToString(" · ")
+
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        shape = RoundedCornerShape(16.dp),
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = style.bg,
+                modifier = Modifier.size(34.dp),
             ) {
-                Text(
-                    text = eventTypeLabel(event.type),
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleSmall,
+                Icon(
+                    imageVector = style.icon,
+                    contentDescription = null,
+                    tint = style.fg,
+                    modifier = Modifier.padding(8.dp),
                 )
-                Text(dateLabel, style = MaterialTheme.typography.bodySmall)
             }
-            val subtitle = buildList {
-                event.title.takeIf { it.isNotBlank() }?.let { add(it) }
-                event.serviceKind?.let { add(serviceKindLabel(it)) }
-                event.odometerKm?.let { add(stringResource(R.string.maintenance_km_value, it)) }
-                event.volumeLiters?.let { add(stringResource(R.string.maintenance_liters_value, it)) }
-                event.energyKwh?.let { add(stringResource(R.string.maintenance_kwh_value, it)) }
-                event.amountEur?.let { add(stringResource(R.string.maintenance_eur_value, it)) }
-            }.joinToString(" · ")
-            if (subtitle.isNotBlank()) {
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (value.isNotBlank()) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private data class EventTypeStyle(
+    val icon: ImageVector,
+    val fg: Color,
+    val bg: Color,
+)
+
 @Composable
-private fun AddEventTypeScreen(
-    vehicleEnergy: String,
-    onBack: () -> Unit,
-    onPick: (MaintenanceEventType) -> Unit,
-) {
-    val types = buildList {
-        add(MaintenanceEventType.SERVICE)
-        when (vehicleEnergy) {
-            "electric" -> add(MaintenanceEventType.CHARGE)
-            "hybrid" -> {
-                add(MaintenanceEventType.FUEL)
-                add(MaintenanceEventType.CHARGE)
-            }
-            else -> add(MaintenanceEventType.FUEL)
-        }
-        add(MaintenanceEventType.ODOMETER)
-        add(MaintenanceEventType.EXPENSE)
-    }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.maintenance_add)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.action_back))
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            types.forEach { type ->
-                Card(
-                    onClick = { onPick(type) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = eventTypeLabel(type),
-                        modifier = Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
-            }
-        }
+private fun eventTypeStyle(type: MaintenanceEventType): EventTypeStyle = when (type) {
+    MaintenanceEventType.FUEL -> EventTypeStyle(Icons.Default.LocalGasStation, Color(0xFF0E7C66), Color(0xFFD7F3EB))
+    MaintenanceEventType.CHARGE -> EventTypeStyle(
+        Icons.Default.Bolt,
+        MaterialTheme.colorScheme.primary,
+        MaterialTheme.colorScheme.primaryContainer,
+    )
+    MaintenanceEventType.SERVICE -> EventTypeStyle(Icons.Default.Build, Color(0xFFC2410C), Color(0xFFFFE4D6))
+    MaintenanceEventType.ODOMETER -> EventTypeStyle(
+        Icons.Default.Speed,
+        MaterialTheme.colorScheme.onSurfaceVariant,
+        MaterialTheme.colorScheme.surfaceVariant,
+    )
+    MaintenanceEventType.EXPENSE -> EventTypeStyle(
+        Icons.Default.Euro,
+        MaterialTheme.colorScheme.error,
+        MaterialTheme.colorScheme.errorContainer,
+    )
+}
+
+private fun eventTypeIcon(type: MaintenanceEventType): ImageVector = when (type) {
+    MaintenanceEventType.FUEL -> Icons.Default.LocalGasStation
+    MaintenanceEventType.CHARGE -> Icons.Default.Bolt
+    MaintenanceEventType.SERVICE -> Icons.Default.Build
+    MaintenanceEventType.ODOMETER -> Icons.Default.Speed
+    MaintenanceEventType.EXPENSE -> Icons.Default.Euro
+}
+
+@Composable
+private fun eventTypeChipLabel(type: MaintenanceEventType): String = when (type) {
+    MaintenanceEventType.FUEL -> stringResource(R.string.maintenance_type_fuel_short)
+    MaintenanceEventType.CHARGE -> stringResource(R.string.maintenance_type_charge)
+    MaintenanceEventType.SERVICE -> stringResource(R.string.maintenance_type_service)
+    MaintenanceEventType.ODOMETER -> stringResource(R.string.maintenance_type_odometer_short)
+    MaintenanceEventType.EXPENSE -> stringResource(R.string.maintenance_type_expense)
+}
+
+@Composable
+private fun formatDueSubtitle(reminder: MaintenanceReminderEvaluator.DueReminder): String {
+    val km = reminder.kmRemaining
+    val days = reminder.daysRemaining
+    return when {
+        km != null && km <= 0 -> stringResource(R.string.maintenance_due_overdue)
+        days != null && days <= 0 -> stringResource(R.string.maintenance_due_overdue)
+        km != null -> stringResource(R.string.maintenance_due_in_km, km)
+        days != null -> stringResource(R.string.maintenance_due_in_days, days)
+        else -> stringResource(R.string.maintenance_due_badge)
     }
 }
 

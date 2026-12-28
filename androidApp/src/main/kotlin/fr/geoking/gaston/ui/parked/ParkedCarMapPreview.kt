@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.google.android.gms.maps.CameraUpdateFactory
@@ -51,6 +52,7 @@ fun ParkedCarMapPreview(
     userLatitude: Double? = null,
     userLongitude: Double? = null,
     modifier: Modifier = Modifier,
+    mapHeight: Dp = 220.dp,
     onMapInteractionChanged: (interacting: Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -94,8 +96,8 @@ fun ParkedCarMapPreview(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(220.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .height(mapHeight)
+            .clip(RoundedCornerShape(16.dp))
             .pointerInteropFilter { event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> onMapInteractionChanged(true)
