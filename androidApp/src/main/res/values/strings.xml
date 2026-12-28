@@ -462,6 +462,7 @@
     <string name="provider_routex">Routex</string>
     <string name="provider_etalab">data.gouv.fr (Fuel instant)</string>
     <string name="provider_gasapi">gas-api.ovh</string>
+    <string name="provider_cloudflare_fuel_fr">Cloudflare fuel-fr (R2 tiles)</string>
     <string name="provider_datagouv">data.gouv.fr (Fuel daily)</string>
     <string name="provider_uk_cma">UK Fuel Finder (CMA)</string>
     <string name="provider_italy_mimit">MIMIT (Italy official)</string>

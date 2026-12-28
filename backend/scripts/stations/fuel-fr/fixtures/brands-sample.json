@@ -1,0 +1,31 @@
+{
+  "version": "v1",
+  "generatedAt": "2026-12-28T12:00:00.000Z",
+  "stationCount": 5,
+  "brandedCount": 3,
+  "brandCoveragePct": 60,
+  "sourceCounts": {
+    "gas_api": 3,
+    "osm": 0,
+    "address_heuristic": 0,
+    "previous": 0,
+    "none": 2
+  },
+  "stations": {
+    "57280001": {
+      "brand": "Auchan",
+      "name": "Auchan Semécourt",
+      "brandSource": "gas_api"
+    },
+    "57525001": {
+      "brand": "Super U",
+      "name": "Super U Talange Triangle",
+      "brandSource": "gas_api"
+    },
+    "25115001": {
+      "brand": "Total",
+      "name": "Total Access Pouilley",
+      "brandSource": "gas_api"
+    }
+  }
+}

@@ -193,6 +193,7 @@ private fun poiProviderLabelRes(type: PoiProviderType): Int = when (type) {
     PoiProviderType.Routex -> R.string.provider_routex
     PoiProviderType.Etalab -> R.string.provider_etalab
     PoiProviderType.GasApi -> R.string.provider_gasapi
+    PoiProviderType.CloudflareFuelFr -> R.string.provider_cloudflare_fuel_fr
     PoiProviderType.DataGouvPrixQuotidien -> R.string.provider_datagouv
     PoiProviderType.UkCma -> R.string.provider_uk_cma
     PoiProviderType.ItalyMimit -> R.string.provider_italy_mimit
@@ -3325,6 +3326,9 @@ private fun FeatureFlagCountryChips(
 
 private fun featureFlagLabel(key: FeatureFlag.Key): String {
     key.countryCode?.let { return it }
+    if (key == FeatureFlag.Key.CLOUDFLARE_FUEL_FR_API) {
+        return "Cloudflare Fuel FR API (R2 tiles)"
+    }
     return key.name
         .lowercase()
         .split('_')

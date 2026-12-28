@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pdv_liste>
+<pdv id="57280001" latitude="4919900" longitude="615000" cp="57280" pop="R">
+    <adresse>VOIE ROMAINE</adresse>
+    <ville>SEMéCOURT</ville>
+    <horaires automate-24-24="">
+      <jour id="1" nom="Lundi" ferme="">
+        <horaire ouverture="08.00" fermeture="14.00"/>
+      </jour>
+      <jour id="2" nom="Mardi" ferme="">
+        <horaire ouverture="08.00" fermeture="14.00"/>
+      </jour>
+      <jour id="3" nom="Mercredi" ferme="">
+        <horaire ouverture="08.00" fermeture="14.00"/>
+      </jour>
+      <jour id="4" nom="Jeudi" ferme="">
+        <horaire ouverture="08.00" fermeture="14.00"/>
+      </jour>
+      <jour id="5" nom="Vendredi" ferme="">
+        <horaire ouverture="08.00" fermeture="14.00"/>
+      </jour>
+      <jour id="6" nom="Samedi" ferme="">
+        <horaire ouverture="08.00" fermeture="14.00"/>
+      </jour>
+      <jour id="7" nom="Dimanche" ferme=""/>
+    </horaires>
+    <services>
+      <service>Vente de gaz domestique (Butane, Propane)</service>
+      <service>Vente de pétrole lampant</service>
+      <service>Lavage automatique</service>
+      <service>Lavage manuel</service>
+      <service>Piste poids lourds</service>
+    </services>
+    <prix nom="Gazole" id="1" maj="2026-12-28 10:45:56" valeur="1.931"/>
+    <prix nom="E85" id="3" maj="2026-12-24 11:17:42" valeur="0.804"/>
+    <prix nom="GPLc" id="4" maj="2026-08-12 11:45:07" valeur="0.949"/>
+    <prix nom="E10" id="5" maj="2026-12-28 10:45:56" valeur="1.864"/>
+    <prix nom="SP98" id="6" maj="2026-12-18 10:51:10" valeur="1.969"/>
+  </pdv>
+<pdv id="57525001" latitude="4924121.1869693" longitude="617203.29781475" cp="57525" pop="R">
+    <adresse>Zone commerciale du Triangle</adresse>
+    <ville>Talange</ville>
+    <services>
+      <service>DAB (Distributeur automatique de billets)</service>
+      <service>Laverie</service>
+      <service>Relais colis</service>
+      <service>Restauration à emporter</service>
+      <service>Restauration sur place</service>
+      <service>Station de gonflage</service>
+      <service>Toilettes publiques</service>
+      <service>Vente de gaz domestique (Butane, Propane)</service>
+    </services>
+    <prix nom="Gazole" id="1" maj="2026-12-15 05:56:47" valeur="1.909"/>
+    <prix nom="E10" id="5" maj="2026-12-15 05:56:47" valeur="1.869"/>
+    <prix nom="SP98" id="6" maj="2026-12-15 05:56:47" valeur="1.969"/>
+  </pdv>
+<pdv id="25115001" latitude="4725741.3021458" longitude="592408.72885659" cp="25115" pop="R">
+    <adresse>Z.A. les Salines</adresse>
+    <ville>Pouilley-les-Vignes</ville>
+    <horaires automate-24-24="1">
+      <jour id="1" nom="Lundi" ferme=""/>
+      <jour id="2" nom="Mardi" ferme=""/>
+      <jour id="3" nom="Mercredi" ferme=""/>
+      <jour id="4" nom="Jeudi" ferme=""/>
+      <jour id="5" nom="Vendredi" ferme=""/>
+      <jour id="6" nom="Samedi" ferme=""/>
+      <jour id="7" nom="Dimanche" ferme=""/>
+    </horaires>
+    <services>
+      <service>Laverie</service>
+      <service>DAB (Distributeur automatique de billets)</service>
+      <service>Vente de gaz domestique (Butane, Propane)</service>
+      <service>Location de véhicule</service>
+      <service>Relais colis</service>
+      <service>Toilettes publiques</service>
+      <service>Vente d'additifs carburants</service>
+      <service>Automate CB 24/24</service>
+      <service>Bornes électriques</service>
+      <service>Lavage automatique</service>
+      <service>Lavage manuel</service>
+      <service>Piste poids lourds</service>
+      <service>Station de gonflage</service>
+    </services>
+    <prix nom="Gazole" id="1" maj="2026-12-26 07:45:06" valeur="1.919"/>
+    <prix nom="E85" id="3" maj="2026-11-04 09:48:36" valeur="0.899"/>
+    <prix nom="GPLc" id="4" maj="2026-09-08 11:55:35" valeur="1.099"/>
+    <prix nom="E10" id="5" maj="2026-12-26 07:45:06" valeur="1.959"/>
+    <prix nom="SP98" id="6" maj="2026-12-26 07:45:07" valeur="2.039"/>
+  </pdv>
+<pdv id="6110002" latitude="4357200" longitude="701600" cp="06110" pop="R">
+    <adresse>Boulevard Carnot</adresse>
+    <ville>Le Cannet</ville>
+    <horaires automate-24-24="">
+      <jour id="1" nom="Lundi" ferme=""/>
+      <jour id="2" nom="Mardi" ferme=""/>
+      <jour id="3" nom="Mercredi" ferme=""/>
+      <jour id="4" nom="Jeudi" ferme=""/>
+      <jour id="5" nom="Vendredi" ferme=""/>
+      <jour id="6" nom="Samedi" ferme=""/>
+      <jour id="7" nom="Dimanche" ferme=""/>
+    </horaires>
+    <services>
+      <service>Toilettes publiques</service>
+      <service>Boutique alimentaire</service>
+      <service>Boutique non alimentaire</service>
+      <service>Vente de gaz domestique (Butane, Propane)</service>
+      <service>Carburant additivé</service>
+      <service>Lavage automatique</service>
+      <service>Restauration à emporter</service>
+      <service>Station de gonflage</service>
+    </services>
+    <prix nom="Gazole" id="1" maj="2026-12-23 10:11:00" valeur="1.929"/>
+    <prix nom="E10" id="5" maj="2026-12-23 10:11:00" valeur="1.909"/>
+    <prix nom="SP98" id="6" maj="2026-12-23 10:11:00" valeur="1.999"/>
+  </pdv>
+<pdv id="56580001" latitude="4806100" longitude="-269000" cp="56580" pop="R">
+    <adresse>16 rue chateaubriand</adresse>
+    <ville>Bréhan</ville>
+    <horaires automate-24-24="1">
+      <jour id="1" nom="Lundi" ferme=""/>
+      <jour id="2" nom="Mardi" ferme=""/>
+      <jour id="3" nom="Mercredi" ferme=""/>
+      <jour id="4" nom="Jeudi" ferme=""/>
+      <jour id="5" nom="Vendredi" ferme=""/>
+      <jour id="6" nom="Samedi" ferme=""/>
+      <jour id="7" nom="Dimanche" ferme=""/>
+    </horaires>
+    <services>
+      <service>Piste poids lourds</service>
+      <service>DAB (Distributeur automatique de billets)</service>
+      <service>Automate CB 24/24</service>
+      <service>Aire de camping-cars</service>
+      <service>Lavage automatique</service>
+      <service>Lavage manuel</service>
+      <service>Relais colis</service>
+      <service>Station de gonflage</service>
+      <service>Vente de gaz domestique (Butane, Propane)</service>
+    </services>
+    <prix nom="Gazole" id="1" maj="2026-12-22 05:49:14" valeur="1.869"/>
+    <prix nom="SP95" id="2" maj="2026-12-22 05:49:14" valeur="1.919"/>
+    <prix nom="SP98" id="6" maj="2026-12-22 05:49:14" valeur="1.959"/>
+  </pdv>
+</pdv_liste>

@@ -89,6 +89,7 @@ curl -s -H "$AUTH" -H "Content-Type: application/json" \
 | `GET /v1/radar-roads?lat&lon&radius_km&provider&limit` | Bearer `APP_API_KEY` | Radars + upstream road approaches (OSM/Overture) |
 | `GET /v1/public/radar-map?...` | Access JWT or `WEB_MAP_API_KEY` | Read-only map payload (never `APP_API_KEY`; never open) |
 | `GET /v1/tiles/manifest` + `/v1/tiles/{cell}` | `APP_API_KEY` or Access JWT / `WEB_MAP_API_KEY` | R2 radar tiles (0 D1) |
+| `GET /v1/stations/fuel-fr/manifest` + `/v1/stations/fuel-fr/{cell}` | `APP_API_KEY` or Access JWT / `WEB_MAP_API_KEY` | R2 French fuel tiles (brand-enriched; 0 D1) |
 | `GET /v1/fuel/history?country&fuel&from` | Bearer | National daily averages |
 | `GET /v1/fuel/forecast?country&fuel` | Bearer | History + trend + market score |
 | `POST /v1/toll/estimate` | Bearer | OpenTollData entry→exit estimate (R2) |
@@ -101,9 +102,14 @@ npm run ingest:belgium-nap
 npm run ingest:dotnl             # ~75k stations — 1/day on Free
 npm run ingest:lu
 npm run ingest:open-toll-data    # OpenTollData → R2 toll/open_toll_data.json (no D1)
+npm run tiles:fuel-fr            # fixture dry-run of French fuel geohash tiles
+npm run tiles:fuel-fr:brands     # fixture brand catalog
 # Remote:
 npm run ingest -- --source=fuel-history --remote
 npm run ingest -- --source=open-toll-data --remote
+# Publish live fuel-fr tiles (uses CLOUDFLARE_RADAR_API_TOKEN + ACCOUNT_ID):
+# node scripts/stations/fuel-fr/runBrandCatalog.mjs --upload
+# node scripts/stations/fuel-fr/runFuelTiles.mjs --upload
 ```
 
 | Source | Table | Notes |

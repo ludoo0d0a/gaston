@@ -1,0 +1,99 @@
+# Publish French fuel station geohash tiles to R2 (gaston-dumps).
+# Prices: every 30 min. Brand catalog: weekly + manual.
+# Secrets: reuse CLOUDFLARE_RADAR_API_TOKEN + CLOUDFLARE_ACCOUNT_ID (no new secrets).
+
+name: Fuel FR tiles (R2)
+
+on:
+  schedule:
+    # Price tiles ~ every 30 minutes
+    - cron: "5,35 * * * *"
+    # Brand catalog Sunday 03:20 UTC
+    - cron: "20 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "prices | brands | both | fixture"
+        required: true
+        default: "prices"
+        type: choice
+        options:
+          - prices
+          - brands
+          - both
+          - fixture
+      upload:
+        description: "Upload to R2"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  fuel-fr:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Unit tests (fuel-fr)
+        run: |
+          node --test scripts/stations/fuel-fr/*.test.mjs src/fuelFrTiles.test.ts
+      - name: Resolve mode
+        id: mode
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            # GitHub does not expose which cron fired; run brands on Sundays in brand window.
+            DOW=$(date -u +%u)
+            HOUR=$(date -u +%H)
+            MIN=$(date -u +%M)
+            if [ "$DOW" = "7" ] && [ "$HOUR" = "03" ] && [ "$MIN" -ge 15 ] && [ "$MIN" -lt 30 ]; then
+              echo "mode=brands" >> "$GITHUB_OUTPUT"
+            else
+              echo "mode=prices" >> "$GITHUB_OUTPUT"
+            fi
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=${{ github.event.inputs.mode || 'prices' }}" >> "$GITHUB_OUTPUT"
+            echo "upload=${{ github.event.inputs.upload || 'true' }}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish brand catalog
+        if: steps.mode.outputs.mode == 'brands' || steps.mode.outputs.mode == 'both'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          EXTRA=""
+          if [ "${{ steps.mode.outputs.upload }}" = "true" ]; then
+            EXTRA="--upload"
+          fi
+          node scripts/stations/fuel-fr/runBrandCatalog.mjs $EXTRA
+      - name: Publish price tiles
+        if: steps.mode.outputs.mode == 'prices' || steps.mode.outputs.mode == 'both' || steps.mode.outputs.mode == 'fixture'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          MODE="${{ steps.mode.outputs.mode }}"
+          EXTRA="--dry-run"
+          if [ "${{ steps.mode.outputs.upload }}" = "true" ] && [ "$MODE" != "fixture" ]; then
+            EXTRA="--upload"
+          fi
+          if [ "$MODE" = "fixture" ]; then
+            node scripts/stations/fuel-fr/runFuelTiles.mjs --fixture --dry-run
+          else
+            node scripts/stations/fuel-fr/runFuelTiles.mjs $EXTRA
+          fi

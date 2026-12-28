@@ -55,6 +55,11 @@ object FeatureFlag {
         NETWORK(false, Group.Feature),
         /** Radar danger-zone debug control screen (phone; AA optional). */
         RADAR_DEBUG(false, Group.Feature),
+        /**
+         * French fuel via Cloudflare R2 tiles (`stations/fuel-fr/v1/`) instead of
+         * Etalab + gas-api.ovh + local Overpass brand enrich. Default OFF.
+         */
+        CLOUDFLARE_FUEL_FR_API(false, Group.Feature),
 
         PHONE_MAP_GOOGLE(false, Group.PhoneMap),
         PHONE_MAP_MAPLIBRE(true, Group.PhoneMap),
@@ -201,6 +206,7 @@ object FeatureFlag {
     val PRICE_ESTIMATION: Boolean get() = resolved(Key.PRICE_ESTIMATION)
     val NETWORK: Boolean get() = resolved(Key.NETWORK)
     val RADAR_DEBUG: Boolean get() = resolved(Key.RADAR_DEBUG)
+    val CLOUDFLARE_FUEL_FR_API: Boolean get() = resolved(Key.CLOUDFLARE_FUEL_FR_API)
 
     val PHONE_MAP_GOOGLE: Boolean get() = resolved(Key.PHONE_MAP_GOOGLE)
     val PHONE_MAP_MAPLIBRE: Boolean get() = resolved(Key.PHONE_MAP_MAPLIBRE)

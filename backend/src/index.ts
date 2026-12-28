@@ -36,6 +36,11 @@ import {
   putR2TileJson,
 } from "./r2Tiles";
 import { assembleFromTiles } from "./radarTileServe";
+import {
+  cachedFuelFrResponse,
+  getFuelFrCellTile,
+  getFuelFrManifest,
+} from "./fuelFrTiles";
 import { estimateTollFromEnv } from "./toll";
 import { searchZones } from "./zones";
 
@@ -251,6 +256,87 @@ async function handleFetch(
           etag,
           "x-gaston-dataset-version": manifest.version,
         },
+      }),
+    );
+  }
+
+  // French fuel R2 tiles (modular; sibling of IRVE stations/irve-fr/v1/).
+  if (
+    request.method === "GET" &&
+    url.pathname === "/v1/stations/fuel-fr/manifest"
+  ) {
+    const tileAuth = await requireAppOrWebDataAccess(request, env);
+    if (tileAuth) return withCors(tileAuth);
+    const cacheUrl = new URL(request.url);
+    cacheUrl.search = "";
+    return withCors(
+      await cachedFuelFrResponse(request, cacheUrl.toString(), async () => {
+        const manifest = await getFuelFrManifest(env);
+        if (!manifest) {
+          return jsonError(
+            404,
+            "no_manifest",
+            "Fuel-fr tiles manifest not published yet",
+          );
+        }
+        const etag = `W/"fuel-fr-manifest:${manifest.version}"`;
+        if (etagMatches(request.headers.get("if-none-match"), etag)) {
+          return notModifiedResponse(etag, manifest.version);
+        }
+        return new Response(JSON.stringify(manifest), {
+          status: 200,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "public, max-age=60, stale-while-revalidate=600",
+            etag,
+            "x-gaston-dataset-version": manifest.version,
+            "x-gaston-cache": "r2-fuel-fr-manifest",
+          },
+        });
+      }),
+    );
+  }
+
+  if (
+    request.method === "GET" &&
+    url.pathname.startsWith("/v1/stations/fuel-fr/")
+  ) {
+    const tileAuth = await requireAppOrWebDataAccess(request, env);
+    if (tileAuth) return withCors(tileAuth);
+    const cell = decodeURIComponent(
+      url.pathname.slice("/v1/stations/fuel-fr/".length),
+    );
+    if (!cell || cell.includes("/") || cell === "manifest") {
+      return withCors(
+        jsonError(400, "bad_cell", "Expected /v1/stations/fuel-fr/{geohash}"),
+      );
+    }
+    const cacheUrl = new URL(request.url);
+    cacheUrl.search = "";
+    return withCors(
+      await cachedFuelFrResponse(request, cacheUrl.toString(), async () => {
+        const manifest = await getFuelFrManifest(env);
+        if (!manifest?.version) {
+          return jsonError(404, "no_manifest", "No fuel-fr tile manifest");
+        }
+        const etag = `W/"fuel-fr:${manifest.version}:${cell}"`;
+        if (etagMatches(request.headers.get("if-none-match"), etag)) {
+          return notModifiedResponse(etag, manifest.version);
+        }
+        const tile = await getFuelFrCellTile(env, cell);
+        if (!tile) {
+          return jsonError(404, "no_tile", `No fuel-fr tile for cell ${cell}`);
+        }
+        return new Response(JSON.stringify(tile), {
+          status: 200,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "public, max-age=60, stale-while-revalidate=600",
+            etag,
+            "x-gaston-dataset-version": manifest.version,
+            "x-gaston-cache": "r2-fuel-fr-cell",
+          },
+        });
       }),
     );
   }
