@@ -277,6 +277,36 @@ class LufopOpenSpeedCamTest {
     }
 
     @Test
+    fun throttle_withoutCache_returnsEmptyWithoutThrowing() = runBlocking {
+        var calls = 0
+        val mockEngine = MockEngine {
+            calls++
+            respond(
+                content = "[]",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        val client = LufopOpenSpeedCamClient(
+            HttpClient(mockEngine),
+            apiKey = "test-key",
+            minNetworkIntervalMs = 8_000L,
+        )
+        // Empty payload is not cached; lastNetworkCallMs is still set.
+        assertTrue(client.getRecordsNear(48.8566, 2.3522, radiusKm = 15.0).isEmpty())
+        // Second call inside the interval must degrade silently (no NetworkException / no map pause).
+        assertTrue(client.getRecordsNear(48.8566, 2.3522, radiusKm = 15.0).isEmpty())
+        assertEquals(1, calls)
+
+        val provider = LufopOpenSpeedCamProvider(client, defaultRadiusKm = 500.0)
+        val result = provider.searchResult(
+            PoiSearchRequest(48.8566, 2.3522, categories = setOf(PoiCategory.Radar))
+        )
+        assertTrue(result.pois.isEmpty())
+        assertTrue(result.errors.isEmpty(), "throttle must not surface as a provider error: ${result.errors}")
+    }
+
+    @Test
     fun testProviderSearch() = runBlocking {
         val mockEngine = MockEngine {
             respond(

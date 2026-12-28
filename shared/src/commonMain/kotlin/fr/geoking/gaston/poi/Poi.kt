@@ -535,6 +535,23 @@ data class PoiProviderError(
 )
 
 /**
+ * Soft provider failures (rate limits / client-side throttle) must not pause the map
+ * or hide POIs from other sources. Hard failures still surface when nothing else loaded.
+ */
+fun PoiProviderError.isNonBlockingMapError(): Boolean {
+    if (httpCode == 429) return true
+    val lower = message.lowercase()
+    return "throttle" in lower ||
+        "rate limit" in lower ||
+        "too many requests" in lower ||
+        ("wait" in lower && "between network" in lower)
+}
+
+/** Errors that should be able to pause the map when no POIs are available. */
+fun List<PoiProviderError>.blockingMapErrors(): List<PoiProviderError> =
+    filterNot { it.isNonBlockingMapError() }
+
+/**
  * Maps API fuel names (data.gouv / prix instantané / gas-api.ovh) to filter ids used in map settings.
  * Aligned with [prix-carburants.gouv.fr](https://www.prix-carburants.gouv.fr/) fuel list.
  */
