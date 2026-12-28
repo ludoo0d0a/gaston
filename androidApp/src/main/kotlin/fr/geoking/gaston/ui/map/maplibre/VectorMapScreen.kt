@@ -85,6 +85,7 @@ import fr.geoking.gaston.ui.map.PoiDetailsFullscreenDialog
 import fr.geoking.gaston.ui.map.AddPoiSheet
 import fr.geoking.gaston.ui.components.MapControlsOverlay
 import fr.geoking.gaston.ui.components.MapOverlayWidgets
+import fr.geoking.gaston.ui.map.LastMapCameraStore
 import fr.geoking.gaston.ui.map.MapCameraSample
 import fr.geoking.gaston.ui.map.MapErrorBanner
 import fr.geoking.gaston.ui.map.rememberErrorClipboardCopyHandler
@@ -213,6 +214,16 @@ fun VectorMapScreen(
                     minLng = bounds.longitudeWest,
                     maxLng = bounds.longitudeEast,
                 )
+                val target = map.cameraPosition.target
+                if (target != null) {
+                    LastMapCameraStore.update(
+                        target.latitude,
+                        target.longitude,
+                        zoom,
+                        mapSizePx.width,
+                        mapSizePx.height,
+                    )
+                }
             }
             syncCamera()
             val idleListener = MapLibreMap.OnCameraIdleListener { syncCamera() }
@@ -326,13 +337,16 @@ fun VectorMapScreen(
     }
 
     if (showMapSettings) {
+        val cameraForSettings = currentMapCameraSample()
+        LastMapCameraStore.update(cameraForSettings, mapSizePx.width, mapSizePx.height)
         SettingsScreen(
             settingsManager = settingsManager,
             authManager = authManager,
             errorLog = errorLog,
             onDismiss = { showMapSettings = false },
             initialScreenStack = listOf(initialSettingsPage),
-            onClearErrorLog = { diagnostics.clearErrors() }
+            onClearErrorLog = { diagnostics.clearErrors() },
+            mapCamera = cameraForSettings,
         )
         return
     }

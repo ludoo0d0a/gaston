@@ -111,6 +111,13 @@ fun resolveCategoriesToFetch(settings: AppSettings, extraCategories: Set<PoiCate
 
     // Energy / selected amenities follow the selector (fuel / electric / hybrid / other).
     categories += settings.effectiveAllowedCategories()
+
+    // Other / radar / weather / parking are exclusive: never widen with caller extras
+    // (PhoneDashboardViewModel historically passed Gas+Irve on every searchFlow).
+    if (settings.isOtherModeActive()) {
+        return categories
+    }
+
     categories += extraCategories
     return categories
 }

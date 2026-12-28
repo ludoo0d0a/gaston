@@ -166,14 +166,21 @@ fun SurfaceCustomMapScreen(
         }
     }
 
+    LaunchedEffect(mapLat, mapLon, zoom, surfaceWidth, surfaceHeight) {
+        LastMapCameraStore.update(mapLat, mapLon, zoom.toFloat(), surfaceWidth, surfaceHeight)
+    }
+
     if (showMapSettings) {
+        val cameraForSettings = MapCameraSample(mapLat, mapLon, zoom.toFloat())
+        LastMapCameraStore.update(cameraForSettings, surfaceWidth, surfaceHeight)
         SettingsScreen(
             settingsManager = settingsManager,
             authManager = authManager,
             errorLog = errorLog,
             onDismiss = { showMapSettings = false },
             initialScreenStack = listOf(initialSettingsPage),
-            onClearErrorLog = { diagnostics.clearErrors() }
+            onClearErrorLog = { diagnostics.clearErrors() },
+            mapCamera = cameraForSettings,
         )
         return
     }
@@ -537,14 +544,21 @@ fun SurfaceMapsforgeMapScreen(
         }
     }
 
+    LaunchedEffect(mapLat, mapLon, zoom, surfaceWidth, surfaceHeight) {
+        LastMapCameraStore.update(mapLat, mapLon, zoom.toFloat(), surfaceWidth, surfaceHeight)
+    }
+
     if (showMapSettings) {
+        val cameraForSettings = MapCameraSample(mapLat, mapLon, zoom.toFloat())
+        LastMapCameraStore.update(cameraForSettings, surfaceWidth, surfaceHeight)
         SettingsScreen(
             settingsManager = settingsManager,
             authManager = authManager,
             errorLog = errorLog,
             onDismiss = { showMapSettings = false },
             initialScreenStack = listOf(initialSettingsPage),
-            onClearErrorLog = { diagnostics.clearErrors() }
+            onClearErrorLog = { diagnostics.clearErrors() },
+            mapCamera = cameraForSettings,
         )
         return
     }

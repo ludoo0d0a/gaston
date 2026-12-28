@@ -39,14 +39,56 @@ import fr.geoking.gaston.radar.RadarDebugSnapshot
 import fr.geoking.gaston.radar.RadarDebugSnapshotBuilder
 import fr.geoking.gaston.road.RadarTileDataStatus
 import fr.geoking.gaston.road.RadarTileRepository
+import fr.geoking.gaston.ui.map.LastMapCameraStore
+import fr.geoking.gaston.ui.map.MapCameraSample
 import kotlinx.coroutines.delay
 import org.koin.compose.koinInject
 import kotlin.math.roundToInt
+
+/** Query origin for the radar debug list (map camera preferred over GPS). */
+internal data class RadarDebugQueryOrigin(
+    val lat: Double,
+    val lon: Double,
+    val zoom: Float?,
+    val radiusKm: Double,
+    /** "map" when using last/passed map camera; "gps" when falling back to device location. */
+    val source: String,
+)
+
+internal fun resolveRadarDebugQuery(
+    mapCamera: MapCameraSample?,
+    gpsLat: Double?,
+    gpsLon: Double?,
+    gpsFallbackRadiusKm: Double = 25.0,
+): RadarDebugQueryOrigin? {
+    val camera = mapCamera ?: LastMapCameraStore.latest
+    if (camera != null) {
+        return RadarDebugQueryOrigin(
+            lat = camera.centerLat,
+            lon = camera.centerLon,
+            zoom = camera.zoom,
+            radiusKm = LastMapCameraStore.radiusKm(camera),
+            source = "map",
+        )
+    }
+    if (gpsLat != null && gpsLon != null) {
+        return RadarDebugQueryOrigin(
+            lat = gpsLat,
+            lon = gpsLon,
+            zoom = null,
+            radiusKm = gpsFallbackRadiusKm,
+            source = "gps",
+        )
+    }
+    return null
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RadarDebugScreen(
     onBack: () -> Unit,
+    /** Explicit map camera from the screen that opened settings (overrides [LastMapCameraStore]). */
+    mapCamera: MapCameraSample? = null,
     settingsManager: SettingsManager = koinInject(),
     dangerZoneRepository: DangerZoneRepository = koinInject(),
     tileRepository: RadarTileRepository = koinInject(),
@@ -55,32 +97,54 @@ fun RadarDebugScreen(
     val settings by settingsManager.settings.collectAsState()
     val tileStatus by tileRepository.status.collectAsState()
     var snapshot by remember { mutableStateOf<RadarDebugSnapshot?>(null) }
-    var locationLabel by remember { mutableStateOf("—") }
+    var queryLabel by remember { mutableStateOf("—") }
+    var gpsLabel by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(mapCamera) {
         while (true) {
             val loc = LocationHelper.getCurrentLocation(context)
-            if (loc != null) {
-                locationLabel = "%.5f, %.5f @ %.0f km/h".format(
+            val gpsLat = loc?.latitude
+            val gpsLon = loc?.longitude
+            val speed = if (loc != null && loc.hasSpeed()) loc.speed * 3.6 else 0.0
+            val bearing = if (loc != null && loc.hasBearing()) loc.bearing.toDouble() else null
+
+            gpsLabel = if (loc != null) {
+                "%.5f, %.5f @ %.0f km/h".format(
                     loc.latitude,
                     loc.longitude,
-                    if (loc.hasSpeed()) loc.speed * 3.6 else 0.0,
+                    speed,
                 )
-                val speed = if (loc.hasSpeed()) loc.speed * 3.6 else 0.0
-                val bearing = if (loc.hasBearing()) loc.bearing.toDouble() else null
+            } else {
+                null
+            }
+
+            val query = resolveRadarDebugQuery(
+                mapCamera = mapCamera,
+                gpsLat = gpsLat,
+                gpsLon = gpsLon,
+            )
+
+            if (query != null) {
+                queryLabel = buildString {
+                    append("%.5f, %.5f".format(query.lat, query.lon))
+                    query.zoom?.let { append(" · zoom %.1f".format(it)) }
+                    append(" · rayon %.0f km".format(query.radiusKm))
+                    append(" · source ${query.source}")
+                }
                 val zones = runCatching {
-                    dangerZoneRepository.zonesNear(loc.latitude, loc.longitude, radiusKm = 25.0)
+                    dangerZoneRepository.zonesNear(query.lat, query.lon, radiusKm = query.radiusKm)
                 }.getOrDefault(emptyList())
                 snapshot = RadarDebugSnapshotBuilder.build(
-                    vehLat = loc.latitude,
-                    vehLon = loc.longitude,
-                    vehSpeedKmH = speed,
-                    vehBearing = bearing,
+                    vehLat = query.lat,
+                    vehLon = query.lon,
+                    vehSpeedKmH = if (query.source == "gps") speed else 0.0,
+                    vehBearing = if (query.source == "gps") bearing else null,
                     zones = zones,
                     dataStatus = tileStatus,
                     radarWarningEnabled = settings.radarWarningEnabled,
                 )
             } else {
+                queryLabel = "—"
                 snapshot = RadarDebugSnapshotBuilder.build(
                     vehLat = 0.0,
                     vehLon = 0.0,
@@ -121,8 +185,16 @@ fun RadarDebugScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                SectionTitle("Position")
-                Text(locationLabel, style = MaterialTheme.typography.bodyMedium)
+                SectionTitle(stringResource(R.string.dev_radar_debug_query))
+                Text(queryLabel, style = MaterialTheme.typography.bodyMedium)
+                gpsLabel?.let { gps ->
+                    Text(
+                        stringResource(R.string.dev_radar_debug_gps_label, gps),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
             }
             item {
                 SectionTitle(stringResource(R.string.dev_radar_debug_data_status))

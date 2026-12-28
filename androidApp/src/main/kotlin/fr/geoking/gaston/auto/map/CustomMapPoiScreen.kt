@@ -42,6 +42,7 @@ import fr.geoking.gaston.community.FavoritesRepository
 import fr.geoking.gaston.di.MapDeps
 import fr.geoking.gaston.poi.PoiProvider
 import fr.geoking.gaston.poi.LoadedPoiRegion
+import fr.geoking.gaston.poi.getProviderIfStationsWanted
 import fr.geoking.gaston.poi.mergeLoadedRegion
 import fr.geoking.gaston.api.belib.BorneAvailabilityProviderFactory
 import fr.geoking.gaston.api.belib.StationAvailabilitySummary
@@ -614,7 +615,7 @@ class CustomMapPoiScreen(
                     invalidate()
 
                     // Availability for itinerary stations
-                    val provider = availabilityProviderFactory.getProvider(lat, lon)
+                    val provider = availabilityProviderFactory.getProviderIfStationsWanted(settings, lat, lon)
                     if (provider != null) {
                         val availabilities = try {
                             provider.getAvailability(lat, lon, 10)
@@ -654,7 +655,7 @@ class CustomMapPoiScreen(
                             refitCameraForVisibleAreaIfNeeded()
                             invalidate()
 
-                            val provider = availabilityProviderFactory.getProvider(lat, lon)
+                            val provider = availabilityProviderFactory.getProviderIfStationsWanted(settings, lat, lon)
                             if (provider != null) {
                                 val availabilityRadiusKm = currentSearchRadiusKm().toInt().coerceIn(10, 20)
                                 val availabilities = try {

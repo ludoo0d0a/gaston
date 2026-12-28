@@ -872,7 +872,6 @@ open class SettingsManager(
         if (enabled) {
             providers += PoiProviderType.LufopOpenSpeedCam
             providers += PoiProviderType.LuxembourgRadars
-            providers += PoiProviderType.Overpass
         } else if ("speed_camera" !in types) {
             // Drop dedicated radar feeds when radar detection is off.
             providers -= PoiProviderType.LufopOpenSpeedCam
@@ -958,11 +957,12 @@ open class SettingsManager(
         if (amenityType == "weather" && !FeatureFlag.METEO) return
         if (amenityType == "parking" && !FeatureFlag.PARKING) return
         val current = _settings.value
+        // Radar uses Lufop / Luxembourg (+ R2 tiles) only — do not select Overpass for
+        // speed_camera or highway=speed_camera quota storms fire on every map open.
         val providers = when (amenityType) {
             "speed_camera" -> setOf(
                 PoiProviderType.LufopOpenSpeedCam,
                 PoiProviderType.LuxembourgRadars,
-                PoiProviderType.Overpass,
             )
             "weather" -> setOf(PoiProviderType.OpenMeteoWeather)
             else -> setOf(PoiProviderType.Overpass)
@@ -1026,7 +1026,6 @@ open class SettingsManager(
             types += "speed_camera"
             providers += PoiProviderType.LufopOpenSpeedCam
             providers += PoiProviderType.LuxembourgRadars
-            providers += PoiProviderType.Overpass
         }
         if (traffic) {
             val trafficProviders = current.selectedPoiProviders
@@ -1236,12 +1235,12 @@ open class SettingsManager(
                 if ("speed_camera" in gatedTypes) {
                     add(PoiProviderType.LufopOpenSpeedCam)
                     add(PoiProviderType.LuxembourgRadars)
-                    add(PoiProviderType.Overpass)
                 }
                 if ("weather" in gatedTypes) {
                     add(PoiProviderType.OpenMeteoWeather)
                 }
-                val osmAmenities = gatedTypes - "weather"
+                // OSM amenities only — exclude speed_camera / weather (dedicated feeds).
+                val osmAmenities = gatedTypes - "weather" - "speed_camera"
                 if (osmAmenities.isNotEmpty()) {
                     add(PoiProviderType.Overpass)
                 }

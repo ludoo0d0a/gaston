@@ -55,20 +55,22 @@ class BulkFileAndOtherModeSettingsTest {
         manager.setOverpassAmenityTypes(setOf("speed_camera"))
         val after = manager.settings.value
         assertTrue(PoiProviderType.LufopOpenSpeedCam in after.selectedPoiProviders)
-        assertTrue(PoiProviderType.Overpass in after.selectedPoiProviders)
+        assertTrue(PoiProviderType.LuxembourgRadars in after.selectedPoiProviders)
+        assertFalse(PoiProviderType.Overpass in after.selectedPoiProviders)
         assertEquals(setOf("speed_camera"), after.selectedOverpassAmenityTypes)
     }
 
     @Test
-    fun setOtherMode_speedCameraEnablesLufopAndOverpass() {
+    fun setOtherMode_speedCameraEnablesLufopWithoutOverpass() {
         val manager = SettingsManager(RuntimeEnvironment.getApplication(), firestoreSync = null)
         manager.setOtherMode("speed_camera")
         val after = manager.settings.value
         assertTrue(after.isOtherModeActive())
         assertEquals(setOf("speed_camera"), after.selectedOverpassAmenityTypes)
         assertTrue(PoiProviderType.LufopOpenSpeedCam in after.selectedPoiProviders)
-        assertTrue(PoiProviderType.Overpass in after.selectedPoiProviders)
         assertTrue(PoiProviderType.LuxembourgRadars in after.selectedPoiProviders)
+        // Radar feeds + R2 tiles only — Overpass would query highway=speed_camera / fuel.
+        assertFalse(PoiProviderType.Overpass in after.selectedPoiProviders)
     }
 
     @Test

@@ -55,8 +55,12 @@ import fr.geoking.gaston.poi.Poi
 import fr.geoking.gaston.poi.PoiMerger
 import fr.geoking.gaston.poi.PoiProvider
 import fr.geoking.gaston.poi.PoiSearchRequest
+import fr.geoking.gaston.poi.PoiProviderError
+import fr.geoking.gaston.poi.blockingMapErrors
+import fr.geoking.gaston.poi.isNonBlockingMapError
 import fr.geoking.gaston.poi.radiusKmFromMapViewport
 import fr.geoking.gaston.poi.calculateBoundsFromMapViewport
+import fr.geoking.gaston.poi.wantsEvAvailabilityFetch
 import fr.geoking.gaston.shared.diagnostics.DiagnosticStore
 import fr.geoking.gaston.shared.location.approxDistanceKm
 import fr.geoking.gaston.shared.network.NetworkException
@@ -158,6 +162,8 @@ fun rememberMapDataState(
     }
     actions.clearError = {
         mapErrorMessage = null
+        // Ignoring the banner must resume camera-driven searches (was leaving isErrorPaused stuck).
+        isErrorPaused = false
     }
     actions.retry = { atCenter ->
         mapErrorMessage = null
@@ -347,22 +353,30 @@ fun rememberMapDataState(
                                 isLoading = false
                             }
 
-                            val availabilityProvider = availabilityProviderFactory?.getProvider(centerLat, centerLng)
-                            if (availabilityProvider != null) {
-                                val availabilityRadiusKm = requiredRadiusKm.coerceAtMost(20).coerceAtLeast(10)
-                                val availabilities = availabilityProvider.getAvailability(centerLat, centerLng, availabilityRadiusKm)
-                                availabilityByPoiId = withContext(Dispatchers.Default) {
-                                    val nearby = merged.filter { poi ->
-                                        approxDistanceKm(centerLat, centerLng, poi.latitude, poi.longitude) <= availabilityRadiusKm * 1.05
+                            // EV availability is station-only — skip in radar / Other amenity modes.
+                            if (settingsManager.settings.value.wantsEvAvailabilityFetch()) {
+                                val availabilityProvider = availabilityProviderFactory?.getProvider(centerLat, centerLng)
+                                if (availabilityProvider != null) {
+                                    val availabilityRadiusKm = requiredRadiusKm.coerceAtMost(20).coerceAtLeast(10)
+                                    val availabilities = availabilityProvider.getAvailability(centerLat, centerLng, availabilityRadiusKm)
+                                    // Filter + match can be heavy in dense cities — keep off Main.
+                                    availabilityByPoiId = withContext(Dispatchers.Default) {
+                                        val nearby = merged.filter { poi ->
+                                            approxDistanceKm(centerLat, centerLng, poi.latitude, poi.longitude) <= availabilityRadiusKm * 1.05
+                                        }
+                                        matchAvailabilityToPois(availabilities, nearby)
                                     }
-                                    matchAvailabilityToPois(availabilities, nearby)
                                 }
+                            } else {
+                                availabilityByPoiId = emptyMap()
                             }
                         }
 
-                        // Only pause when every provider failed and the map still has nothing to show.
-                        if (result.errors.isNotEmpty() && result.pois.isEmpty() && cachedPois.isEmpty()) {
-                            val firstError = result.errors.first()
+                        // Only pause on hard failures when every provider failed and the map is empty.
+                        // Soft rate-limit / throttle errors (e.g. Lufop) must not lock the map.
+                        val blockingErrors = result.errors.blockingMapErrors()
+                        if (blockingErrors.isNotEmpty() && result.pois.isEmpty() && cachedPois.isEmpty()) {
+                            val firstError = blockingErrors.first()
                             val msg = firstError.message
                             val code = firstError.httpCode
 
@@ -370,7 +384,7 @@ fun rememberMapDataState(
                             isErrorPaused = true
                             diagnostics.recordError(code, "Map ($effectiveProvidersLabel): $msg")
                         } else if (result.errors.isNotEmpty()) {
-                            // Keep searching; surface first error without locking the map.
+                            // Keep searching; log soft/partial errors without locking the map.
                             result.errors.firstOrNull()?.let { err ->
                                 diagnostics.recordError(err.httpCode, "Map ($effectiveProvidersLabel): ${err.message}")
                             }
@@ -379,12 +393,13 @@ fun rememberMapDataState(
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     val msg = e.message?.takeIf { it.isNotBlank() } ?: e.toString()
-                    mapErrorMessage = msg
-                    isErrorPaused = true
-                    diagnostics.recordError(
-                        (e as? NetworkException)?.httpCode,
-                        "Map ($effectiveProvidersLabel): $msg"
-                    )
+                    val code = (e as? NetworkException)?.httpCode
+                    diagnostics.recordError(code, "Map ($effectiveProvidersLabel): $msg")
+                    // Same soft policy as flow emissions — throttle must not freeze the map.
+                    if (!PoiProviderError("map", msg, code).isNonBlockingMapError()) {
+                        mapErrorMessage = msg
+                        isErrorPaused = true
+                    }
                 } finally {
                     isLoading = false
                     if (searchingSample == sample) searchingSample = null

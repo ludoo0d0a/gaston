@@ -13,6 +13,7 @@ import fr.geoking.gaston.effectiveMapEnergyFilterIds
 import fr.geoking.gaston.effectiveProviders
 import fr.geoking.gaston.effectiveProvidersAt
 import fr.geoking.gaston.feature.location.LocationHelper
+import fr.geoking.gaston.isOtherModeActive
 import fr.geoking.gaston.poi.EnergyFilterMode
 import fr.geoking.gaston.poi.MapPoiFilter
 import fr.geoking.gaston.poi.Poi
@@ -157,13 +158,25 @@ class PhoneDashboardViewModel(
                         userLat.value = baseLat
                         userLon.value = baseLon
 
+                        // Other / radar / weather / parking: station cards are hidden — do not
+                        // fire fuel/EV provider searches (settings exclusivity is the source of truth).
+                        val settingsNow = settingsManager.settings.value
+                        if (settingsNow.isOtherModeActive()) {
+                            rawNearbyPois.value = emptyList()
+                            isLoadingPois.value = false
+                            return@collectLatest
+                        }
+
                         try {
                             var firstEmission = true
                             provider.searchFlow(
                                 PoiSearchRequest(
                                     latitude = baseLat,
                                     longitude = baseLon,
-                                    categories = setOf(fr.geoking.gaston.poi.PoiCategory.Gas, fr.geoking.gaston.poi.PoiCategory.Irve),
+                                    // Empty: SelectorPoiProvider resolves categories from settings
+                                    // (fuel / electric / hybrid). Hardcoding Gas+Irve used to leak
+                                    // station Overpass queries into radar Other mode.
+                                    categories = emptySet(),
                                     skipFilters = true
                                 )
                             ).collect { result ->

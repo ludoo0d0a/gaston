@@ -31,6 +31,7 @@ import fr.geoking.gaston.poi.Poi
 import fr.geoking.gaston.poi.PoiMerger
 import fr.geoking.gaston.poi.PoiSearchRequest
 import fr.geoking.gaston.poi.PoiProvider
+import fr.geoking.gaston.poi.getProviderIfStationsWanted
 import fr.geoking.gaston.api.belib.BorneAvailabilityProviderFactory
 import fr.geoking.gaston.api.belib.StationAvailabilitySummary
 import fr.geoking.gaston.api.belib.matchAvailabilityToPois
@@ -188,7 +189,7 @@ class NativeMapPoiScreen(
                     pois = PoiMerger.mergeInto(pois, result.pois)
                         .sortedBy { approxDistanceKm(lat, lon, it.latitude, it.longitude) }
                         .take(200)
-                    val provider = availabilityProviderFactory.getProvider(lat, lon)
+                    val provider = availabilityProviderFactory.getProviderIfStationsWanted(settings, lat, lon)
                     if (provider != null) {
                         val availabilities = try {
                             provider.getAvailability(lat, lon, 10)

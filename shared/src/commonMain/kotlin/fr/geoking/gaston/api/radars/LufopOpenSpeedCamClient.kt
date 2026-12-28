@@ -124,11 +124,10 @@ class LufopOpenSpeedCamClient(
             val throttled = lastNetworkCallMs > 0L &&
                 (now - lastNetworkCallMs) < minNetworkIntervalMs
             if (throttled) {
-                cachedRadars?.let { return it }
-                throw NetworkException(
-                    429,
-                    "Lufop throttle: wait ${minNetworkIntervalMs / 1000}s between network calls",
-                )
+                // Prefer any in-memory blob (even geo-stale — callers filter by radius).
+                // With no cache yet (empty first response, cold start), degrade silently:
+                // never throw — a 429 here used to pause the whole map and hide other POIs.
+                return cachedRadars.orEmpty()
             }
         }
 
