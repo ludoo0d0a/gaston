@@ -315,13 +315,29 @@ fun VectorMapScreen(
         ).contains("LU")
     }
 
+    val currentSearchModeForFilter = rememberSearchMode(settings)
+    // Cheapest FAB is Fuel-only — clear it when leaving Essence so it cannot keep
+    // station pins (or a station-only subset) after switching to Lieux / Zone de danger.
+    LaunchedEffect(currentSearchModeForFilter) {
+        if (currentSearchModeForFilter != SearchMode.Fuel && isCheapestFilterActive) {
+            isCheapestFilterActive = false
+            poiSortOrder = fr.geoking.gaston.ui.map.PoiSortOrder.Distance
+        }
+    }
+
     /**
      * The list of POIs currently displayed on the map and in the bottom sheet.
      * When [isCheapestFilterActive] is true, we filter this list to only include the top 5 cheapest stations
      * (including ties) among those currently in the viewport.
      */
-    val filteredPois = remember(basePois, isCheapestFilterActive, settings, isLuxembourg) {
-        if (isCheapestFilterActive) {
+    val filteredPois = remember(
+        basePois,
+        isCheapestFilterActive,
+        settings,
+        isLuxembourg,
+        currentSearchModeForFilter,
+    ) {
+        if (isCheapestFilterActive && currentSearchModeForFilter == SearchMode.Fuel) {
             val fuelIds = settings.effectiveMapEnergyFilterIds() - "electric"
             fr.geoking.gaston.poi.MapPoiFilter.filterCheapest(basePois, fuelIds, isLuxembourg)
         } else {

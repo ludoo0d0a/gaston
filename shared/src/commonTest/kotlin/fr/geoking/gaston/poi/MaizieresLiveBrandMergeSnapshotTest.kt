@@ -71,7 +71,7 @@ class MaizieresLiveBrandMergeSnapshotTest {
 
     @Test
     fun mergeVersion_bumpedForLiveBrandFix() {
-        assertTrue(PoiMergeVersion.CURRENT >= 3)
+        assertTrue(PoiMergeVersion.CURRENT >= 4)
     }
 
     private fun etalabPois(): List<Poi> = listOf(

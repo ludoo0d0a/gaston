@@ -50,10 +50,14 @@ object MapLibreSharedHelper {
     const val RADAR_ZONE_SOURCE_ID = "radar-danger-zone-source"
     const val RADAR_ZONE_FILL_LAYER_ID = "radar-danger-zone-fill"
     const val RADAR_ZONE_LINE_LAYER_ID = "radar-danger-zone-line"
-    private const val RADAR_ZONE_FILL_COLOR_PROPERTY = "fill-color"
-    private const val RADAR_ZONE_FILL_OPACITY_PROPERTY = "fill-opacity"
-    private const val RADAR_ZONE_STROKE_COLOR_PROPERTY = "stroke-color"
+    // Avoid paint-property names ("fill-color" / "fill-opacity") as GeoJSON keys —
+    // they collide with MapLibre style identifiers and can silently drop corridor fills.
+    private const val RADAR_ZONE_FILL_COLOR_PROPERTY = "corridor-fill"
+    private const val RADAR_ZONE_FILL_OPACITY_PROPERTY = "corridor-opacity"
+    private const val RADAR_ZONE_STROKE_COLOR_PROPERTY = "corridor-stroke"
     private const val RADAR_ZONE_KIND_PROPERTY = "kind"
+    private const val RADAR_CORRIDOR_SYNTHETIC_PROPERTY = "synthetic"
+    private const val CORRIDOR_LOG_TAG = "GastonCorridorMap"
     const val USER_LOCATION_SOURCE_ID = "user-location-source"
     const val USER_LOCATION_LAYER_ID = "user-location-layer"
     const val USER_LOCATION_ICON_ID = "user-location-arrow-icon"
@@ -224,9 +228,20 @@ object MapLibreSharedHelper {
                 style.addSource(GeoJsonSource(RADAR_CORRIDOR_SOURCE_ID))
             }
             if (style.getLayer(RADAR_CORRIDOR_FILL_LAYER_ID) == null) {
+                // Opaque RGB + separate opacity — do not pass ARGB fill constants into
+                // Expression.color (alpha would fight fillOpacity).
+                val osmFill = 0xFF2563EB.toInt()
+                val syntheticFill = 0xFF7C3AED.toInt()
                 val fill = FillLayer(RADAR_CORRIDOR_FILL_LAYER_ID, RADAR_CORRIDOR_SOURCE_ID).withProperties(
-                    PropertyFactory.fillColor(Expression.get(RADAR_ZONE_FILL_COLOR_PROPERTY)),
-                    PropertyFactory.fillOpacity(Expression.get(RADAR_ZONE_FILL_OPACITY_PROPERTY)),
+                    PropertyFactory.fillColor(
+                        Expression.match(
+                            Expression.get(RADAR_CORRIDOR_SYNTHETIC_PROPERTY),
+                            Expression.literal(true),
+                            Expression.color(syntheticFill),
+                            Expression.color(osmFill),
+                        ),
+                    ),
+                    PropertyFactory.fillOpacity(0.45f),
                 )
                 if (style.getLayer(POI_LAYER_ID) != null) {
                     style.addLayerBelow(fill, POI_LAYER_ID)
@@ -236,7 +251,14 @@ object MapLibreSharedHelper {
             }
             if (style.getLayer(RADAR_CORRIDOR_LINE_LAYER_ID) == null) {
                 val line = LineLayer(RADAR_CORRIDOR_LINE_LAYER_ID, RADAR_CORRIDOR_SOURCE_ID).withProperties(
-                    PropertyFactory.lineColor(Expression.get(RADAR_ZONE_STROKE_COLOR_PROPERTY)),
+                    PropertyFactory.lineColor(
+                        Expression.match(
+                            Expression.get(RADAR_CORRIDOR_SYNTHETIC_PROPERTY),
+                            Expression.literal(true),
+                            Expression.color(RadarCorridorStyle.SYNTHETIC_STROKE_ARGB),
+                            Expression.color(RadarCorridorStyle.STROKE_ARGB),
+                        ),
+                    ),
                     PropertyFactory.lineWidth(4.5f),
                     PropertyFactory.lineOpacity(0.95f),
                 )
@@ -250,16 +272,18 @@ object MapLibreSharedHelper {
             val source = style.getSourceAs<GeoJsonSource>(RADAR_CORRIDOR_SOURCE_ID) ?: return@getStyle
             val features = rings.mapNotNull { overlay ->
                 if (overlay.points.size < 4) return@mapNotNull null
-                val fill = RadarCorridorStyle.fillArgb(overlay.synthetic)
-                val stroke = RadarCorridorStyle.strokeArgb(overlay.synthetic)
                 val ring = overlay.points.map { (lat, lon) -> Point.fromLngLat(lon, lat) }
                 Feature.fromGeometry(Polygon.fromLngLats(listOf(ring))).apply {
-                    addStringProperty(RADAR_ZONE_FILL_COLOR_PROPERTY, argbToRgbHex(fill))
-                    addNumberProperty(RADAR_ZONE_FILL_OPACITY_PROPERTY, argbAlpha(fill).toDouble())
-                    addStringProperty(RADAR_ZONE_STROKE_COLOR_PROPERTY, argbToRgbHex(stroke))
+                    addBooleanProperty(RADAR_CORRIDOR_SYNTHETIC_PROPERTY, overlay.synthetic)
                 }
             }
             source.setGeoJson(FeatureCollection.fromFeatures(features))
+            android.util.Log.i(
+                CORRIDOR_LOG_TAG,
+                "layerSync features=${features.size} ringsIn=${rings.size} " +
+                    "hasPoiLayer=${style.getLayer(POI_LAYER_ID) != null} " +
+                    "hasFill=${style.getLayer(RADAR_CORRIDOR_FILL_LAYER_ID) != null}",
+            )
         }
     }
 

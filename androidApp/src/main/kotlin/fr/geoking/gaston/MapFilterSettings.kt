@@ -299,10 +299,28 @@ fun AppSettings.effectiveProvidersAt(latitude: Double, longitude: Double): Set<P
 fun Set<PoiProviderType>.isOnlyOverpass(): Boolean =
     isNotEmpty() && all { it == PoiProviderType.Overpass }
 
+fun Poi.primaryCategory(): PoiCategory =
+    poiCategory ?: if (isElectric) PoiCategory.Irve else PoiCategory.Gas
+
 fun Poi.matchesAnyCategory(allowed: Set<PoiCategory>): Boolean {
-    val primary = poiCategory ?: if (isElectric) PoiCategory.Irve else PoiCategory.Gas
+    val primary = primaryCategory()
     if (primary in allowed) return true
     return extraCategories.any { it in allowed }
+}
+
+/**
+ * True when this POI should appear for [allowed] categories.
+ *
+ * In Other / exclusive amenity mode, only the **primary** category counts — a Gas station
+ * that wrongly absorbed Radar into [Poi.extraCategories] must not pass radar-only filters
+ * (cheapest-FAB → Zone de danger left TotalEnergies pins on the map).
+ */
+fun Poi.matchesAllowedCategories(
+    allowed: Set<PoiCategory>,
+    primaryOnly: Boolean,
+): Boolean {
+    if (primaryOnly) return primaryCategory() in allowed
+    return matchesAnyCategory(allowed)
 }
 
 /**
@@ -323,12 +341,13 @@ object StationMapFilters {
 
         // Filter by allowed categories (strictly based on settings)
         val allowedCategories = settings.effectiveAllowedCategories()
-        result = result.filter { it.matchesAnyCategory(allowedCategories) }
+        val otherMode = settings.isOtherModeActive()
+        result = result.filter {
+            it.matchesAllowedCategories(allowedCategories, primaryOnly = otherMode)
+        }
 
-        // In "Other" mode, we've already filtered by the selected amenities.
-        // We skip energy-specific filtering to allow display of stations that are also amenities
-        // (the merger logic will later ensure they show brand info if available).
-        if (settings.isOtherModeActive()) {
+        // In "Other" mode, amenities are exclusive — no energy brand/power filters.
+        if (otherMode) {
             return result
         }
 

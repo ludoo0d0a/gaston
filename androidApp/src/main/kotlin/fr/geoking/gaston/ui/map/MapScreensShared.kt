@@ -41,7 +41,12 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.util.Log
 import fr.geoking.gaston.SettingsManager
+import fr.geoking.gaston.effectiveAllowedCategories
+import fr.geoking.gaston.isOtherModeActive
+import fr.geoking.gaston.matchesAllowedCategories
+import fr.geoking.gaston.primaryCategory
 import fr.geoking.gaston.api.belib.BorneAvailabilityProviderFactory
 import fr.geoking.gaston.api.belib.StationAvailabilitySummary
 import fr.geoking.gaston.api.belib.matchAvailabilityToPois
@@ -60,6 +65,7 @@ import fr.geoking.gaston.poi.blockingMapErrors
 import fr.geoking.gaston.poi.isNonBlockingMapError
 import fr.geoking.gaston.poi.radiusKmFromMapViewport
 import fr.geoking.gaston.poi.calculateBoundsFromMapViewport
+import fr.geoking.gaston.poi.resolvePoiFetchPlan
 import fr.geoking.gaston.poi.wantsEvAvailabilityFetch
 import fr.geoking.gaston.shared.diagnostics.DiagnosticStore
 import fr.geoking.gaston.shared.location.approxDistanceKm
@@ -85,12 +91,24 @@ data class MapCameraSample(
     val zoom: Float
 )
 
+private const val MAP_POI_LOG_TAG = "GastonMapPoi"
+
 /** True when [next] is close enough that cancelling an in-flight POI search would be wasteful. */
 private fun isNearSameViewport(current: MapCameraSample, next: MapCameraSample): Boolean {
     val latClose = abs(current.centerLat - next.centerLat) < 0.01
     val lonClose = abs(current.centerLon - next.centerLon) < 0.01
     val zoomClose = abs(current.zoom - next.zoom) < 0.35f
     return latClose && lonClose && zoomClose
+}
+
+/** Compact category histogram for runtime logs (no per-POI spam). */
+internal fun poiCountByCategory(pois: List<Poi>): String {
+    if (pois.isEmpty()) return "∅"
+    return pois.groupingBy { it.primaryCategory().name }
+        .eachCount()
+        .entries
+        .sortedByDescending { it.value }
+        .joinToString(",") { "${it.key}=${it.value}" }
 }
 
 @Stable
@@ -204,6 +222,26 @@ fun rememberMapDataState(
             .distinctUntilChanged()
             .drop(1)
             .collect {
+                val settings = settingsManager.settings.value
+                val allowed = settings.effectiveAllowedCategories()
+                val before = cachedPois.size
+                // Drop stale stations when switching to radar-only / Other amenities —
+                // mergeInto alone would keep TotalEnergies pins from the previous Fuel /
+                // cheapest-FAB session next to newly fetched radars.
+                cachedPois = cachedPois.filter {
+                    it.matchesAllowedCategories(allowed, primaryOnly = settings.isOtherModeActive())
+                }
+                val plan = settings.resolvePoiFetchPlan()
+                Log.i(
+                    MAP_POI_LOG_TAG,
+                    "modeChange plan cats=${plan.categories.joinToString { it.name }} " +
+                        "providers=${plan.providers.joinToString { it.name }} " +
+                        "cache $before→${cachedPois.size} " +
+                        "byCat=${poiCountByCategory(cachedPois)}",
+                )
+                if (!plan.wantsStations) {
+                    availabilityByPoiId = emptyMap()
+                }
                 val sample = lastCameraSample ?: return@collect
                 isErrorPaused = false
                 mapErrorMessage = null
@@ -336,15 +374,30 @@ fun rememberMapDataState(
                     ).collect { result ->
                         if (result.errors.isEmpty() || result.pois.isNotEmpty()) {
                             val previousPois = cachedPois
+                            val settingsNow = settingsManager.settings.value
+                            val allowed = settingsNow.effectiveAllowedCategories()
+                            val otherMode = settingsNow.isOtherModeActive()
                             // Merge + distance trim can be O(n log n) on dense cities — keep off Main.
                             val merged = withContext(Dispatchers.Default) {
-                                trimMapPois(
+                                val raw = trimMapPois(
                                     PoiMerger.mergeInto(previousPois, result.pois),
                                     centerLat,
                                     centerLng,
                                 )
+                                // Belt-and-suspenders: never keep Gas/Irve in radar-only cache
+                                // even if a stale merge left Radar in extraCategories.
+                                raw.filter {
+                                    it.matchesAllowedCategories(allowed, primaryOnly = otherMode)
+                                }
                             }
                             cachedPois = merged
+                            Log.i(
+                                MAP_POI_LOG_TAG,
+                                "searchSync fetched=${result.pois.size} " +
+                                    "cache ${previousPois.size}→${merged.size} " +
+                                    "other=$otherMode allowed=${allowed.joinToString { it.name }} " +
+                                    "byCat=${poiCountByCategory(merged)}",
+                            )
                             // Partial provider failures (e.g. Lufop) must not freeze later searches
                             // once another source (Overpass) has returned pins.
                             if (merged.isNotEmpty()) {
@@ -354,7 +407,7 @@ fun rememberMapDataState(
                             }
 
                             // EV availability is station-only — skip in radar / Other amenity modes.
-                            if (settingsManager.settings.value.wantsEvAvailabilityFetch()) {
+                            if (settingsNow.wantsEvAvailabilityFetch()) {
                                 val availabilityProvider = availabilityProviderFactory?.getProvider(centerLat, centerLng)
                                 if (availabilityProvider != null) {
                                     val availabilityRadiusKm = requiredRadiusKm.coerceAtMost(20).coerceAtLeast(10)

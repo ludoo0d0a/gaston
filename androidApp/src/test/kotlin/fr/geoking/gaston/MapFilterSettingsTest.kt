@@ -56,6 +56,65 @@ class MapFilterSettingsTest {
     }
 
     @Test
+    fun stationMapFilters_radarOnlyDropsGasEvenWithRadarInExtraCategories() {
+        // Repro: cheapest-FAB Fuel session → Zone de danger. Stale TotalEnergies pins
+        // that absorbed Radar into extraCategories (old ≤50 m merge) must not pass.
+        val settings = AppSettings(
+            poiProviderSelectionMode = PoiProviderSelectionMode.Manual,
+            selectedPoiProviders = setOf(
+                PoiProviderType.LufopOpenSpeedCam,
+                PoiProviderType.LuxembourgRadars,
+            ),
+            selectedOverpassAmenityTypes = setOf("speed_camera"),
+        )
+        assertTrue(settings.isOtherModeActive())
+        val leakedStation = Poi(
+            id = "total-leaked",
+            name = "TotalEnergies",
+            latitude = 48.85,
+            longitude = 2.35,
+            address = "Paris",
+            brand = "TotalEnergies",
+            poiCategory = PoiCategory.Gas,
+            extraCategories = setOf(PoiCategory.Radar),
+            fuelPrices = listOf(
+                fr.geoking.gaston.poi.FuelPrice(fuelName = "Gazole", price = 1.99),
+            ),
+        )
+        val radar = poi("radar", PoiCategory.Radar)
+        val filtered = StationMapFilters.apply(
+            settings = settings,
+            pois = listOf(leakedStation, radar),
+            providers = settings.selectedPoiProviders,
+            skipWhenOnlyOverpass = false,
+        )
+        assertEquals(listOf("radar"), filtered.map { it.id })
+        assertFalse(leakedStation.matchesAllowedCategories(
+            allowed = settings.effectiveAllowedCategories(),
+            primaryOnly = true,
+        ))
+    }
+
+    @Test
+    fun matchesAllowedCategories_fuelModeStillAcceptsExtras() {
+        val parkingGas = Poi(
+            id = "gas-parking",
+            name = "Station",
+            latitude = 48.85,
+            longitude = 2.35,
+            address = "",
+            poiCategory = PoiCategory.Gas,
+            extraCategories = setOf(PoiCategory.Parking),
+        )
+        assertTrue(
+            parkingGas.matchesAllowedCategories(
+                allowed = setOf(PoiCategory.Gas, PoiCategory.Parking),
+                primaryOnly = false,
+            ),
+        )
+    }
+
+    @Test
     fun stationMapFilters_otherModeWeatherShowsOnlyWeather() {
         val settings = AppSettings(
             poiProviderSelectionMode = PoiProviderSelectionMode.Manual,
