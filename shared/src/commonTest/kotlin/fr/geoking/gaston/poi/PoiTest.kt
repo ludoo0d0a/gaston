@@ -3,6 +3,7 @@ package fr.geoking.gaston.poi
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class PoiTest {
@@ -279,6 +280,24 @@ class PoiTest {
         )
 
         assertEquals(listOf("available-cheap", "available-expensive", "shortage-zero"), sorted.map { it.id })
+    }
+
+    @Test
+    fun lufopThrottleError_isNonBlockingForMap() {
+        val throttle = PoiProviderError(
+            providerName = "LufopOpenSpeedCam",
+            message = "Lufop throttle: wait 8s between network calls",
+            httpCode = 429,
+        )
+        val hard = PoiProviderError(
+            providerName = "Etalab",
+            message = "HTTP 500",
+            httpCode = 500,
+        )
+        assertTrue(throttle.isNonBlockingMapError())
+        assertFalse(hard.isNonBlockingMapError())
+        assertEquals(listOf(hard), listOf(throttle, hard).blockingMapErrors())
+        assertTrue(listOf(throttle).blockingMapErrors().isEmpty())
     }
 
     private fun pricedPoi(id: String, lat: Double, lon: Double, price: Double?): Poi = Poi(
