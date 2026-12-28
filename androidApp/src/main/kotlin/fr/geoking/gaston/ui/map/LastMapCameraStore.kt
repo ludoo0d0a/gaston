@@ -3,8 +3,9 @@ package fr.geoking.gaston.ui.map
 import fr.geoking.gaston.poi.radiusKmFromMapViewport
 
 /**
- * Last phone-map camera the user looked at. Radar debug (and similar tools) prefer this
- * over GPS so panning/zooming to a city then opening the radar UI reflects that viewport.
+ * Last phone-map camera the user looked at.
+ * Radar debug falls back to this when GPS is unavailable, and reuses its zoom when
+ * centering on GPS at open; after the user pans/zooms, the active camera drives queries.
  */
 object LastMapCameraStore {
     @Volatile
