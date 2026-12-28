@@ -8,6 +8,7 @@ import fr.geoking.gaston.poi.Poi
 import fr.geoking.gaston.poi.PoiCategory
 import fr.geoking.gaston.poi.PoiProviderType
 import fr.geoking.gaston.poi.RADAR_POI_PROVIDERS
+import fr.geoking.gaston.poi.applyIrveFrCloudflareTilesFlag
 import fr.geoking.gaston.poi.autoProvidersForCountries
 import fr.geoking.gaston.poi.calculateBoundsFromMapViewport
 import java.util.Locale
@@ -254,11 +255,13 @@ fun AppSettings.effectiveProviders(countryCodes: List<String> = emptyList()): Se
     }
 
     val withFuelFrApi = applyCloudflareFuelFrToggle(withoutRadar, wantFuel, enabledCountries)
-
+    val withIrveFrFlag = withFuelFrApi.applyIrveFrCloudflareTilesFlag(
+        countryCodes = enabledCountries,
+    )
     if (useVehicleFilter && fuelCard == FuelCard.Routex) {
-        return withFuelFrApi + setOf(PoiProviderType.Routex, PoiProviderType.Overpass)
+        return withIrveFrFlag + setOf(PoiProviderType.Routex, PoiProviderType.Overpass)
     }
-    return withFuelFrApi
+    return withIrveFrFlag
 }
 
 /**

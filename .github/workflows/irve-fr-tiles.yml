@@ -1,0 +1,99 @@
+# Build French IRVE station geohash tiles and upload changed objects to R2.
+# Source: QualiCharge static CSV (transport.data.gouv.fr). Zero D1 writes.
+
+name: IRVE FR tiles (R2)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "fetch | from-cache | fixture"
+        required: true
+        default: "fetch"
+        type: choice
+        options:
+          - fetch
+          - from-cache
+          - fixture
+      upload:
+        description: "Upload changed tiles to R2"
+        required: true
+        default: true
+        type: boolean
+  schedule:
+    # Daily after QualiCharge dumps settle (UTC).
+    - cron: "30 4 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  build-tiles:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Build IRVE FR tiles
+        env:
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          MODE="${{ github.event.inputs.mode || 'fetch' }}"
+          UPLOAD="${{ github.event.inputs.upload || 'true' }}"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            MODE=fetch
+            UPLOAD=true
+          fi
+          EXTRA="--dry-run"
+          if [ "$UPLOAD" = "true" ]; then
+            EXTRA="--upload"
+          fi
+          case "$MODE" in
+            from-cache)
+              node scripts/stations/irve-fr/run.mjs --from-cache $EXTRA
+              ;;
+            fixture)
+              node scripts/stations/irve-fr/run.mjs --fixture $EXTRA
+              ;;
+            *)
+              node scripts/stations/irve-fr/run.mjs --fetch $EXTRA
+              ;;
+          esac
+      - name: Verify R2 manifest (when upload)
+        if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.upload) }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +e
+          npx wrangler r2 object get gaston-dumps/stations/irve-fr/v1/manifest.json --file /tmp/irve-manifest.json --remote
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning::R2 IRVE FR manifest not readable yet (upload may have been skipped)"
+            exit 0
+          fi
+          python3 - <<'PY'
+          import json
+          m=json.load(open("/tmp/irve-manifest.json"))
+          print("version", m.get("version"), "counts", m.get("counts"))
+          PY
+      - name: Upload local tile artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: irve-fr-tiles
+          path: backend/.cache/irve-fr-tiles/
+          if-no-files-found: ignore
+          retention-days: 14

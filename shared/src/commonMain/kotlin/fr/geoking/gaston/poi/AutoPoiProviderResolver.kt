@@ -66,12 +66,13 @@ fun autoProvidersForCountries(
         val electricProvider = if (wantElectric) {
             when (iso) {
                 "FR" -> {
-                    resolved.add(PoiProviderType.QualiCharge)
-                    resolved.add(PoiProviderType.Atlante)
-                    resolved.add(PoiProviderType.Freshmile)
-                    resolved.add(PoiProviderType.OpenChargeMap)
-                    resolved.add(PoiProviderType.EcoMovement)
-                    PoiProviderType.DataGouvElec
+                    if (FeatureFlag.IRVE_FR_CLOUDFLARE_TILES) {
+                        resolved.addAll(franceElectricProvidersForCloudflareTiles())
+                        null
+                    } else {
+                        resolved.addAll(franceElectricProvidersDirect() - PoiProviderType.DataGouvElec)
+                        PoiProviderType.DataGouvElec
+                    }
                 }
                 "LU" -> {
                     resolved.add(PoiProviderType.OpenChargeMap)
@@ -105,4 +106,5 @@ fun autoProvidersForCountries(
 
     // If we failed to resolve anything (shouldn't happen), fall back to manual selection.
     return resolved.ifEmpty { fallbackManual }
+        .applyIrveFrCloudflareTilesFlag(countryCodes = countryCodes)
 }

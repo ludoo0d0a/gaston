@@ -60,6 +60,11 @@ object FeatureFlag {
          * Etalab + gas-api.ovh + local Overpass brand enrich. Default OFF.
          */
         CLOUDFLARE_FUEL_FR_API(false, Group.Feature),
+        /**
+         * French IRVE: OFF = full local / direct providers (default);
+         * ON = Cloudflare R2 station tiles API (`/v1/stations/irve-fr/...`).
+         */
+        IRVE_FR_CLOUDFLARE_TILES(false, Group.Feature),
 
         PHONE_MAP_GOOGLE(false, Group.PhoneMap),
         PHONE_MAP_MAPLIBRE(true, Group.PhoneMap),
@@ -207,6 +212,7 @@ object FeatureFlag {
     val NETWORK: Boolean get() = resolved(Key.NETWORK)
     val RADAR_DEBUG: Boolean get() = resolved(Key.RADAR_DEBUG)
     val CLOUDFLARE_FUEL_FR_API: Boolean get() = resolved(Key.CLOUDFLARE_FUEL_FR_API)
+    val IRVE_FR_CLOUDFLARE_TILES: Boolean get() = resolved(Key.IRVE_FR_CLOUDFLARE_TILES)
 
     val PHONE_MAP_GOOGLE: Boolean get() = resolved(Key.PHONE_MAP_GOOGLE)
     val PHONE_MAP_MAPLIBRE: Boolean get() = resolved(Key.PHONE_MAP_MAPLIBRE)

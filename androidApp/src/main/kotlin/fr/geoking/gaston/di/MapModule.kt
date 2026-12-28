@@ -264,6 +264,31 @@ val mapModule = module {
     single<PoiProvider>(named("qualicharge_provider")) {
         QualiChargeProvider(get(), radiusKm = 15, limit = 100)
     }
+    single {
+        fr.geoking.gaston.api.irve.GastonIrveFrTilesApiClient(
+            client = get(),
+            baseUrl = BuildConfig.GASTON_API_BASE_URL,
+            apiKey = BuildConfig.GASTON_API_KEY,
+        )
+    }
+    single<fr.geoking.gaston.api.irve.IrveFrTileStore> {
+        fr.geoking.gaston.api.irve.RoomIrveFrTileStore(
+            dao = get<fr.geoking.gaston.persistence.AppDatabase>().irveFrTileDao(),
+        )
+    }
+    single {
+        fr.geoking.gaston.api.irve.IrveFrTileRepository(
+            apiClient = get(),
+            store = get(),
+        )
+    }
+    single<PoiProvider>(named("irve_fr_cloudflare_tiles")) {
+        fr.geoking.gaston.api.irve.IrveFrTilesProvider(
+            repository = get(),
+            radiusKm = 15,
+            limit = 500,
+        )
+    }
     single { GireveClient(get()) }
     single<PoiProvider>(named("gireve_provider")) {
         GireveProvider(get(), radiusKm = 15, limit = 100)
@@ -503,6 +528,7 @@ val mapModule = module {
             dataGouvElec = get(named("datagouvelec")),
             qualiCharge = get(named("qualicharge_provider")),
             gireve = get(named("gireve_provider")),
+            irveFrCloudflareTiles = get(named("irve_fr_cloudflare_tiles")),
             atlante = get(named("atlante_provider")),
             freshmile = get(named("freshmile_provider")),
             openChargeMap = get(named("openchargemap")),
