@@ -76,38 +76,64 @@ export function watchSystemTheme() {
   }
 }
 
+/** @param {"dark"|"light"|"system"} pref */
+export function themePrefLabel(pref) {
+  if (pref === "light") return "Clair";
+  if (pref === "system") return "Système";
+  return "Sombre";
+}
+
 /**
- * Compact cycle control for the top bar: dark → light → system → dark.
+ * Compact cycle control (drawer / rail). Cycles dark → light → system → dark.
  * @returns {string} HTML
  */
-export function themeToggleHtml() {
+export function themeToggleHtml(variant = "drawer") {
   const pref = getThemePreference();
-  const label =
-    pref === "light" ? "Clair" : pref === "system" ? "Système" : "Sombre";
+  const label = themePrefLabel(pref);
   const title = "Thème (sombre / clair / système)";
-  return `<button type="button" class="app-icon-btn app-theme-toggle" data-theme-pref="${pref}" title="${title}" aria-label="${title}: ${label}">
+  if (variant === "rail") {
+    return `<button type="button" class="app-nav-item rail app-theme-toggle" data-theme-pref="${pref}" title="${title}" aria-label="${title}: ${label}">
+      <span class="app-nav-icon" aria-hidden="true">${themeIconSvg()}</span>
+      <span class="app-nav-label app-theme-toggle-label">${label}</span>
+    </button>`;
+  }
+  return `<button type="button" class="app-nav-item drawer app-theme-toggle app-theme-toggle-row" data-theme-pref="${pref}" title="${title}" aria-label="${title}: ${label}">
+    <span class="app-nav-icon" aria-hidden="true">${themeIconSvg()}</span>
+    <span class="app-nav-label">Thème</span>
     <span class="app-theme-toggle-label">${label}</span>
   </button>`;
 }
 
-/** Call after mountAppNav so the button exists. */
+function themeIconSvg() {
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.39 5.39 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.4-9.5c-.44-.06-.9-.1-1.36-.1z"/></svg>`;
+}
+
+/** Call after mountAppNav so the button(s) exist. */
 export function bindThemeToggle(root = document) {
   applyTheme();
   watchSystemTheme();
-  const btn = root.querySelector(".app-theme-toggle");
-  if (!btn) return;
-  btn.addEventListener("click", () => {
-    const cur = getThemePreference();
-    const order = ["dark", "light", "system"];
-    const next = order[(order.indexOf(cur) + 1) % order.length];
-    setThemePreference(next);
-    const label =
-      next === "light" ? "Clair" : next === "system" ? "Système" : "Sombre";
-    btn.dataset.themePref = next;
-    const span = btn.querySelector(".app-theme-toggle-label");
-    if (span) span.textContent = label;
-    btn.setAttribute("aria-label", `Thème: ${label}`);
-  });
+  const buttons = root.querySelectorAll(".app-theme-toggle");
+  if (!buttons.length) return;
+
+  function syncButtons(pref) {
+    const label = themePrefLabel(pref);
+    for (const btn of buttons) {
+      btn.dataset.themePref = pref;
+      btn.setAttribute("aria-label", `Thème: ${label}`);
+      const span = btn.querySelector(".app-theme-toggle-label");
+      if (span) span.textContent = label;
+    }
+  }
+
+  for (const btn of buttons) {
+    btn.addEventListener("click", () => {
+      const cur = getThemePreference();
+      const order = ["dark", "light", "system"];
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      setThemePreference(next);
+      syncButtons(next);
+    });
+  }
 }
 
 /** MapLibre raster style for the resolved theme. */
