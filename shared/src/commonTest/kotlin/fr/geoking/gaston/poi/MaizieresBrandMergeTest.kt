@@ -163,7 +163,7 @@ class MaizieresBrandMergeTest {
 
     @Test
     fun mergeVersion_isPositiveAndDocumented() {
-        assertTrue(PoiMergeVersion.CURRENT >= 3)
+        assertTrue(PoiMergeVersion.CURRENT >= 4)
         assertEquals("poi_merge_version", PoiMergeVersion.PREFS_KEY)
     }
 

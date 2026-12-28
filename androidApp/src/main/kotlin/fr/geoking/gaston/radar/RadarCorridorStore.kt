@@ -69,23 +69,45 @@ object RadarCorridorStore {
         redrawListeners.remove(listener)
     }
 
+    /**
+     * Drop published rings and throttle state so the next [request] always fetches.
+     * Call when Zone de danger turns off, or when it turns back on after a mode switch.
+     */
+    @Synchronized
+    fun clear(reason: String = "clear") {
+        lastLat = Double.NaN
+        lastLon = Double.NaN
+        lastAtMs = 0L
+        if (_rings.value.isNotEmpty()) {
+            Log.i(TAG, "clear rings=${_rings.value.size} reason=$reason")
+            publishRings(emptyList())
+        }
+    }
+
     /** Cheap + throttled: call on every location / camera update. */
     @Synchronized
     fun request(lat: Double, lon: Double) {
         // Overlay rings follow Zone de danger / radar amenity; alert detection never reads this store.
         if (!RadarMapOverlayPolicy.shouldDrawCorridorsOnMap()) {
-            if (_rings.value.isNotEmpty()) publishRings(emptyList())
+            clear(reason = "radarFlagOff")
             return
         }
-        if (inFlight) return
+        if (inFlight) {
+            Log.d(TAG, "skip request inFlight at ($lat,$lon)")
+            return
+        }
         val now = System.currentTimeMillis()
         val moved = lastLat.isNaN() || haversineKm(lat, lon, lastLat, lastLon) >= MIN_MOVE_KM
         // Re-ask periodically too: each call enriches a few more zones.
-        if (!moved && now - lastAtMs < MIN_INTERVAL_MS) return
+        if (!moved && now - lastAtMs < MIN_INTERVAL_MS) {
+            Log.d(TAG, "skip request throttle rings=${_rings.value.size} at ($lat,$lon)")
+            return
+        }
         inFlight = true
         lastLat = lat
         lastLon = lon
         lastAtMs = now
+        Log.i(TAG, "fetch start at ($lat,$lon) radiusKm=$RADIUS_KM prevRings=${_rings.value.size}")
         scope.launch {
             try {
                 MapModuleLoader.ensureLoaded()

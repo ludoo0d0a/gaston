@@ -2,10 +2,71 @@ package fr.geoking.gaston.poi
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class PoiMergerTest {
+
+    @Test
+    fun mergePois_doesNotMergeGasWithNearbyRadar() {
+        val lat = 48.8566
+        val lon = 2.3522
+        val gas = Poi(
+            id = "total-1",
+            name = "TotalEnergies",
+            address = "Rue A",
+            latitude = lat,
+            longitude = lon,
+            brand = "TotalEnergies",
+            poiCategory = PoiCategory.Gas,
+            fuelPrices = listOf(FuelPrice("Gazole", 1.99)),
+        )
+        // ~33 m away — previously merged unconditionally within 50 m.
+        val radar = Poi(
+            id = "radar-1",
+            name = "Radar 50",
+            address = "",
+            latitude = lat + 0.0003,
+            longitude = lon,
+            poiCategory = PoiCategory.Radar,
+        )
+        assertFalse(PoiMerger.categoriesCompatibleForMerge(gas, radar))
+        val merged = PoiMerger.mergePois(listOf(gas, radar))
+        assertEquals(2, merged.size, "Gas and Radar must stay separate map layers")
+        assertEquals(setOf(PoiCategory.Gas, PoiCategory.Radar), merged.map { it.poiCategory }.toSet())
+    }
+
+    @Test
+    fun mergeInto_keepsGasAndRadarSeparateAcrossModeSwitch() {
+        val lat = 48.85
+        val lon = 2.35
+        val cachedGas = listOf(
+            Poi(
+                id = "total-cached",
+                name = "TotalEnergies",
+                address = "Ave B",
+                latitude = lat,
+                longitude = lon,
+                brand = "TotalEnergies",
+                poiCategory = PoiCategory.Gas,
+                fuelPrices = listOf(FuelPrice("SP95", 1.99)),
+            ),
+        )
+        val incomingRadar = listOf(
+            Poi(
+                id = "radar-new",
+                name = "Radar",
+                address = "",
+                latitude = lat + 0.0002,
+                longitude = lon,
+                poiCategory = PoiCategory.Radar,
+            ),
+        )
+        val merged = PoiMerger.mergeInto(cachedGas, incomingRadar)
+        assertEquals(2, merged.size)
+        assertTrue(merged.none { it.poiCategory == PoiCategory.Gas && PoiCategory.Radar in it.extraCategories })
+    }
 
     @Test
     fun mergeInto_upsertsElectricAlongsideFuelOnSameStation() {

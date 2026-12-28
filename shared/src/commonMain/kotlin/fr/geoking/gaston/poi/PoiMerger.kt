@@ -111,6 +111,11 @@ object PoiMerger {
     private fun isSamePoi(a: Poi, b: Poi): Boolean {
         if (a.id == b.id) return true
 
+        // Radar / traffic / weather are exclusive map layers — never collapse them into
+        // a fuel/EV pin (or each other). Within 50 m that used to produce Gas markers with
+        // Radar in extraCategories, which then leaked through radar-only StationMapFilters.
+        if (!categoriesCompatibleForMerge(a, b)) return false
+
         if (!a.refId.isNullOrBlank() && !b.refId.isNullOrBlank() && a.refId == b.refId) {
             return true
         }
@@ -185,6 +190,40 @@ object PoiMerger {
     private fun isGasStation(p: Poi): Boolean =
         p.poiCategory == PoiCategory.Gas ||
             (p.poiCategory == null && !p.isElectric)
+
+    /** Categories that must stay as their own map layer (never merge with stations). */
+    private val exclusiveMapLayerCategories: Set<PoiCategory> = setOf(
+        PoiCategory.Radar,
+        PoiCategory.Traffic,
+        PoiCategory.Weather,
+    )
+
+    private val energyStationCategories: Set<PoiCategory> = setOf(
+        PoiCategory.Gas,
+        PoiCategory.Irve,
+        PoiCategory.BatterySwap,
+    )
+
+    private fun effectiveMergeCategory(p: Poi): PoiCategory =
+        p.poiCategory ?: if (p.isElectric) PoiCategory.Irve else PoiCategory.Gas
+
+    /**
+     * True when [a] and [b] may represent the same physical place for merge purposes.
+     * Energy stations may merge with each other (and with OSM amenities like parking);
+     * dedicated layers (radar / traffic / weather) stay isolated.
+     */
+    internal fun categoriesCompatibleForMerge(a: Poi, b: Poi): Boolean {
+        val ca = effectiveMergeCategory(a)
+        val cb = effectiveMergeCategory(b)
+        if (ca == cb) return true
+        if (ca in exclusiveMapLayerCategories || cb in exclusiveMapLayerCategories) {
+            // Two exclusive layers of different kinds also stay separate.
+            return false
+        }
+        if (ca in energyStationCategories && cb in energyStationCategories) return true
+        // Station + OSM amenity (parking, toilets, …) may share a site.
+        return true
+    }
 
     private fun hasFuelPrices(p: Poi): Boolean = !p.fuelPrices.isNullOrEmpty()
 

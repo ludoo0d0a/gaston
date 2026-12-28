@@ -1,5 +1,6 @@
 package fr.geoking.gaston.ui.map.maplibre
 
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -18,6 +19,7 @@ import fr.geoking.gaston.api.traffic.TrafficEvent
 import fr.geoking.gaston.api.weather.RainViewerMapsClient
 import fr.geoking.gaston.isRadarMapLayerOn
 import fr.geoking.gaston.poi.Poi
+import fr.geoking.gaston.radar.RadarCorridorStore
 import fr.geoking.gaston.radar.RadarMapOverlayPolicy
 import fr.geoking.gaston.ui.map.PhoneMapPoiHitTest
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +30,8 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
+
+private const val LIBRE_CORRIDOR_LOG = "GastonCorridorMap"
 
 @Composable
 fun LibreMap(
@@ -76,6 +80,17 @@ fun LibreMap(
         }
     }
 
+    // Amenity gate only — do not clear on every GPS tick.
+    LaunchedEffect(drawCorridors) {
+        if (!drawCorridors) {
+            RadarCorridorStore.clear(reason = "amenityOff")
+        } else {
+            // Entering Zone de danger: drop throttle so the first request always fetches.
+            RadarCorridorStore.clear(reason = "amenityOn")
+            Log.i(LIBRE_CORRIDOR_LOG, "corridorFetch armed radarLayer=$radarMapLayerOn")
+        }
+    }
+
     // Prefer camera center so panning loads corridors for the view; fall back to user GPS.
     LaunchedEffect(mapLibreMap, drawCorridors, userLat, userLon) {
         if (!drawCorridors) return@LaunchedEffect
@@ -83,11 +98,11 @@ fun LibreMap(
         if (map != null) {
             val listener = MapLibreMap.OnCameraIdleListener {
                 val target = map.cameraPosition.target ?: return@OnCameraIdleListener
-                fr.geoking.gaston.radar.RadarCorridorStore.request(target.latitude, target.longitude)
+                RadarCorridorStore.request(target.latitude, target.longitude)
             }
             map.addOnCameraIdleListener(listener)
             map.cameraPosition.target?.let { t ->
-                fr.geoking.gaston.radar.RadarCorridorStore.request(t.latitude, t.longitude)
+                RadarCorridorStore.request(t.latitude, t.longitude)
             }
             try {
                 awaitCancellation()
@@ -97,10 +112,10 @@ fun LibreMap(
         } else {
             val lat = userLat ?: initialCameraPosition.first.latitude
             val lon = userLon ?: initialCameraPosition.first.longitude
-            fr.geoking.gaston.radar.RadarCorridorStore.request(lat, lon)
+            RadarCorridorStore.request(lat, lon)
         }
     }
-    val corridorRings by fr.geoking.gaston.radar.RadarCorridorStore.rings.collectAsState()
+    val corridorRings by RadarCorridorStore.rings.collectAsState()
 
     // Heavy POI/icon/GeoJSON work off Main so map gestures stay responsive in dense cities.
     // styleEpoch: setStyle clears custom layers — re-apply after every style load.
@@ -137,11 +152,16 @@ fun LibreMap(
 
     LaunchedEffect(mapLibreMap, styleEpoch, corridorRings, drawCorridors) {
         val map = mapLibreMap ?: return@LaunchedEffect
-        if (!MapLibreOverlaySync.shouldApplyOverlays(styleEpoch)) return@LaunchedEffect
-        MapLibreSharedHelper.syncRadarRoadCorridorLayer(
-            map,
-            if (drawCorridors) corridorRings else emptyList(),
+        if (!MapLibreOverlaySync.shouldApplyOverlays(styleEpoch)) {
+            Log.d(LIBRE_CORRIDOR_LOG, "skip corridor sync styleEpoch=$styleEpoch (style not ready)")
+            return@LaunchedEffect
+        }
+        val rings = if (drawCorridors) corridorRings else emptyList()
+        Log.i(
+            LIBRE_CORRIDOR_LOG,
+            "corridorSync styleEpoch=$styleEpoch draw=$drawCorridors rings=${rings.size}",
         )
+        MapLibreSharedHelper.syncRadarRoadCorridorLayer(map, rings)
     }
 
     LaunchedEffect(mapLibreMap, styleEpoch, rainViewerTileUrl, weatherRadarEnabled) {

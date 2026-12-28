@@ -14,8 +14,10 @@ object PoiMergeVersion {
      * nearest shop is farther than [PoiMerger.SUPERMARKET_BRAND_ENRICH_METERS]
      * adjacency (was wrongly branding Super U Talange as Lidl); clear poisoned
      * empty Overpass supermarket-enrich regions that blocked retries for 7 days.
+     * v4: never merge Radar/Traffic/Weather with energy stations (within-50 m
+     * merges left Gas pins with Radar in extraCategories → leaked in radar-only).
      */
-    const val CURRENT: Int = 3
+    const val CURRENT: Int = 4
 
     /** SharedPreferences / ingest_meta key. */
     const val PREFS_KEY: String = "poi_merge_version"
