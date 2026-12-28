@@ -27,6 +27,15 @@ object RadarMapOverlayPolicy {
     ): Boolean = radarEnabled
 
     /**
+     * Phone / AA map gate: feature flag **and** Zone de danger amenity selected.
+     * Use this at draw/request sites so corridors never paint when the radar layer is off.
+     */
+    fun shouldDrawCorridorsOnPhoneMap(
+        radarAmenitySelected: Boolean,
+        radarEnabled: Boolean = FeatureFlag.RADAR,
+    ): Boolean = shouldDrawCorridorsOnMap(radarEnabled) && radarAmenitySelected
+
+    /**
      * Legacy circular sector / pie-slice overlays ([DangerZoneTriangle.overlayRingsForRadarPoi]).
      * Always off on the map — Zone de danger uses road corridors instead.
      * Alert hit-testing still uses sectors only when a zone has no approach path.

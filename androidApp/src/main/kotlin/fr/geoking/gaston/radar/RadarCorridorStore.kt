@@ -22,9 +22,10 @@ import java.util.concurrent.CopyOnWriteArrayList
  * OSM road-following = blue; synthetic bearing ribbon (no OSM) = violet.
  */
 object RadarCorridorStyle {
-    const val FILL_ARGB = 0x442563EB
+    /** ~40% blue fill — readable on light and dark basemaps without hiding the road. */
+    const val FILL_ARGB = 0x662563EB
     val STROKE_ARGB = 0xFF1D4ED8.toInt()
-    const val SYNTHETIC_FILL_ARGB = 0x447C3AED
+    const val SYNTHETIC_FILL_ARGB = 0x667C3AED
     val SYNTHETIC_STROKE_ARGB = 0xFF6D28D9.toInt()
 
     fun fillArgb(synthetic: Boolean): Int =

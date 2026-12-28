@@ -219,8 +219,9 @@ class CarMapLibreRenderer(
     private fun fetchOverpassRoads() {
         // Corridor overlay rings when Zone de danger / radar amenity is on.
         // Never fetch Overpass road vectors for map paint.
-        if (fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnMap() &&
-            settingsManager.settings.value.isRadarMapLayerOn()
+        if (fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnPhoneMap(
+                settingsManager.settings.value.isRadarMapLayerOn(),
+            )
         ) {
             fr.geoking.gaston.radar.RadarCorridorStore.request(centerLat, centerLon)
         }
@@ -830,7 +831,7 @@ class CarMapLibreRenderer(
         val density = carContext.resources.displayMetrics.density
         val radarMapLayerOn = settingsManager.settings.value.isRadarMapLayerOn()
         val drawCorridors =
-            fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnMap() && radarMapLayerOn
+            fr.geoking.gaston.radar.RadarMapOverlayPolicy.shouldDrawCorridorsOnPhoneMap(radarMapLayerOn)
 
         AutoMapOverlayHelper.drawRadarRoadCorridors(
             canvas = canvas,
