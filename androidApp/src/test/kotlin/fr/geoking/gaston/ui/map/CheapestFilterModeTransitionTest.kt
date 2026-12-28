@@ -6,8 +6,9 @@ import fr.geoking.gaston.PoiProviderSelectionMode
 import fr.geoking.gaston.effectiveAllowedCategories
 import fr.geoking.gaston.isOtherModeActive
 import fr.geoking.gaston.matchesAllowedCategories
+import fr.geoking.gaston.poi.CheapestEnergyScope
+import fr.geoking.gaston.poi.CheapestStationsMode
 import fr.geoking.gaston.poi.FuelPrice
-import fr.geoking.gaston.poi.MapPoiFilter
 import fr.geoking.gaston.poi.Poi
 import fr.geoking.gaston.poi.PoiCategory
 import fr.geoking.gaston.poi.PoiProviderType
@@ -20,8 +21,8 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * Cheapest FAB ("stations les moins chers") must not keep fuel pins after switching
- * to Lieux → Zone de danger (radar-only).
+ * Cheapest FAB must not keep fuel pins after switching to Lieux → Zone de danger,
+ * and Plus / EV modes must stay energy-scoped.
  */
 class CheapestFilterModeTransitionTest {
 
@@ -56,26 +57,86 @@ class CheapestFilterModeTransitionTest {
     )
 
     @Test
-    fun cheapestFilter_onlyAppliesInFuelMode() {
+    fun cheapestFilter_resetsWhenLeavingFuelForOther() {
+        val mode = CheapestStationsMode.TOP_6
+        assertFalse(mode.isCompatibleWith(CheapestEnergyScope.Other))
+        val coerced = coerceCheapestModeForScope(mode, SearchMode.Other.toCheapestEnergyScope())
+        assertEquals(CheapestStationsMode.OFF, coerced)
+    }
+
+    @Test
+    fun cheapestFilter_fuelModeNotKeptInElectric() {
+        val coerced = coerceCheapestModeForScope(
+            CheapestStationsMode.TOP_15,
+            SearchMode.EV.toCheapestEnergyScope(),
+        )
+        assertEquals(CheapestStationsMode.OFF, coerced)
+    }
+
+    @Test
+    fun cheapestFilter_evModeNotKeptInFuel() {
+        val coerced = coerceCheapestModeForScope(
+            CheapestStationsMode.EV_FAST_AVAILABLE,
+            SearchMode.Fuel.toCheapestEnergyScope(),
+        )
+        assertEquals(CheapestStationsMode.OFF, coerced)
+    }
+
+    @Test
+    fun applyCheapest_inactiveInOtherReturnsBase() {
         val base = listOf(gas("a", 1.99), gas("b", 2.10), radar("r1"))
-        val fuelIds = setOf("gazole")
-
-        // Active cheapest in Fuel → stations only (priced).
-        val cheapest = MapPoiFilter.filterCheapest(base, fuelIds, isLuxembourg = false)
-        assertTrue(cheapest.all { it.poiCategory == PoiCategory.Gas })
-        assertTrue(cheapest.none { it.poiCategory == PoiCategory.Radar })
-
-        // After leaving Fuel (Other / radar), UI must treat cheapest as inactive and
-        // keep the unfiltered base list for amenity filtering — not the cheapest subset.
-        val searchMode = SearchMode.Other
-        val isCheapestFilterActive = false // cleared on mode leave
-        val displayed = if (isCheapestFilterActive && searchMode == SearchMode.Fuel) {
-            MapPoiFilter.filterCheapest(base, fuelIds, isLuxembourg = false)
-        } else {
-            base
-        }
+        val displayed = applyCheapestModeForMap(
+            basePois = base,
+            mode = CheapestStationsMode.TOP_6,
+            searchMode = SearchMode.Other,
+            settings = AppSettings(),
+            isLuxembourg = false,
+            fromLat = 48.85,
+            fromLon = 2.35,
+            headingDegrees = null,
+        )
         assertEquals(3, displayed.size)
         assertTrue(displayed.any { it.poiCategory == PoiCategory.Radar })
+    }
+
+    @Test
+    fun applyCheapest_fuelTop6FiltersStationsOnly() {
+        val base = listOf(gas("a", 1.99), gas("b", 2.10), gas("c", 1.80), radar("r1"))
+        val displayed = applyCheapestModeForMap(
+            basePois = base,
+            mode = CheapestStationsMode.TOP_6,
+            searchMode = SearchMode.Fuel,
+            settings = AppSettings(selectedMapEnergyTypes = setOf("gazole")),
+            isLuxembourg = false,
+            fromLat = 48.85,
+            fromLon = 2.35,
+            headingDegrees = null,
+        )
+        assertTrue(displayed.all { it.poiCategory == PoiCategory.Gas })
+        assertTrue(displayed.none { it.poiCategory == PoiCategory.Radar })
+        assertTrue(displayed.size <= 6)
+    }
+
+    @Test
+    fun shouldShowCheapestFab_hiddenInOther() {
+        assertFalse(
+            shouldShowCheapestFab(
+                SearchMode.Other,
+                CheapestStationsMode.TOP_6,
+                listOf(gas("a", 1.5)),
+            ),
+        )
+    }
+
+    @Test
+    fun shouldShowCheapestFab_visibleInFuelWithPrices() {
+        assertTrue(
+            shouldShowCheapestFab(
+                SearchMode.Fuel,
+                CheapestStationsMode.OFF,
+                listOf(gas("a", 1.5)),
+            ),
+        )
     }
 
     @Test
@@ -94,5 +155,13 @@ class CheapestFilterModeTransitionTest {
             .filter { it.matchesAllowedCategories(allowed, primaryOnly = true) }
         assertEquals(listOf("r1"), afterModeSwitch.map { it.id })
         assertFalse(afterModeSwitch.any { it.poiCategory == PoiCategory.Gas })
+    }
+
+    @Test
+    fun nextOnTap_fromPlusEntersTop6() {
+        assertEquals(
+            CheapestStationsMode.TOP_6,
+            CheapestStationsMode.OPEN_24H.nextOnTap(CheapestEnergyScope.Fuel),
+        )
     }
 }

@@ -2,6 +2,7 @@ package fr.geoking.gaston.poi
 
 import fr.geoking.gaston.api.routex.PoiAmenities
 import fr.geoking.gaston.shared.location.approxDistanceKm
+import fr.geoking.gaston.shared.location.estimateDrivingMinutes
 import fr.geoking.gaston.shared.location.haversineKm
 import fr.geoking.gaston.parking.ParkingRegion
 import kotlin.math.PI
@@ -564,7 +565,7 @@ fun List<PoiProviderError>.blockingMapErrors(): List<PoiProviderError> =
  * Aligned with [prix-carburants.gouv.fr](https://www.prix-carburants.gouv.fr/) fuel list.
  */
 object MapPoiFilter {
-    /** Phone cheapest-filter size; ties at the cutoff are kept. */
+    /** Legacy phone cheapest-filter size (toggle); ties at the cutoff are kept. */
     const val CHEAPEST_COUNT = 5
     const val MAX_POIS_PER_REQUEST = 50
 
@@ -658,9 +659,12 @@ object MapPoiFilter {
      * Phone (no location): at least [limit] cheapest, including price ties at the cutoff.
      * Luxembourg without a location returns every priced station (regulated prices).
      *
-     * With [fromLat]/[fromLon] (Android Auto): exactly [limit] stations, cheapest first,
-     * equal prices broken by distance (closest first). Luxembourg is treated the same —
-     * identical prices yield the closest stations.
+     * With [fromLat]/[fromLon] (Android Auto / phone modes): exactly [limit] stations,
+     * cheapest first, equal prices broken by distance (closest first). Luxembourg is treated
+     * the same — identical prices yield the closest stations.
+     *
+     * When [maxDriveMinutes] is set with a location, stations whose estimated drive time
+     * exceeds the cap are dropped before sorting/taking [limit].
      */
     fun filterCheapest(
         pois: List<Poi>,
@@ -669,12 +673,22 @@ object MapPoiFilter {
         fromLat: Double? = null,
         fromLon: Double? = null,
         limit: Int = CHEAPEST_COUNT,
+        maxDriveMinutes: Int? = null,
     ): List<Poi> {
         val originLat = fromLat
         val originLon = fromLon
         val pricedPois = pois.mapNotNull { poi ->
             val minPrice = poi.fuelPrices?.filter { !it.outOfStock && it.price > 0.0 && fuelNameToId(it.fuelName) in selectedFuelIds }
                 ?.minOfOrNull { it.price } ?: return@mapNotNull null
+            if (originLat != null && originLon != null && maxDriveMinutes != null) {
+                val driveMin = estimateDrivingMinutes(
+                    originLat,
+                    originLon,
+                    poi.latitude,
+                    poi.longitude,
+                )
+                if (driveMin > maxDriveMinutes.toDouble()) return@mapNotNull null
+            }
             val distanceKm = if (originLat != null && originLon != null) {
                 approxDistanceKm(originLat, originLon, poi.latitude, poi.longitude)
             } else {
@@ -682,10 +696,10 @@ object MapPoiFilter {
             }
             Triple(poi, minPrice, distanceKm)
         }
+        val hasLocation = originLat != null && originLon != null
 
         if (pricedPois.isEmpty()) return emptyList()
 
-        val hasLocation = originLat != null && originLon != null
         val sorted = if (hasLocation) {
             pricedPois.sortedWith(compareBy({ it.second }, { it.third }))
         } else {
@@ -705,6 +719,30 @@ object MapPoiFilter {
         val maxPrice = sorted[limit - 1].second
         return sorted.filter { it.second <= maxPrice }.map { it.first }
     }
+
+    /**
+     * Applies a phone [CheapestStationsMode] to [pois].
+     * Prefers GPS [fromLat]/[fromLon]; fall back to map center for time-limited modes.
+     *
+     * For Plus / smart modes prefer [CheapestStationsFilter.apply] with a full [CheapestFilterContext].
+     */
+    fun applyCheapestMode(
+        pois: List<Poi>,
+        selectedFuelIds: Set<String>,
+        isLuxembourg: Boolean,
+        mode: CheapestStationsMode,
+        fromLat: Double?,
+        fromLon: Double?,
+    ): List<Poi> = CheapestStationsFilter.apply(
+        pois = pois,
+        ctx = CheapestFilterContext(
+            mode = mode,
+            selectedFuelIds = selectedFuelIds,
+            isLuxembourg = isLuxembourg,
+            fromLat = fromLat,
+            fromLon = fromLon,
+        ),
+    )
 
     /**
      * Sorts [pois] by price (if [sortByPrice] and fuels selected) or distance from [lat]/[lon].

@@ -67,8 +67,14 @@ import fr.geoking.gaston.poi.PoiProviderType
 import fr.geoking.gaston.poi.PoiSearchRequest
 import fr.geoking.gaston.poi.PoiSearchResult
 import fr.geoking.gaston.poi.PoiCategory
+import fr.geoking.gaston.poi.CheapestStationsMode
 import fr.geoking.gaston.poi.MapPoiFilter
 import fr.geoking.gaston.poi.calculateBoundsFromMapViewport
+import fr.geoking.gaston.ui.map.CheapestStationsFab
+import fr.geoking.gaston.ui.map.applyCheapestModeForMap
+import fr.geoking.gaston.ui.map.coerceCheapestModeForScope
+import fr.geoking.gaston.ui.map.shouldShowCheapestFab
+import fr.geoking.gaston.ui.map.toCheapestEnergyScope
 import fr.geoking.gaston.filterPoisByViewport
 import fr.geoking.gaston.poi.anyProvidesElectric
 import fr.geoking.gaston.poi.anyProvidesFuel
@@ -191,7 +197,7 @@ fun MapScreen(
     var addPoiInitialLng by remember { mutableStateOf<Double?>(null) }
     var addPoiExistingCommunityId by remember { mutableStateOf<String?>(null) }
     var showFavoritesOnly by remember { mutableStateOf(false) }
-    var isCheapestFilterActive by remember { mutableStateOf(false) }
+    var cheapestMode by remember { mutableStateOf(CheapestStationsMode.OFF) }
     var showAddressSearch by remember { mutableStateOf(false) }
     var favoriteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val billingManager = org.koin.compose.koinInject<fr.geoking.gaston.premium.BillingManager>()
@@ -400,38 +406,48 @@ fun MapScreen(
     }
 
     val currentSearchMode = rememberSearchMode(settings)
-    // Cheapest FAB is Fuel-only — clear it when leaving Essence so station pins
-    // cannot survive a switch to Lieux / Zone de danger.
-    LaunchedEffect(currentSearchMode) {
-        if (currentSearchMode != SearchMode.Fuel && isCheapestFilterActive) {
-            isCheapestFilterActive = false
+    val cheapestEnergyScope = currentSearchMode.toCheapestEnergyScope()
+    // Reset incompatible cheapest mode when leaving Fuel / EV (radar isolation).
+    LaunchedEffect(cheapestEnergyScope) {
+        val coerced = coerceCheapestModeForScope(cheapestMode, cheapestEnergyScope)
+        if (coerced != cheapestMode) {
+            cheapestMode = coerced
             poiSortOrder = fr.geoking.gaston.ui.map.PoiSortOrder.Distance
         }
     }
 
+    val cheapestOriginLat = userLat ?: cameraTarget.latitude
+    val cheapestOriginLon = userLon ?: cameraTarget.longitude
+
     /**
-     * The list of POIs currently displayed on the map and in the bottom sheet.
-     * When [isCheapestFilterActive] is true, we filter this list to only include the top 5 cheapest stations
-     * (including ties) among those currently in the viewport.
+     * POIs on the map and in the bottom sheet — same list (carte ↔ menu).
+     * Cheapest mode applied via [applyCheapestModeForMap] after viewport cull.
      */
     val filteredPois = remember(
         basePois,
-        isCheapestFilterActive,
+        cheapestMode,
         settings,
         isLuxembourg,
         currentSearchMode,
+        cheapestOriginLat,
+        cheapestOriginLon,
+        userHeading,
     ) {
-        if (isCheapestFilterActive && currentSearchMode == SearchMode.Fuel) {
-            val fuelIds = settings.effectiveMapEnergyFilterIds() - "electric"
-            MapPoiFilter.filterCheapest(basePois, fuelIds, isLuxembourg)
-        } else {
-            basePois
-        }
+        applyCheapestModeForMap(
+            basePois = basePois,
+            mode = cheapestMode,
+            searchMode = currentSearchMode,
+            settings = settings,
+            isLuxembourg = isLuxembourg,
+            fromLat = cheapestOriginLat,
+            fromLon = cheapestOriginLon,
+            headingDegrees = userHeading,
+        )
     }
 
     val cheapestStationsToast = stringResource(R.string.cheapest_stations_toast, filteredPois.size)
-    LaunchedEffect(isCheapestFilterActive) {
-        if (isCheapestFilterActive) {
+    LaunchedEffect(cheapestMode) {
+        if (cheapestMode.isActive) {
             Toast.makeText(context, cheapestStationsToast, Toast.LENGTH_SHORT).show()
         }
     }
@@ -477,26 +493,20 @@ fun MapScreen(
             favoritesFilterEnabled = settings.isLoggedIn && favoritesRepo != null,
             showAds = showAds,
             floatingActionButton = {
-                if (currentSearchMode == SearchMode.Fuel && (isCheapestFilterActive || basePois.any { !it.fuelPrices.isNullOrEmpty() })) {
-                    FloatingActionButton(
-                        onClick = {
-                            if (isCheapestFilterActive) {
-                                isCheapestFilterActive = false
+                if (shouldShowCheapestFab(currentSearchMode, cheapestMode, basePois)) {
+                    CheapestStationsFab(
+                        mode = cheapestMode,
+                        energyScope = cheapestEnergyScope,
+                        onModeChange = { next ->
+                            cheapestMode = next
+                            if (next.isActive) {
+                                poiSortOrder = fr.geoking.gaston.ui.map.PoiSortOrder.Price
+                            } else {
                                 poiSortOrder = fr.geoking.gaston.ui.map.PoiSortOrder.Distance
                                 selectedPoi = null
-                            } else {
-                                isCheapestFilterActive = true
-                                poiSortOrder = fr.geoking.gaston.ui.map.PoiSortOrder.Price
                             }
                         },
-                        containerColor = if (isCheapestFilterActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = if (isCheapestFilterActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer
-                    ) {
-                        Icon(
-                            painter = androidx.compose.ui.res.painterResource(R.drawable.ic_cheapest_price),
-                            contentDescription = stringResource(R.string.action_show_cheapest_list)
-                        )
-                    }
+                    )
                 }
             }
         ) { padding ->
@@ -668,7 +678,7 @@ fun MapScreen(
                                 pos.x.toFloat() to pos.y.toFloat()
                             }
                             if (nearestPoi != null) {
-                                if (selectedPoi == null && !isCheapestFilterActive) {
+                                if (selectedPoi == null && !cheapestMode.isActive) {
                                     poiSortOrder = fr.geoking.gaston.ui.map.PoiSortOrder.Distance
                                 }
                                 selectedPoi = nearestPoi
@@ -783,7 +793,7 @@ fun MapScreen(
                                 // SDK consumes marker taps before onMapClick; select here.
                                 // Near-miss taps use PhoneMapPoiHitTest in onMapClick.
                                 onClick = {
-                                    if (selectedPoi == null && !isCheapestFilterActive) {
+                                    if (selectedPoi == null && !cheapestMode.isActive) {
                                         poiSortOrder = fr.geoking.gaston.ui.map.PoiSortOrder.Distance
                                     }
                                     selectedPoi = poi
@@ -964,7 +974,7 @@ fun MapScreen(
             selectedPoi = selectedPoi,
             onSelectedPoiChange = {
                 selectedPoi = it
-                if (it == null && !isCheapestFilterActive) {
+                if (it == null && !cheapestMode.isActive) {
                     poiSortOrder = fr.geoking.gaston.ui.map.PoiSortOrder.Distance
                 }
             },
