@@ -177,6 +177,27 @@ test("decidePriceRefresh defers small changes until min interval", () => {
   assert.equal(d.reason, "below_change_threshold");
 });
 
+test("decidePriceRefresh still defers small changes before the longer min interval", () => {
+  const stations = [
+    {
+      id: "1",
+      fuels: [{ name: "Gazole", price: 1.99, updatedAt: "2026-12-28 10:05:00" }],
+    },
+  ];
+  const d = decidePriceRefresh({
+    now: new Date("2026-12-28T10:00:00Z"), // 60 min after publish — below 120
+    skipNightCheck: true,
+    previousManifest: {
+      sourcePriceSetHash: "old",
+      sourceMaxMaj: "2026-12-28 09:00:00",
+      generatedAt: "2026-12-28T09:00:00.000Z",
+    },
+    stations,
+  });
+  assert.equal(d.action, "skip");
+  assert.equal(d.reason, "below_change_threshold");
+});
+
 test("decidePriceRefresh publishes small changes after min interval", () => {
   const stations = [
     {
@@ -185,7 +206,7 @@ test("decidePriceRefresh publishes small changes after min interval", () => {
     },
   ];
   const d = decidePriceRefresh({
-    now: new Date("2026-12-28T09:50:00Z"), // 50 min after publish
+    now: new Date("2026-12-28T11:05:00Z"), // 125 min after publish
     skipNightCheck: true,
     previousManifest: {
       sourcePriceSetHash: "old",
@@ -197,6 +218,7 @@ test("decidePriceRefresh publishes small changes after min interval", () => {
   assert.equal(d.action, "publish");
   assert.equal(d.reason, "min_interval_any_change");
   assert.ok(d.minutesSincePublish >= MIN_MINUTES_ANY_CHANGE);
+  assert.ok(d.minutesSincePublish < MAX_STALENESS_MINUTES);
 });
 
 test("decidePriceRefresh publishes at max staleness with any change", () => {
@@ -236,4 +258,35 @@ test("decidePriceRefresh publishes when no previous manifest", () => {
   });
   assert.equal(d.action, "publish");
   assert.equal(d.reason, "no_previous_manifest");
+});
+
+test("decidePriceRefresh force publishes even when price set unchanged", () => {
+  const stations = [
+    {
+      id: "1",
+      fuels: [{ name: "Gazole", price: 1.5, updatedAt: "2026-12-28 10:00:00" }],
+    },
+  ];
+  const hash = priceSetHash(stations);
+  const d = decidePriceRefresh({
+    now: new Date("2026-12-28T10:00:00Z"),
+    skipNightCheck: true,
+    force: true,
+    previousManifest: {
+      sourcePriceSetHash: hash,
+      sourceMaxMaj: "2026-12-28 10:00:00",
+      generatedAt: "2026-12-28T09:00:00.000Z",
+      sourceLastModified: "lm",
+    },
+    sourceLastModified: "lm",
+    stations,
+  });
+  assert.equal(d.action, "publish");
+  assert.equal(d.reason, "forced");
+});
+
+test("MIN_MINUTES_ANY_CHANGE is longer than 45 and below staleness", () => {
+  assert.ok(MIN_MINUTES_ANY_CHANGE > 45);
+  assert.ok(MIN_MINUTES_ANY_CHANGE <= MAX_STALENESS_MINUTES);
+  assert.equal(MIN_STATIONS_CHANGED, 25);
 });

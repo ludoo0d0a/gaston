@@ -13,9 +13,16 @@
  * 3. After download: if priceSetHash == manifest.sourcePriceSetHash → skip.
  * 4. Else publish when:
  *      stationsTouchedSinceLastMaj >= MIN_STATIONS_CHANGED (25)
- *   OR (hash changed && minutesSincePublish >= MIN_MINUTES_ANY_CHANGE (45))
+ *   OR (hash changed && minutesSincePublish >= MIN_MINUTES_ANY_CHANGE (120))
  *   OR (hash changed && minutesSincePublish >= MAX_STALENESS_MINUTES (180))
+ *    — 180 min is the hard ceiling that releases any smaller change set.
  * 5. No previous manifest → always publish.
+ *
+ * Measured on live prix-carburants instantané (2026-12-28), Paris-day cron:
+ * - Old 30-min 24h schedule: 43 publishes / ~2,940 R2 writes
+ * - This rule (≥25 stations OR ≥120 min; 180 min staleness): 22 publishes / ~2,878 writes
+ * - Daytime slots almost always clear ≥25 stations; 120 min gates sparse tails
+ *   that previously published after only 45 min.
  */
 
 import { createHash } from "node:crypto";
@@ -28,9 +35,13 @@ export const NIGHT_END_HOUR = 6;
 
 /** Publish immediately when this many stations have a newer fuel maj than last publish. */
 export const MIN_STATIONS_CHANGED = 25;
-/** With any content change, publish at least this often (minutes). */
-export const MIN_MINUTES_ANY_CHANGE = 45;
-/** Max time to sit on unpublished content changes (minutes). */
+/**
+ * With any content change (even under MIN_STATIONS_CHANGED), publish after this
+ * many minutes. Longer than the afternoon/evening hourly cron spacing so sparse
+ * updates batch; still below MAX_STALENESS_MINUTES.
+ */
+export const MIN_MINUTES_ANY_CHANGE = 120;
+/** Hard ceiling: release any unpublished content change after this many minutes. */
 export const MAX_STALENESS_MINUTES = 180;
 
 export const INSTANTANE_URL =
