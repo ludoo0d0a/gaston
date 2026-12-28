@@ -24,8 +24,12 @@ fun autoProvidersForCountries(
         val fuelProvider = if (wantFuel) {
             when (iso) {
                 "FR" -> {
-                    resolved.add(PoiProviderType.GasApi)
-                    PoiProviderType.Etalab
+                    if (FeatureFlag.CLOUDFLARE_FUEL_FR_API) {
+                        PoiProviderType.CloudflareFuelFr
+                    } else {
+                        resolved.add(PoiProviderType.GasApi)
+                        PoiProviderType.Etalab
+                    }
                 }
                 "GB", "UK" -> PoiProviderType.UkCma
                 "IT" -> PoiProviderType.ItalyMimit

@@ -37,6 +37,7 @@ class FeatureFlagTest {
         assertFalse(FeatureFlag.MAINTENANCE)
         assertFalse(FeatureFlag.PRICE_ESTIMATION)
         assertFalse(FeatureFlag.NETWORK)
+        assertFalse(FeatureFlag.CLOUDFLARE_FUEL_FR_API)
     }
 
     @Test

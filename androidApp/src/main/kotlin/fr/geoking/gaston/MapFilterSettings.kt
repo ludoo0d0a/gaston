@@ -254,13 +254,43 @@ fun AppSettings.effectiveProviders(countryCodes: List<String> = emptyList()): Se
         withoutTraffic.filterNot { it.providesRadar }.toSet()
     }
 
-    val withIrveFrFlag = withoutRadar.applyIrveFrCloudflareTilesFlag(
+    val withFuelFrApi = applyCloudflareFuelFrToggle(withoutRadar, wantFuel, enabledCountries)
+    val withIrveFrFlag = withFuelFrApi.applyIrveFrCloudflareTilesFlag(
         countryCodes = enabledCountries,
     )
     if (useVehicleFilter && fuelCard == FuelCard.Routex) {
         return withIrveFrFlag + setOf(PoiProviderType.Routex, PoiProviderType.Overpass)
     }
     return withIrveFrFlag
+}
+
+/**
+ * When [FeatureFlag.CLOUDFLARE_FUEL_FR_API] is on and FR fuel is wanted, use R2 tiles
+ * instead of Etalab / gas-api.ovh. When off, never call the Cloudflare fuel endpoint.
+ */
+internal fun applyCloudflareFuelFrToggle(
+    providers: Set<PoiProviderType>,
+    wantFuel: Boolean,
+    enabledCountries: List<String>,
+): Set<PoiProviderType> {
+    val frInScope = enabledCountries.any { it.equals("FR", ignoreCase = true) }
+    val hasLocalFrFuel = providers.any {
+        it == PoiProviderType.Etalab ||
+            it == PoiProviderType.GasApi ||
+            it == PoiProviderType.DataGouvPrixQuotidien ||
+            it == PoiProviderType.CloudflareFuelFr
+    }
+    return if (FeatureFlag.CLOUDFLARE_FUEL_FR_API && wantFuel && (frInScope || hasLocalFrFuel)) {
+        providers -
+            setOf(
+                PoiProviderType.Etalab,
+                PoiProviderType.GasApi,
+                PoiProviderType.DataGouvPrixQuotidien,
+            ) +
+            PoiProviderType.CloudflareFuelFr
+    } else {
+        providers - PoiProviderType.CloudflareFuelFr
+    }
 }
 
 /** ISO country codes for [latitude]/[longitude] when it falls in known [ParkingRegion]s or within 10km of their borders. */

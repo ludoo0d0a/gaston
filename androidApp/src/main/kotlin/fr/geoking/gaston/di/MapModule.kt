@@ -75,6 +75,7 @@ import fr.geoking.gaston.api.us.UsaEiaProvider
 import fr.geoking.gaston.api.dgeg.PortugalDgegProvider
 import fr.geoking.gaston.api.finland.PolttoaineProvider
 import fr.geoking.gaston.api.fuelo.FueloProvider
+import fr.geoking.gaston.api.cloudflare.CloudflareFuelFrProvider
 import fr.geoking.gaston.api.gas.GasApiProvider
 import fr.geoking.gaston.api.greece.GreeceFuelGRProvider
 import fr.geoking.gaston.api.ireland.IrelandPickAPumpProvider
@@ -163,6 +164,14 @@ val mapModule = module {
     }
     single<PoiProvider>(named("gasapi")) {
         GasApiProvider(get(), radiusKm = 10, limit = 100)
+    }
+    single<PoiProvider>(named("cloudflare_fuel_fr")) {
+        CloudflareFuelFrProvider(
+            client = get(),
+            baseUrl = BuildConfig.GASTON_API_BASE_URL,
+            apiKey = BuildConfig.GASTON_API_KEY,
+            radiusKm = 15,
+        )
     }
     single<PoiProvider>(named("ukcma")) {
         UkCmaFuelProvider(get(), radiusKm = 15, limit = 200)
@@ -492,6 +501,7 @@ val mapModule = module {
             routex = get(named("routex")),
             dataGouvPrixCarburant = get(named("datagouvprixcarburant")),
             gasApi = get(named("gasapi")),
+            cloudflareFuelFr = get(named("cloudflare_fuel_fr")),
             dataGouv = get(named("datagouv")),
             ukCma = get(named("ukcma")),
             italyMimit = get(named("mimit")),

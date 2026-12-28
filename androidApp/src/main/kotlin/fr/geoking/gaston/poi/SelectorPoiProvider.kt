@@ -2,6 +2,7 @@ package fr.geoking.gaston.poi
 
 import android.util.Log
 import fr.geoking.gaston.AppSettings
+import fr.geoking.gaston.FeatureFlag
 import fr.geoking.gaston.StationMapFilters
 import fr.geoking.gaston.effectiveProviders
 import fr.geoking.gaston.SettingsManager
@@ -52,6 +53,7 @@ class SelectorPoiProvider(
     private val routex: PoiProvider,
     private val dataGouvPrixCarburant: PoiProvider,
     private val gasApi: PoiProvider,
+    private val cloudflareFuelFr: PoiProvider,
     private val dataGouv: PoiProvider,
     private val ukCma: PoiProvider,
     private val italyMimit: PoiProvider,
@@ -237,6 +239,7 @@ class SelectorPoiProvider(
         PoiProviderType.Routex -> routex
         PoiProviderType.Etalab -> dataGouvPrixCarburant
         PoiProviderType.GasApi -> gasApi
+        PoiProviderType.CloudflareFuelFr -> cloudflareFuelFr
         PoiProviderType.DataGouvPrixQuotidien -> dataGouv
         PoiProviderType.UkCma -> ukCma
         PoiProviderType.ItalyMimit -> italyMimit
@@ -1882,6 +1885,9 @@ class SelectorPoiProvider(
         longitude: Double,
         viewport: MapViewport?
     ): List<Poi> {
+        // Cloudflare fuel-fr tiles already carry enseigne — no Overpass brand enrich.
+        if (FeatureFlag.CLOUDFLARE_FUEL_FR_API) return pois
+
         val gasStations = pois.filter { it.poiCategory == PoiCategory.Gas }
         if (gasStations.isEmpty()) return pois
 

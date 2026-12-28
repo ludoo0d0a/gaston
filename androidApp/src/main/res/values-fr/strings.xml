@@ -465,6 +465,7 @@
     <string name="provider_routex">Routex</string>
     <string name="provider_etalab">data.gouv.fr (carburant instantané)</string>
     <string name="provider_gasapi">gas-api.ovh</string>
+    <string name="provider_cloudflare_fuel_fr">Cloudflare essence FR (tuiles R2)</string>
     <string name="provider_datagouv">data.gouv.fr (carburant quotidien)</string>
     <string name="provider_uk_cma">UK Fuel Finder (CMA)</string>
     <string name="provider_italy_mimit">MIMIT (Italie officiel)</string>

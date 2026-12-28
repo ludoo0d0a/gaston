@@ -140,6 +140,8 @@ enum class PoiProviderType(
     Routex(providesFuel = true),
     Etalab(providesFuel = true),
     GasApi(providesFuel = true),
+    /** French fuel stations from Cloudflare R2 geohash tiles (brand-enriched). */
+    CloudflareFuelFr(providesFuel = true),
     DataGouvPrixQuotidien(providesFuel = true),
     /** UK interim fuel price open data scheme (CMA / Fuel Finder retailer feeds). */
     UkCma(providesFuel = true),
@@ -259,6 +261,7 @@ val PoiProviderType.isBulkFileDownload: Boolean
 
 private val POI_DATA_SOURCES_DISABLED_FOR_USER_SELECTION: Set<PoiProviderType> = setOf(
     PoiProviderType.DataGouvPrixQuotidien,
+    PoiProviderType.CloudflareFuelFr, // toggled via FeatureFlag.CLOUDFLARE_FUEL_FR_API
     PoiProviderType.Overpass, // OSM enrich remains available via RadarOsmEnricher; map amenity source hidden for now
 )
 
