@@ -1,0 +1,7 @@
+id_pdc_itinerance,id_station_itinerance,nom_station,nom_operateur,nom_enseigne,adresse_station,coordonneesXY,puissance_nominale,prise_type_2,prise_type_combo_ccs,prise_type_chademo,prise_type_ef,prise_type_autre,implantation_station
+FR*PDC*001,FR*STA*001,Station Metz Nord,Izivia,TotalEnergies,"Avenue de Thionville, Metz","[6.175,49.133]",22,true,false,false,true,false,Voirie
+FR*PDC*002,FR*STA*001,Station Metz Nord,Izivia,TotalEnergies,"Avenue de Thionville, Metz","[6.175,49.133]",50,false,true,false,false,false,Voirie
+FR*PDC*003,FR*STA*002,Aire de l'Autoroute A4 Est,FASTNED,Fastned,"Aire A4, Phalsbourg","[7.258,48.768]",150,false,true,true,false,false,Station dédiée à la recharge rapide sur autoroute
+FR*PDC*004,FR*STA*002,Aire de l'Autoroute A4 Est,FASTNED,Fastned,"Aire A4, Phalsbourg","[7.258,48.768]",300,false,true,false,false,false,Station dédiée à la recharge rapide sur autoroute
+FR*PDC*005,FR*STA*003,Belib Poissonnière,Belib,Belib,"Rue du Faubourg Poissonnière, Paris","[2.348,48.873]",7,true,false,false,true,false,Voirie
+FR*PDC*006,,Orphan PDC No Station,Unknown,Unknown,"Somewhere, Lyon","[4.835,45.764]",11,true,false,false,false,false,Voirie

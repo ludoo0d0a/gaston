@@ -19,10 +19,11 @@ import androidx.room.RoomDatabase
         RoadPolylineEntity::class,
         RadarCorridorEntity::class,
         RadarTileEntity::class,
+        IrveFrTileEntity::class,
         SupermarketEnrichRegionEntity::class,
         OsmFuelEnrichRegionEntity::class,
     ],
-    version = 18,
+    version = 19,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -39,6 +40,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun roadCacheDao(): RoadCacheDao
     abstract fun radarCorridorDao(): RadarCorridorDao
     abstract fun radarTileDao(): RadarTileDao
+    abstract fun irveFrTileDao(): IrveFrTileDao
     abstract fun supermarketEnrichRegionDao(): SupermarketEnrichRegionDao
     abstract fun osmFuelEnrichRegionDao(): OsmFuelEnrichRegionDao
 }

@@ -36,6 +36,11 @@ import {
   putR2TileJson,
 } from "./r2Tiles";
 import { assembleFromTiles } from "./radarTileServe";
+import {
+  getIrveFrCellTile,
+  getIrveFrTilesManifest,
+} from "./irveFrTiles";
+import { assembleIrveFrFromTiles } from "./irveFrServe";
 import { estimateTollFromEnv } from "./toll";
 import { searchZones } from "./zones";
 
@@ -250,6 +255,126 @@ async function handleFetch(
           "cache-control": "public, max-age=60, stale-while-revalidate=600",
           etag,
           "x-gaston-dataset-version": manifest.version,
+        },
+      }),
+    );
+  }
+
+  // French IRVE station tiles (R2) — same auth / ETag conventions as radar tiles.
+  if (request.method === "GET" && url.pathname === "/v1/stations/irve-fr/manifest") {
+    const tileAuth = await requireAppOrWebDataAccess(request, env);
+    if (tileAuth) return withCors(tileAuth);
+    const manifest = await getIrveFrTilesManifest(env);
+    if (!manifest) {
+      return withCors(
+        jsonError(404, "no_manifest", "IRVE FR tiles manifest not published yet"),
+      );
+    }
+    const etag = `W/"irve-fr-manifest:${manifest.version}"`;
+    if (etagMatches(request.headers.get("if-none-match"), etag)) {
+      return withCors(notModifiedResponse(etag, manifest.version));
+    }
+    return withCors(
+      new Response(JSON.stringify(manifest), {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "public, max-age=60",
+          etag,
+          "x-gaston-dataset-version": manifest.version,
+          "x-gaston-cache": "r2-irve-fr-manifest",
+        },
+      }),
+    );
+  }
+
+  if (
+    request.method === "GET" &&
+    url.pathname.startsWith("/v1/stations/irve-fr/tiles/")
+  ) {
+    const tileAuth = await requireAppOrWebDataAccess(request, env);
+    if (tileAuth) return withCors(tileAuth);
+    const cell = decodeURIComponent(
+      url.pathname.slice("/v1/stations/irve-fr/tiles/".length),
+    );
+    if (!cell || cell.includes("/")) {
+      return withCors(
+        jsonError(400, "bad_cell", "Expected /v1/stations/irve-fr/tiles/{geohash}"),
+      );
+    }
+    const manifest = await getIrveFrTilesManifest(env);
+    if (!manifest?.version) {
+      return withCors(jsonError(404, "no_manifest", "No IRVE FR tile manifest"));
+    }
+    const etag = `W/"irve-fr:${manifest.version}:${cell}"`;
+    if (etagMatches(request.headers.get("if-none-match"), etag)) {
+      return withCors(notModifiedResponse(etag, manifest.version));
+    }
+    const tile = await getIrveFrCellTile(env, cell);
+    if (!tile) {
+      return withCors(jsonError(404, "no_tile", `No IRVE FR tile for cell ${cell}`));
+    }
+    return withCors(
+      new Response(JSON.stringify(tile), {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "public, max-age=60, stale-while-revalidate=600",
+          etag,
+          "x-gaston-dataset-version": manifest.version,
+        },
+      }),
+    );
+  }
+
+  // Optional bbox/radius assemble from intersecting IRVE tiles (still 0 D1).
+  if (request.method === "GET" && url.pathname === "/v1/stations/irve-fr") {
+    const tileAuth = await requireAppOrWebDataAccess(request, env);
+    if (tileAuth) return withCors(tileAuth);
+    const parsed = parseSearchParams(url);
+    if ("error" in parsed) {
+      return withCors(jsonError(400, "bad_request", parsed.error));
+    }
+    const minLatRaw = url.searchParams.get("min_lat");
+    const maxLatRaw = url.searchParams.get("max_lat");
+    const minLonRaw = url.searchParams.get("min_lon");
+    const maxLonRaw = url.searchParams.get("max_lon");
+    const minLat = minLatRaw == null ? NaN : Number(minLatRaw);
+    const maxLat = maxLatRaw == null ? NaN : Number(maxLatRaw);
+    const minLon = minLonRaw == null ? NaN : Number(minLonRaw);
+    const maxLon = maxLonRaw == null ? NaN : Number(maxLonRaw);
+    const hasBbox =
+      Number.isFinite(minLat) &&
+      Number.isFinite(maxLat) &&
+      Number.isFinite(minLon) &&
+      Number.isFinite(maxLon);
+    const box = hasBbox
+      ? { minLat, maxLat, minLon, maxLon }
+      : bboxAround(parsed.lat, parsed.lon, Math.min(50, parsed.radiusKm || 15));
+    const assembled = await assembleIrveFrFromTiles(env, {
+      minLat: box.minLat,
+      maxLat: box.maxLat,
+      minLon: box.minLon,
+      maxLon: box.maxLon,
+    });
+    if (!assembled) {
+      return withCors(
+        jsonError(404, "no_manifest", "IRVE FR tiles not published yet"),
+      );
+    }
+    const etag = `W/"irve-fr-bbox:${assembled.version}:${assembled.cells.join("+")}"`;
+    if (etagMatches(request.headers.get("if-none-match"), etag)) {
+      return withCors(notModifiedResponse(etag, assembled.version));
+    }
+    return withCors(
+      new Response(JSON.stringify(assembled.body), {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "public, max-age=60, stale-while-revalidate=600",
+          etag,
+          "x-gaston-dataset-version": assembled.version,
+          "x-gaston-cache": "r2-irve-fr-bbox",
         },
       }),
     );

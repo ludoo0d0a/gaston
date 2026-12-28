@@ -26,8 +26,9 @@
     "ingest:radar-approaches-overture": "OVERTURE_FIXTURE=1 node scripts/ingest/run.mjs --source=radar-approaches-overture --local",
     "seed:audun": "node scripts/ingest/seed-audun-demo.mjs --local",
     "check": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test scripts/ingest/lib/*.test.mjs scripts/tiles/*.test.mjs src/*.test.ts",
-    "tiles": "node scripts/tiles/run.mjs --fixture --dry-run"
+    "test": "node --experimental-strip-types --test scripts/ingest/lib/*.test.mjs scripts/tiles/*.test.mjs scripts/stations/irve-fr/*.test.mjs src/*.test.ts",
+    "tiles": "node scripts/tiles/run.mjs --fixture --dry-run",
+    "tiles:irve-fr": "node scripts/stations/irve-fr/run.mjs --fixture --dry-run"
   },
   "devDependencies": {
     "@types/node": "^22.18.6",
