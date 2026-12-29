@@ -219,15 +219,14 @@ body {
 }
 .pop-actions {
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 0.4rem;
-  align-items: center;
+  grid-template-columns: 1fr;
   margin-top: 0.15rem;
 }
 .pop-cta {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 100%;
   min-height: 2.35rem;
   padding: 0.4rem 0.85rem;
   border-radius: 999px;
@@ -461,19 +460,6 @@ body {
   color: var(--ink);
 }
 .maplibregl-popup-content strong { display: block; margin-bottom: 0.2rem; }
-.maplibregl-popup-content .pop-clear {
-  margin: 0;
-  font: 600 0.78rem var(--font);
-  padding: 0.4rem 0.65rem;
-  border: 0;
-  border-radius: 999px;
-  background: var(--md-sys-color-secondary-container);
-  color: var(--md-sys-color-on-secondary-container);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.maplibregl-popup-content .pop-m3 .pop-clear { width: auto; }
-
 /* Desktop: side sheet */
 @media (min-width: 900px) {
   .layout {

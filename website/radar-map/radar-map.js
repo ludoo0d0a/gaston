@@ -1,16 +1,23 @@
 /**
  * Gaston radar map — calls Worker GET /v1/public/radar-map (never APP_API_KEY).
  * Normal use: pan/zoom refreshes the viewport (debounced, cancellable), up to 200.
- * Selecting a radar isolates its corridor; Esc / map click / popup close restores.
+ * Selecting a radar isolates its corridor; Esc / empty-map tap restores.
+ * Drag/zoom must not clear; another radar tap switches the popup.
  * Dev controls (API / clé / Charger) only on localhost or ?dev=1.
  */
 import { mountAppNav } from "./lib/appNav.js";
 import { classifyLoadError, fetchJson } from "./lib/fetchJson.js";
+import { formatSpeedCompact } from "./lib/formatSpeed.js";
 import { readResponseJson } from "./lib/httpJson.js";
 import {
   clearPanel,
   renderPanelMessage,
 } from "./lib/panelState.js";
+import {
+  buildRadarPopupHtml,
+  shouldClearSelectionOnMapClick,
+  shouldRestoreOverlaysOnPopupClose,
+} from "./lib/radarPopup.js";
 import { registerAppServiceWorker } from "./lib/registerSw.js";
 import { getAnyTileNear, getTile, putTile } from "./lib/tileCache.js";
 import {
@@ -106,7 +113,8 @@ geolocateCtrl.on("error", () => {
 });
 
 let popup = new maplibregl.Popup({
-  closeButton: true,
+  closeButton: false,
+  closeOnClick: false,
   maxWidth: "min(300px, 88vw)",
   className: "radar-popup",
   offset: 14,
@@ -121,6 +129,8 @@ let overlayHandlersBound = false;
 /** True once the user pans/zooms — GPS auto-center must not override. */
 let userMovedMap = false;
 let gpsCentered = false;
+/** Touch/desktop: pan/zoom must not clear selection if a click follows. */
+let gestureWasPanOrZoom = false;
 
 function ensureOverlayLayers() {
   if (!map.getSource("danger-zones")) {
@@ -187,15 +197,37 @@ function ensureOverlayLayers() {
 function bindOverlayHandlersOnce() {
   if (overlayHandlersBound) return;
   overlayHandlersBound = true;
+  const markGesture = () => {
+    gestureWasPanOrZoom = true;
+  };
+  map.on("dragstart", markGesture);
+  map.on("zoomstart", markGesture);
+  map.on("rotatestart", markGesture);
+  map.on("pitchstart", markGesture);
+  map.getCanvas().addEventListener(
+    "pointerdown",
+    () => {
+      gestureWasPanOrZoom = false;
+    },
+    { passive: true },
+  );
   map.on("click", "radar-circle", (e) => {
     const f = e.features?.[0];
     if (!f) return;
     e.originalEvent?.stopPropagation?.();
+    gestureWasPanOrZoom = false;
     focusRadar(f.properties.id, { fly: false });
   });
   map.on("click", (e) => {
-    const hits = map.queryRenderedFeatures(e.point, { layers: ["radar-circle"] });
-    if (hits.length === 0) clearSelection();
+    const hits = map.queryRenderedFeatures(e.point, {
+      layers: ["radar-circle"],
+    });
+    const clear = shouldClearSelectionOnMapClick({
+      radarHitCount: hits.length,
+      gestureWasPanOrZoom,
+    });
+    gestureWasPanOrZoom = false;
+    if (clear) clearSelection();
   });
   map.on("mouseenter", "radar-circle", () => {
     map.getCanvas().style.cursor = "pointer";
@@ -208,7 +240,9 @@ function bindOverlayHandlersOnce() {
     scheduleViewportFetch();
   });
   popup.on("close", () => {
-    if (selectedId) clearSelection({ keepPopup: true });
+    if (shouldRestoreOverlaysOnPopupClose(selectedId)) {
+      clearSelection({ keepPopup: true });
+    }
   });
 }
 
@@ -644,7 +678,7 @@ function renderData(data) {
     const distLabel =
       distKm < 1 ? `${Math.round(distKm * 1000)} m` : `${distKm.toFixed(1)} km`;
     const typeLabel = cat.label || r.type || r.kind || "radar";
-    const vma = r.vma ?? props.vma ?? "?";
+    const vmaLabel = formatSpeedCompact(r.vma ?? props.vma);
     const color = cat.color || "#c62828";
     const detailHref = radarDetailHref(r);
     const editHref = radarEditHref(r);
@@ -652,7 +686,7 @@ function renderData(data) {
       ? `<a class="row-edit" href="${escapeHtml(editHref)}" title="modifier">✎</a>`
       : "";
     li.innerHTML = `
-      <span class="vma-badge" title="VMA" style="--cat-color:${escapeHtml(color)}">${escapeHtml(String(vma))}</span>
+      <span class="vma-badge" title="VMA" style="--cat-color:${escapeHtml(color)}">${escapeHtml(vmaLabel)}</span>
       <div class="row-main">
         <div class="row-title"><i class="cat-dot" style="background:${escapeHtml(color)}"></i>${escapeHtml(typeLabel)}${road ? ` · ${escapeHtml(String(road))}` : ""}</div>
         <div class="row-meta">${escapeHtml(String(place))}${place && dirLabel ? " · " : ""}${escapeHtml(String(dirLabel))}</div>
@@ -862,38 +896,21 @@ function focusRadar(id, { fly = true } = {}) {
   const cat = r.category || {};
   const color = cat.color || "#c62828";
   const addr = humanAddress(r);
-  const vma = r.vma ?? r.props?.vma;
   const detailHref = radarDetailHref(r);
-  const pills = [
-    `<span class="pop-pill" style="--pill-color:${escapeHtml(color)}">${escapeHtml(cat.label || r.type || "Radar")}</span>`,
-  ];
-  if (vma != null && vma !== "") {
-    pills.push(
-      `<span class="pop-pill pop-pill-tonal">${escapeHtml(String(vma))} km/h</span>`,
-    );
-  }
   popup
     .setLngLat([r.lon, r.lat])
     .setHTML(
-      `<div class="pop pop-m3">` +
-        `<div class="pop-pills">${pills.join("")}</div>` +
-        (addr
-          ? `<p class="pop-address">${escapeHtml(addr)}</p>`
-          : `<p class="pop-address pop-address-muted">Adresse non renseignée</p>`) +
-        `<p class="pop-approach">${escapeHtml(approachSummary(approaches))}</p>` +
-        `<div class="pop-actions">` +
-        `<a class="pop-cta" href="${escapeHtml(detailHref)}">Détails →</a>` +
-        `<button type="button" class="pop-clear" id="popClear">Tout afficher</button>` +
-        `</div>` +
-        `</div>`,
+      buildRadarPopupHtml({
+        typeLabel: cat.label || r.type || "Radar",
+        color,
+        vma: r.vma ?? r.props?.vma,
+        address: addr,
+        approachText: approachSummary(approaches),
+        detailHref,
+        escapeHtml,
+      }),
     )
     .addTo(map);
-  queueMicrotask(() => {
-    document.getElementById("popClear")?.addEventListener("click", (ev) => {
-      ev.preventDefault();
-      clearSelection();
-    });
-  });
 }
 
 function escapeHtml(s) {

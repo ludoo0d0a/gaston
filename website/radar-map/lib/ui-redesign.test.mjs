@@ -14,12 +14,36 @@ function read(name) {
 describe("radar web UI redesign", () => {
   it("map popup is compact M3 first-level (no raw props dump)", () => {
     const js = read("radar-map.js");
-    assert.match(js, /pop-m3/);
-    assert.match(js, /Détails →/);
+    const popup = read("lib/radarPopup.js");
+    assert.match(popup, /pop-m3/);
+    assert.match(popup, /Détails →/);
+    assert.match(js, /buildRadarPopupHtml/);
     assert.match(js, /radarDetailHref/);
     assert.doesNotMatch(js, /Champs source/);
     assert.doesNotMatch(js, /JSON\.stringify\(v\)/);
   });
+
+  it("unknown speeds use shared formatSpeed helpers", () => {
+    const mapJs = read("radar-map.js");
+    const detailJs = read("radar.js");
+    assert.match(mapJs, /formatSpeedCompact/);
+    assert.match(mapJs, /buildRadarPopupHtml/);
+    assert.match(detailJs, /formatSpeedKmH/);
+    assert.doesNotMatch(mapJs, /vma \?\? props\.vma \?\? "\?"/);
+  });
+
+  it("popup has no Tout afficher button and no close cross", () => {
+    const mapJs = read("radar-map.js");
+    const css = read("radar-map.css");
+    assert.match(mapJs, /closeButton:\s*false/);
+    assert.match(mapJs, /shouldClearSelectionOnMapClick/);
+    assert.match(mapJs, /Escape/);
+    assert.doesNotMatch(mapJs, /Tout afficher/);
+    assert.doesNotMatch(mapJs, /popClear/);
+    assert.doesNotMatch(css, /pop-clear/);
+  });
+
+
 
   it("corridors / approaches use radar category_color", () => {
     const js = read("radar-map.js");
