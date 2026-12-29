@@ -44,4 +44,15 @@ describe("dangerCorridor", () => {
       2,
     );
   });
+
+  it("skips degenerate segments but still buffers a usable path", () => {
+    const ring = bufferApproachPath([
+      [5.96, 49.45],
+      [5.96, 49.45], // duplicate
+      [5.961, 49.451],
+      [5.962, 49.452],
+    ]);
+    assert.ok(ring.length >= 6);
+    assert.equal(corridorsForApproaches([{ id: "a", radar_id: "r", coordinates: [[5.96, 49.45]] }]).length, 0);
+  });
 });

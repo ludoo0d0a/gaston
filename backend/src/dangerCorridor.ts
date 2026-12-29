@@ -62,6 +62,13 @@ export function bufferApproachPath(
   for (let i = 0; i < pathLonLat.length - 1; i++) {
     const [lon1, lat1] = pathLonLat[i];
     const [lon2, lat2] = pathLonLat[i + 1];
+    // Skip degenerate segments (duplicate / non-finite) — they yield NaN bearings.
+    if (
+      ![lon1, lat1, lon2, lat2].every((n) => Number.isFinite(n)) ||
+      (lon1 === lon2 && lat1 === lat2)
+    ) {
+      continue;
+    }
     const seg = bearingDeg(lat1, lon1, lat2, lon2);
     const lb = (seg - 90 + 360) % 360;
     const rb = (seg + 90) % 360;
@@ -72,6 +79,7 @@ export function bufferApproachPath(
     left.push(offsetMeters(lat2, lon2, lb, halfWidthM));
     right.push(offsetMeters(lat2, lon2, rb, halfWidthM));
   }
+  if (left.length < 2) return [];
   const ring = [...left, ...right.reverse()];
   const first = ring[0];
   const last = ring[ring.length - 1];
