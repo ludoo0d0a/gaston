@@ -1,5 +1,8 @@
 package fr.geoking.gaston.api.radars
 
+import fr.geoking.gaston.api.GastonApiCredentials
+import fr.geoking.gaston.road.RoadGeometryFailureKind
+import fr.geoking.gaston.road.RoadGeometryUnavailableException
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -12,38 +15,81 @@ import kotlinx.serialization.json.Json
 /**
  * Client for Gaston Worker [GET /v1/radar-roads].
  * Requires [baseUrl] (e.g. https://gaston-api….workers.dev) and Bearer [apiKey].
+ * [apiKey] is trimmed; malformed keys throw [RoadGeometryUnavailableException] without sending.
+ * HTTP / network failures throw typed [RoadGeometryUnavailableException] (never silent null).
  */
 class GastonRadarRoadsApiClient(
     private val client: HttpClient,
-    private val baseUrl: String,
-    private val apiKey: String,
+    baseUrl: String,
+    apiKey: String,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val baseUrl: String = baseUrl.trim()
+    private val rawKey: String = GastonApiCredentials.normalize(apiKey)
+    private val resolvedKey: String? = GastonApiCredentials.resolve(apiKey)
 
     val isConfigured: Boolean
-        get() = baseUrl.isNotBlank() && apiKey.isNotBlank()
+        get() = baseUrl.isNotBlank() && !resolvedKey.isNullOrBlank()
 
+    val isMalformedKey: Boolean
+        get() = baseUrl.isNotBlank() && rawKey.isNotBlank() && resolvedKey == null
+
+    /**
+     * @return decoded payload on 2xx
+     * @throws RoadGeometryUnavailableException on auth / network / server / client failures
+     */
     suspend fun fetchRadarRoads(
         latitude: Double,
         longitude: Double,
         radiusKm: Double,
         provider: String? = null,
         limit: Int = 200,
-    ): RadarRoadsResponse? {
-        if (!isConfigured) return null
+    ): RadarRoadsResponse {
+        if (baseUrl.isBlank() || rawKey.isBlank()) {
+            throw RoadGeometryUnavailableException(
+                RoadGeometryFailureKind.Unconfigured,
+                "radar_roads_api_unconfigured",
+            )
+        }
+        val key = resolvedKey ?: throw RoadGeometryUnavailableException(
+            RoadGeometryFailureKind.MalformedKey,
+            "api_key_malformed",
+        )
         val url = baseUrl.trimEnd('/') + "/v1/radar-roads"
-        return runCatching {
+        return try {
             val response = client.get(url) {
-                header("Authorization", "Bearer $apiKey")
+                header("Authorization", "Bearer $key")
                 parameter("lat", latitude)
                 parameter("lon", longitude)
                 parameter("radius_km", radiusKm)
                 parameter("limit", limit)
                 if (!provider.isNullOrBlank()) parameter("provider", provider)
             }
-            if (response.status.value !in 200..299) return@runCatching null
+            val status = response.status.value
+            if (status !in 200..299) {
+                val body = runCatching { response.bodyAsText().take(200) }.getOrDefault("")
+                val detail = GastonApiCredentials.sanitizeMessage(
+                    "HTTP $status: $body".trimEnd(':', ' '),
+                    key,
+                )
+                throw RoadGeometryUnavailableException(
+                    RoadGeometryUnavailableException.fromHttpStatus(status, detail),
+                    detail,
+                )
+            }
             json.decodeFromString(RadarRoadsResponse.serializer(), response.bodyAsText())
-        }.getOrNull()
+        } catch (e: RoadGeometryUnavailableException) {
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val detail = GastonApiCredentials.sanitizeMessage(e.message, key)
+            throw RoadGeometryUnavailableException(
+                RoadGeometryUnavailableException.fromHttpStatus(null, detail),
+                detail,
+                e,
+            )
+        }
     }
 }
 

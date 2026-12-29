@@ -49,7 +49,10 @@ class TileRoadGeometrySource(
      */
     private fun throwIfApiErrorWithEmptyApproaches(bundle: RadarTileRepository.Bundle) {
         if (bundle.approaches.isNotEmpty()) return
-        val err = tileRepository.status.value.lastError ?: return
-        throw RoadGeometryUnavailableException(err)
+        val status = tileRepository.status.value
+        val err = status.lastError ?: return
+        val kind = status.lastFailureKind
+            ?: RoadGeometryUnavailableException.inferKind(err)
+        throw RoadGeometryUnavailableException(kind, err)
     }
 }

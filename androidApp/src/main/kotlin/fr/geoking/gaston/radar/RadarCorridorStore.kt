@@ -5,7 +5,10 @@ import android.os.Looper
 import android.util.Log
 import fr.geoking.gaston.aac.DangerZoneRepository
 import fr.geoking.gaston.aac.RadarCorridorOverlay
+import fr.geoking.gaston.api.GastonApiCredentials
 import fr.geoking.gaston.di.MapModuleLoader
+import fr.geoking.gaston.road.RoadGeometryFailureKind
+import fr.geoking.gaston.road.RoadGeometryUnavailableException
 import fr.geoking.gaston.shared.location.haversineKm
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +43,7 @@ object RadarCorridorStyle {
 enum class CorridorUnavailableReason {
     None,
     Unconfigured,
+    MalformedKey,
     Unauthorized,
     Network,
     Unknown,
@@ -215,23 +219,31 @@ object RadarCorridorStore {
                 val repo = GlobalContext.get().get<DangerZoneRepository>()
                 val rings = repo.roadCorridorRingsNear(lat, lon, RADIUS_KM)
                 val fetchError = repo.lastCorridorFetchError
+                val fetchKind = repo.lastCorridorFetchKind
                 Log.i(
                     TAG,
-                    "published ${rings.size} corridor rings at ($lat,$lon)" +
-                        (fetchError?.let { " error=$it" } ?: ""),
+                    "corridor fetch rings=${rings.size} at ($lat,$lon)" +
+                        (fetchError?.let { " error=$it kind=$fetchKind" } ?: ""),
                 )
-                publishRings(rings)
-                if (rings.isEmpty() && !fetchError.isNullOrBlank()) {
-                    handleFailure(detail = fetchError, lat = lat, lon = lon)
+                if (rings.isNotEmpty()) {
+                    // Fresh or still-cached corridors from DangerZoneRepository / Room.
+                    publishRings(rings)
+                    retryPolicy.onSuccess()
+                    _availability.value = RadarCorridorAvailability()
+                } else if (!fetchError.isNullOrBlank()) {
+                    // Keep previously published rings usable; hint only shows when ringCount==0.
+                    handleFailure(detail = fetchError, kind = fetchKind, lat = lat, lon = lon)
                 } else {
+                    publishRings(emptyList())
                     retryPolicy.onSuccess()
                     _availability.value = RadarCorridorAvailability()
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "Corridor refresh failed", e)
-                val detail = e.message ?: e.javaClass.simpleName
-                handleFailure(detail = detail, lat = lat, lon = lon)
+                val typed = e as? RoadGeometryUnavailableException
+                val detail = GastonApiCredentials.sanitizeMessage(e.message ?: e.javaClass.simpleName)
+                handleFailure(detail = detail, kind = typed?.kind, lat = lat, lon = lon)
             } finally {
                 val replay: Pair<Double, Double>?
                 synchronized(this@RadarCorridorStore) {
@@ -289,8 +301,9 @@ object RadarCorridorStore {
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "Corridor recalculate failed", e)
-                val detail = e.message ?: e.javaClass.simpleName
-                handleFailure(detail = detail, lat = lat, lon = lon)
+                val typed = e as? RoadGeometryUnavailableException
+                val detail = GastonApiCredentials.sanitizeMessage(e.message ?: e.javaClass.simpleName)
+                handleFailure(detail = detail, kind = typed?.kind, lat = lat, lon = lon)
                 mainHandler.post { onDone?.invoke(false, 0, false, true) }
             } finally {
                 retryPolicy.endFetch()
@@ -298,18 +311,24 @@ object RadarCorridorStore {
         }
     }
 
-    private fun handleFailure(detail: String, lat: Double, lon: Double) {
-        val reason = classifyFailure(detail)
+    private fun handleFailure(
+        detail: String,
+        lat: Double,
+        lon: Double,
+        kind: RoadGeometryFailureKind? = null,
+    ) {
+        val safeDetail = GastonApiCredentials.sanitizeMessage(detail)
+        val reason = RadarCorridorUnavailableUi.classifyFailure(safeDetail, kind)
         _availability.value = RadarCorridorAvailability(
             unavailable = true,
             reason = reason,
-            detail = detail,
+            detail = safeDetail,
         )
-        val kind = retryPolicy.classify(detail)
-        val delayMs = retryPolicy.onFailure(kind, detail, lat, lon)
+        val retryKind = retryPolicy.classify(safeDetail, kind)
+        val delayMs = retryPolicy.onFailure(retryKind, safeDetail, lat, lon)
         if (delayMs == RadarCorridorRetryPolicy.NO_AUTO_RETRY) {
             synchronized(this) { retryGeneration++ }
-            Log.i(TAG, "permanent corridor failure — stop auto retry detail=$detail")
+            Log.i(TAG, "permanent corridor failure — stop auto retry detail=$safeDetail kind=$kind")
             return
         }
         scheduleIdleRetry(delayMs)
@@ -357,24 +376,6 @@ object RadarCorridorStore {
         } else {
             Log.i(TAG, "foreground resume — corridor retry now")
             request(coords.first, coords.second)
-        }
-    }
-
-    private fun classifyFailure(detail: String): CorridorUnavailableReason {
-        val d = detail.lowercase()
-        return when {
-            d.contains("unconfigured") || d.contains("tiles_api_unconfigured") ||
-                d.contains("road_geometry_source_missing") ||
-                d.contains("radar_roads_api_unconfigured") ->
-                CorridorUnavailableReason.Unconfigured
-            d.contains("http 401") || d.contains("unauthorized") ||
-                d.contains("http 403") || d.contains("forbidden") ->
-                CorridorUnavailableReason.Unauthorized
-            d.contains("network") || d.contains("unable to resolve") ||
-                d.contains("timeout") || d.contains("http 429") ||
-                d.contains("http 5") ->
-                CorridorUnavailableReason.Network
-            else -> CorridorUnavailableReason.Unknown
         }
     }
 

@@ -61,4 +61,18 @@ class RadarCorridorUnavailableUiTest {
     fun debugReasonEmptyWhenAvailable() {
         assertEquals("", RadarCorridorUnavailableUi.debugReasonFr(RadarCorridorAvailability()))
     }
+
+    @Test
+    fun debugReasonMalformedKeyIsFrenchAndRedactsSecret() {
+        val secret = "leaked-secret-value"
+        val text = RadarCorridorUnavailableUi.debugReasonFr(
+            RadarCorridorAvailability(
+                unavailable = true,
+                reason = CorridorUnavailableReason.MalformedKey,
+                detail = "Header value 'Bearer $secret' contains illegal characters",
+            ),
+        )
+        assertTrue(text.contains("malform", ignoreCase = true) || text.contains("illégal", ignoreCase = true))
+        assertTrue(!text.contains(secret))
+    }
 }

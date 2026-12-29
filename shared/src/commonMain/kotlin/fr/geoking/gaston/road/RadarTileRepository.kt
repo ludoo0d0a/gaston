@@ -54,16 +54,23 @@ class RadarTileRepository(
         var version: String? = null
         var offline = false
         var lastError: String? = null
+        var lastFailureKind: RoadGeometryFailureKind? = null
 
         when (manifestResult) {
             is TileManifestFetch.Ok -> version = manifestResult.manifest.version
             is TileManifestFetch.NotModified -> version = manifestResult.version
             is TileManifestFetch.Error -> {
-                lastError = "manifest: HTTP ${manifestResult.status ?: "?"}: ${manifestResult.message}"
+                lastError = if (manifestResult.kind == RoadGeometryFailureKind.MalformedKey) {
+                    "api_key_malformed"
+                } else {
+                    "manifest: HTTP ${manifestResult.status ?: "?"}: ${manifestResult.message}"
+                }
+                lastFailureKind = manifestResult.kind
                 offline = true
             }
             TileManifestFetch.Unavailable -> {
                 lastError = "tiles_api_unconfigured"
+                lastFailureKind = RoadGeometryFailureKind.Unconfigured
                 offline = true
             }
         }
@@ -115,7 +122,12 @@ class RadarTileRepository(
                         // empty cell — ok
                     }
                     is TileCellFetch.Error -> {
-                        lastError = "tile $cell: HTTP ${fetch.status ?: "?"}: ${fetch.message}"
+                        lastError = if (fetch.kind == RoadGeometryFailureKind.MalformedKey) {
+                            "api_key_malformed"
+                        } else {
+                            "tile $cell: HTTP ${fetch.status ?: "?"}: ${fetch.message}"
+                        }
+                        lastFailureKind = fetch.kind
                         val fallback = cachedForVersion ?: store.getLatest(cell)
                         if (fallback != null) {
                             fromCache++
@@ -128,6 +140,7 @@ class RadarTileRepository(
                     TileCellFetch.Unavailable -> {
                         offline = true
                         lastError = "tiles_api_unconfigured"
+                        lastFailureKind = RoadGeometryFailureKind.Unconfigured
                     }
                 }
             } else {
@@ -168,6 +181,7 @@ class RadarTileRepository(
             approachCount = selectedApproaches.size,
             offline = offline,
             lastError = lastError,
+            lastFailureKind = lastFailureKind,
         )
 
         return Bundle(
