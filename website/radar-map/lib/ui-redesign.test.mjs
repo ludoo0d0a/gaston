@@ -28,6 +28,13 @@ describe("radar web UI redesign", () => {
     assert.match(js, /category_color: color/);
   });
 
+  it("map uses smart upsert store (GAS-23)", () => {
+    const js = read("radar-map.js");
+    assert.match(js, /radarViewportStore/);
+    assert.match(js, /upsertPayload/);
+    assert.match(js, /shouldFetchViewport/);
+  });
+
   it("theme toggle lives in the side nav, not the top trailing slot", () => {
     const nav = read("lib/appNav.js");
     assert.match(nav, /drawerTopHtml/);
