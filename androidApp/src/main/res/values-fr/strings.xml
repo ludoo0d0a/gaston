@@ -769,6 +769,14 @@
     <string name="update_available_title">Mise à jour disponible</string>
     <string name="update_available_message">Une nouvelle version de Gaston est disponible. Mettez à jour pour profiter des dernières fonctionnalités.</string>
     <string name="update_in_progress">Mise à jour en cours</string>
+    <string name="update_waiting">Préparation de la mise à jour…</string>
+    <string name="update_downloading">Téléchargement de la mise à jour…</string>
+    <string name="update_restart_hint">L\'application redémarrera une fois terminée.</string>
+    <string name="update_installing">Installation de la mise à jour…</string>
+    <string name="update_failed">Échec de la mise à jour</string>
+    <string name="update_canceled">Mise à jour annulée</string>
+    <string name="update_progress_percent">%1$d%%</string>
+    <string name="update_downloading_a11y_percent">Téléchargement de la mise à jour, %1$d pour cent</string>
     <string name="settings_check_update">Vérifier les mises à jour</string>
     <string name="update_check_up_to_date">Vous êtes à jour</string>
     <string name="update_check_error_title">Vérification des mises à jour</string>

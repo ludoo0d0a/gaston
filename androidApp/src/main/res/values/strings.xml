@@ -767,6 +767,14 @@
     <string name="update_available_title">Update available</string>
     <string name="update_available_message">A new version of gaston is available. Update now to get the latest features and improvements.</string>
     <string name="update_in_progress">Update in progress</string>
+    <string name="update_waiting">Preparing the update…</string>
+    <string name="update_downloading">Downloading update…</string>
+    <string name="update_restart_hint">The app will restart when finished.</string>
+    <string name="update_installing">Installing update…</string>
+    <string name="update_failed">Update failed</string>
+    <string name="update_canceled">Update canceled</string>
+    <string name="update_progress_percent">%1$d%%</string>
+    <string name="update_downloading_a11y_percent">Downloading update, %1$d percent</string>
     <string name="settings_check_update">Check for updates</string>
     <string name="update_check_up_to_date">You\'re up to date</string>
     <string name="update_check_error_title">Update check</string>
