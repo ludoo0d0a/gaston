@@ -1,5 +1,6 @@
 package fr.geoking.gaston.radar
 
+import fr.geoking.gaston.road.RoadGeometryFailureKind
 import fr.geoking.gaston.shared.location.haversineKm
 import kotlin.math.max
 
@@ -64,9 +65,13 @@ class RadarCorridorRetryPolicy(
         appInForeground = foreground
     }
 
-    fun classify(detail: String?): Kind {
+    fun classify(detail: String?, failureKind: RoadGeometryFailureKind? = null): Kind {
+        if (failureKind?.isPermanent == true) return Kind.Permanent
         val d = detail.orEmpty().lowercase()
         return when {
+            d.contains("api_key_malformed") ||
+                d.contains("malformed") ||
+                (d.contains("illegal") && d.contains("header")) -> Kind.Permanent
             d.contains("unconfigured") ||
                 d.contains("tiles_api_unconfigured") ||
                 d.contains("road_geometry_source_missing") ||

@@ -23,15 +23,24 @@ class BackendRoadGeometrySource(
         longitude: Double,
         radiusKm: Double,
     ): List<RoadPolyline> {
+        if (apiClient.isMalformedKey) {
+            throw RoadGeometryUnavailableException(
+                RoadGeometryFailureKind.MalformedKey,
+                "api_key_malformed",
+            )
+        }
         if (!apiClient.isConfigured) {
-            throw RoadGeometryUnavailableException("radar_roads_api_unconfigured")
+            throw RoadGeometryUnavailableException(
+                RoadGeometryFailureKind.Unconfigured,
+                "radar_roads_api_unconfigured",
+            )
         }
         val response = apiClient.fetchRadarRoads(
             latitude = latitude,
             longitude = longitude,
             radiusKm = radiusKm,
             provider = preferredProvider,
-        ) ?: throw RoadGeometryUnavailableException("radar_roads_fetch_failed")
+        )
         return response.approaches.mapNotNull { it.toRoadPolyline() }
     }
 
@@ -41,8 +50,17 @@ class BackendRoadGeometrySource(
         radiusMeters: Double,
         roadClass: RoadNetworkClass,
     ): List<RoadPolyline> {
+        if (apiClient.isMalformedKey) {
+            throw RoadGeometryUnavailableException(
+                RoadGeometryFailureKind.MalformedKey,
+                "api_key_malformed",
+            )
+        }
         if (!apiClient.isConfigured) {
-            throw RoadGeometryUnavailableException("radar_roads_api_unconfigured")
+            throw RoadGeometryUnavailableException(
+                RoadGeometryFailureKind.Unconfigured,
+                "radar_roads_api_unconfigured",
+            )
         }
         val radiusKm = (radiusMeters + 150.0) / 1000.0
         val response = apiClient.fetchRadarRoads(
@@ -50,7 +68,7 @@ class BackendRoadGeometrySource(
             longitude = longitude,
             radiusKm = radiusKm,
             provider = preferredProvider,
-        ) ?: throw RoadGeometryUnavailableException("radar_roads_fetch_failed")
+        )
         // Do not filter by [roadClass]: approach geometry is authoritative; zone VMA class
         // is only a label and often disagrees with OSM highway tags.
         return response.approaches.mapNotNull { it.toRoadPolyline() }

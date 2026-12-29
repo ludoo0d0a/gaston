@@ -1,5 +1,8 @@
 package fr.geoking.gaston.api.radars
 
+import fr.geoking.gaston.api.GastonApiCredentials
+import fr.geoking.gaston.road.RoadGeometryFailureKind
+import fr.geoking.gaston.road.RoadGeometryUnavailableException
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -15,23 +18,35 @@ import kotlinx.serialization.json.Json
  * - [GET /v1/tiles/{geohash}]
  *
  * Authenticated with mobile [apiKey] (APP_API_KEY). Supports ETag / 304.
+ * [apiKey] is trimmed; malformed keys (illegal HTTP header chars) never hit the network.
  */
 class GastonRadarTilesApiClient(
     private val client: HttpClient,
-    private val baseUrl: String,
-    private val apiKey: String,
+    baseUrl: String,
+    apiKey: String,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val baseUrl: String = baseUrl.trim()
+    private val rawKey: String = GastonApiCredentials.normalize(apiKey)
+    private val resolvedKey: String? = GastonApiCredentials.resolve(apiKey)
 
     val isConfigured: Boolean
-        get() = baseUrl.isNotBlank() && apiKey.isNotBlank()
+        get() = baseUrl.isNotBlank() && !resolvedKey.isNullOrBlank()
+
+    val isMalformedKey: Boolean
+        get() = baseUrl.isNotBlank() && rawKey.isNotBlank() && resolvedKey == null
 
     suspend fun fetchManifest(ifNoneMatch: String? = null): TileManifestFetch {
-        if (!isConfigured) return TileManifestFetch.Unavailable
+        when (val gate = credentialGate()) {
+            CredentialGate.Unconfigured -> return TileManifestFetch.Unavailable
+            is CredentialGate.Malformed -> return gate.kind.toManifestError()
+            CredentialGate.Ok -> Unit
+        }
+        val key = resolvedKey!!
         val url = baseUrl.trimEnd('/') + "/v1/tiles/manifest"
         return runCatching {
             val response = client.get(url) {
-                header("Authorization", "Bearer $apiKey")
+                header("Authorization", "Bearer $key")
                 if (!ifNoneMatch.isNullOrBlank()) header("If-None-Match", ifNoneMatch)
             }
             val etag = response.headers["etag"]
@@ -44,14 +59,21 @@ class GastonRadarTilesApiClient(
                 }
                 else -> {
                     val retryAfter = response.headers["Retry-After"]
+                    val msg = appendRetryAfter(response.bodyAsText().take(200), retryAfter)
                     TileManifestFetch.Error(
                         status = response.status.value,
-                        message = appendRetryAfter(response.bodyAsText().take(200), retryAfter),
+                        message = GastonApiCredentials.sanitizeMessage(msg, key),
+                        kind = RoadGeometryUnavailableException.fromHttpStatus(response.status.value, msg),
                     )
                 }
             }
         }.getOrElse { e ->
-            TileManifestFetch.Error(status = null, message = e.message ?: "network_error")
+            val sanitized = GastonApiCredentials.sanitizeMessage(e.message, key)
+            TileManifestFetch.Error(
+                status = null,
+                message = sanitized,
+                kind = RoadGeometryUnavailableException.fromHttpStatus(null, sanitized),
+            )
         }
     }
 
@@ -59,11 +81,16 @@ class GastonRadarTilesApiClient(
         cell: String,
         ifNoneMatch: String? = null,
     ): TileCellFetch {
-        if (!isConfigured) return TileCellFetch.Unavailable
+        when (val gate = credentialGate()) {
+            CredentialGate.Unconfigured -> return TileCellFetch.Unavailable
+            is CredentialGate.Malformed -> return gate.kind.toCellError()
+            CredentialGate.Ok -> Unit
+        }
+        val key = resolvedKey!!
         val url = baseUrl.trimEnd('/') + "/v1/tiles/" + cell
         return runCatching {
             val response = client.get(url) {
-                header("Authorization", "Bearer $apiKey")
+                header("Authorization", "Bearer $key")
                 if (!ifNoneMatch.isNullOrBlank()) header("If-None-Match", ifNoneMatch)
             }
             val etag = response.headers["etag"]
@@ -83,16 +110,49 @@ class GastonRadarTilesApiClient(
                 HttpStatusCode.NotFound -> TileCellFetch.Missing(cell)
                 else -> {
                     val retryAfter = response.headers["Retry-After"]
+                    val msg = appendRetryAfter(response.bodyAsText().take(200), retryAfter)
                     TileCellFetch.Error(
                         status = response.status.value,
-                        message = appendRetryAfter(response.bodyAsText().take(200), retryAfter),
+                        message = GastonApiCredentials.sanitizeMessage(msg, key),
+                        kind = RoadGeometryUnavailableException.fromHttpStatus(response.status.value, msg),
                     )
                 }
             }
         }.getOrElse { e ->
-            TileCellFetch.Error(status = null, message = e.message ?: "network_error")
+            val sanitized = GastonApiCredentials.sanitizeMessage(e.message, key)
+            TileCellFetch.Error(
+                status = null,
+                message = sanitized,
+                kind = RoadGeometryUnavailableException.fromHttpStatus(null, sanitized),
+            )
         }
     }
+
+    private sealed class CredentialGate {
+        data object Ok : CredentialGate()
+        data object Unconfigured : CredentialGate()
+        data class Malformed(val kind: RoadGeometryFailureKind = RoadGeometryFailureKind.MalformedKey) : CredentialGate()
+    }
+
+    private fun credentialGate(): CredentialGate = when {
+        baseUrl.isBlank() || rawKey.isBlank() -> CredentialGate.Unconfigured
+        resolvedKey == null -> CredentialGate.Malformed()
+        else -> CredentialGate.Ok
+    }
+
+    private fun RoadGeometryFailureKind.toManifestError(): TileManifestFetch.Error =
+        TileManifestFetch.Error(
+            status = null,
+            message = if (this == RoadGeometryFailureKind.MalformedKey) "api_key_malformed" else name.lowercase(),
+            kind = this,
+        )
+
+    private fun RoadGeometryFailureKind.toCellError(): TileCellFetch.Error =
+        TileCellFetch.Error(
+            status = null,
+            message = if (this == RoadGeometryFailureKind.MalformedKey) "api_key_malformed" else name.lowercase(),
+            kind = this,
+        )
 
     companion object {
         internal fun appendRetryAfter(message: String, retryAfterHeader: String?): String {
@@ -109,7 +169,11 @@ class GastonRadarTilesApiClient(
 sealed class TileManifestFetch {
     data class Ok(val manifest: RadarTilesManifest, val etag: String?) : TileManifestFetch()
     data class NotModified(val etag: String?, val version: String?) : TileManifestFetch()
-    data class Error(val status: Int?, val message: String) : TileManifestFetch()
+    data class Error(
+        val status: Int?,
+        val message: String,
+        val kind: RoadGeometryFailureKind = RoadGeometryUnavailableException.fromHttpStatus(status, message),
+    ) : TileManifestFetch()
     data object Unavailable : TileManifestFetch()
 }
 
@@ -123,7 +187,11 @@ sealed class TileCellFetch {
 
     data class NotModified(val etag: String?, val version: String?) : TileCellFetch()
     data class Missing(val cell: String) : TileCellFetch()
-    data class Error(val status: Int?, val message: String) : TileCellFetch()
+    data class Error(
+        val status: Int?,
+        val message: String,
+        val kind: RoadGeometryFailureKind = RoadGeometryUnavailableException.fromHttpStatus(status, message),
+    ) : TileCellFetch()
     data object Unavailable : TileCellFetch()
 }
 
