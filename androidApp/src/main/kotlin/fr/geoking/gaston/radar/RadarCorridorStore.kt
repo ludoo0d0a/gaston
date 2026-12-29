@@ -6,7 +6,6 @@ import android.util.Log
 import fr.geoking.gaston.aac.DangerZoneRepository
 import fr.geoking.gaston.aac.RadarCorridorOverlay
 import fr.geoking.gaston.di.MapModuleLoader
-import fr.geoking.gaston.road.RoadGeometryUnavailableException
 import fr.geoking.gaston.shared.location.haversineKm
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,13 +59,16 @@ data class RadarCorridorAvailability(
  * Rings come from Worker tiles / `/v1/radar-roads` via [DangerZoneRepository] —
  * never from Overpass walks. Alert detection does **not** use this store; it evaluates
  * [DangerZone.approachPaths] via [fr.geoking.gaston.aac.DangerZoneEvaluator] independently.
+ *
+ * Failed loads use [RadarCorridorRetryPolicy]: progressive backoff for transient errors,
+ * session stop for 401/403/unconfigured, no parallel in-flight fetches, and no polling
+ * while the radar layer is off or the app is in background.
  */
 object RadarCorridorStore {
     private const val TAG = "RadarCorridorStore"
     private const val MIN_MOVE_KM = 0.5
     private const val MIN_INTERVAL_MS = 20_000L
     private const val RADIUS_KM = 8.0
-    private const val RETRY_AFTER_FAILURE_MS = 8_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -77,10 +79,11 @@ object RadarCorridorStore {
     private val _availability = MutableStateFlow(RadarCorridorAvailability())
     val availability: StateFlow<RadarCorridorAvailability> = _availability.asStateFlow()
 
+    internal val retryPolicy = RadarCorridorRetryPolicy()
+
     private var lastLat = Double.NaN
     private var lastLon = Double.NaN
     private var lastAtMs = 0L
-    private var inFlight = false
     private var pendingLat = Double.NaN
     private var pendingLon = Double.NaN
     private var retryGeneration = 0
@@ -95,8 +98,9 @@ object RadarCorridorStore {
     }
 
     /**
-     * Drop published rings and throttle state so the next [request] always fetches.
+     * Drop published rings and throttle / retry state so the next [request] can fetch.
      * Call when Zone de danger turns off, or when it turns back on after a mode switch.
+     * Amenity re-enable counts as a manual retry (clears permanent auth/config stop).
      */
     @Synchronized
     fun clear(reason: String = "clear") {
@@ -106,11 +110,48 @@ object RadarCorridorStore {
         pendingLat = Double.NaN
         pendingLon = Double.NaN
         retryGeneration++
+        retryPolicy.reset()
+        if (reason == "amenityOn") {
+            retryPolicy.allowManualRetry()
+        }
         _availability.value = RadarCorridorAvailability()
         if (_rings.value.isNotEmpty()) {
             Log.i(TAG, "clear rings=${_rings.value.size} reason=$reason")
             publishRings(emptyList())
         }
+    }
+
+    /**
+     * Process foreground / background. Background cancels scheduled retries and blocks
+     * new automatic fetches; returning to foreground may resume a spaced retry.
+     */
+    fun setAppInForeground(foreground: Boolean) {
+        val wasForeground = retryPolicy.isAppInForeground()
+        retryPolicy.setAppInForeground(foreground)
+        if (!foreground) {
+            synchronized(this) { retryGeneration++ }
+            Log.d(TAG, "app background — cancel corridor retries")
+            return
+        }
+        if (!wasForeground && foreground) {
+            maybeResumeAfterForeground()
+        }
+    }
+
+    /** Network became available again — reset transient spacing and retry if still needed. */
+    fun onNetworkAvailable() {
+        if (retryPolicy.isPermanentStop()) return
+        retryPolicy.onNetworkRestored()
+        val coords = synchronized(this) {
+            if (!_availability.value.unavailable) return
+            if (lastLat.isNaN() || lastLon.isNaN()) return
+            if (!RadarMapOverlayPolicy.shouldDrawCorridorsOnMap()) return
+            if (!retryPolicy.isAppInForeground()) return
+            lastAtMs = 0L
+            lastLat to lastLon
+        }
+        Log.i(TAG, "network restored — corridor retry at (${coords.first},${coords.second})")
+        request(coords.first, coords.second)
     }
 
     /** Cheap + throttled: call on every location / camera update. */
@@ -121,24 +162,52 @@ object RadarCorridorStore {
             clear(reason = "radarFlagOff")
             return
         }
-        if (inFlight) {
-            // Keep the latest camera center — a skipped idle request used to never retry.
-            pendingLat = lat
-            pendingLon = lon
-            Log.d(TAG, "defer request inFlight at ($lat,$lon)")
-            return
+        when (val gate = retryPolicy.gate(lat, lon)) {
+            is RadarCorridorRetryPolicy.Gate.BlockedInFlight -> {
+                pendingLat = lat
+                pendingLon = lon
+                Log.d(TAG, "defer request inFlight at ($lat,$lon)")
+                return
+            }
+            is RadarCorridorRetryPolicy.Gate.BlockedPermanent -> {
+                Log.d(TAG, "skip request permanentStop at ($lat,$lon)")
+                return
+            }
+            is RadarCorridorRetryPolicy.Gate.BlockedBackground -> {
+                pendingLat = lat
+                pendingLon = lon
+                Log.d(TAG, "skip request background at ($lat,$lon)")
+                return
+            }
+            is RadarCorridorRetryPolicy.Gate.BlockedBackoff -> {
+                // Map movement must not bypass spacing; keep latest center for the spaced retry.
+                pendingLat = lat
+                pendingLon = lon
+                lastLat = lat
+                lastLon = lon
+                Log.d(TAG, "skip request backoff remainingMs=${gate.remainingMs} at ($lat,$lon)")
+                return
+            }
+            RadarCorridorRetryPolicy.Gate.Allowed -> Unit
         }
         val now = System.currentTimeMillis()
         val moved = lastLat.isNaN() || haversineKm(lat, lon, lastLat, lastLon) >= MIN_MOVE_KM
         // Re-ask periodically too: each call enriches a few more zones.
-        if (!moved && now - lastAtMs < MIN_INTERVAL_MS) {
+        if (!moved && now - lastAtMs < MIN_INTERVAL_MS && !_availability.value.unavailable) {
             Log.d(TAG, "skip request throttle rings=${_rings.value.size} at ($lat,$lon)")
             return
         }
-        inFlight = true
+        if (!retryPolicy.tryBeginFetch()) {
+            pendingLat = lat
+            pendingLon = lon
+            Log.d(TAG, "defer request race inFlight at ($lat,$lon)")
+            return
+        }
         lastLat = lat
         lastLon = lon
         lastAtMs = now
+        pendingLat = Double.NaN
+        pendingLon = Double.NaN
         Log.i(TAG, "fetch start at ($lat,$lon) radiusKm=$RADIUS_KM prevRings=${_rings.value.size}")
         scope.launch {
             try {
@@ -153,42 +222,31 @@ object RadarCorridorStore {
                 )
                 publishRings(rings)
                 if (rings.isEmpty() && !fetchError.isNullOrBlank()) {
-                    _availability.value = RadarCorridorAvailability(
-                        unavailable = true,
-                        reason = classifyFailure(null, fetchError),
-                        detail = fetchError,
-                    )
-                    scheduleIdleRetry()
+                    handleFailure(detail = fetchError, lat = lat, lon = lon)
                 } else {
+                    retryPolicy.onSuccess()
                     _availability.value = RadarCorridorAvailability()
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "Corridor refresh failed", e)
                 val detail = e.message ?: e.javaClass.simpleName
-                _availability.value = RadarCorridorAvailability(
-                    unavailable = true,
-                    reason = classifyFailure(e, detail),
-                    detail = detail,
-                )
-                // Allow a follow-up while the camera stays idle (no gesture).
-                scheduleIdleRetry()
+                handleFailure(detail = detail, lat = lat, lon = lon)
             } finally {
                 val replay: Pair<Double, Double>?
                 synchronized(this@RadarCorridorStore) {
-                    inFlight = false
+                    retryPolicy.endFetch()
                     if (!pendingLat.isNaN() && !pendingLon.isNaN()) {
                         val pLat = pendingLat
                         val pLon = pendingLon
                         pendingLat = Double.NaN
                         pendingLon = Double.NaN
-                        // Bypass throttle for the deferred camera center.
-                        lastAtMs = 0L
                         replay = pLat to pLon
                     } else {
                         replay = null
                     }
                 }
+                // Replay goes through gate — backoff / permanent / background still apply.
                 replay?.let { (rLat, rLon) -> request(rLat, rLon) }
             }
         }
@@ -196,15 +254,19 @@ object RadarCorridorStore {
 
     /**
      * Dev: force-recompute the corridor for the danger zone nearest to [lat]/[lon], then
-     * republish rings so phone / AA maps refresh immediately.
+     * republish rings so phone / AA maps refresh immediately. Counts as a manual retry.
      */
     fun recalculateAt(
         lat: Double,
         lon: Double,
         onDone: ((matched: Boolean, ringCount: Int, synthetic: Boolean, error: Boolean) -> Unit)? = null,
     ) {
+        retryPolicy.allowManualRetry()
         scope.launch {
-            synchronized(this@RadarCorridorStore) { inFlight = true }
+            if (!retryPolicy.tryBeginFetch()) {
+                mainHandler.post { onDone?.invoke(false, 0, false, true) }
+                return@launch
+            }
             try {
                 MapModuleLoader.ensureLoaded()
                 val repo = GlobalContext.get().get<DangerZoneRepository>()
@@ -216,6 +278,7 @@ object RadarCorridorStore {
                         "synthetic=${result.synthetic}; published ${rings.size}",
                 )
                 publishRings(rings)
+                retryPolicy.onSuccess()
                 _availability.value = RadarCorridorAvailability()
                 lastLat = lat
                 lastLon = lon
@@ -227,47 +290,90 @@ object RadarCorridorStore {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "Corridor recalculate failed", e)
                 val detail = e.message ?: e.javaClass.simpleName
-                _availability.value = RadarCorridorAvailability(
-                    unavailable = true,
-                    reason = classifyFailure(e, detail),
-                    detail = detail,
-                )
+                handleFailure(detail = detail, lat = lat, lon = lon)
                 mainHandler.post { onDone?.invoke(false, 0, false, true) }
             } finally {
-                synchronized(this@RadarCorridorStore) { inFlight = false }
+                retryPolicy.endFetch()
             }
         }
     }
 
-    private fun scheduleIdleRetry() {
+    private fun handleFailure(detail: String, lat: Double, lon: Double) {
+        val reason = classifyFailure(detail)
+        _availability.value = RadarCorridorAvailability(
+            unavailable = true,
+            reason = reason,
+            detail = detail,
+        )
+        val kind = retryPolicy.classify(detail)
+        val delayMs = retryPolicy.onFailure(kind, detail, lat, lon)
+        if (delayMs == RadarCorridorRetryPolicy.NO_AUTO_RETRY) {
+            synchronized(this) { retryGeneration++ }
+            Log.i(TAG, "permanent corridor failure — stop auto retry detail=$detail")
+            return
+        }
+        scheduleIdleRetry(delayMs)
+    }
+
+    private fun scheduleIdleRetry(delayMs: Long) {
         val gen = synchronized(this) { ++retryGeneration }
+        val wait = delayMs.coerceAtLeast(0L)
         scope.launch {
-            delay(RETRY_AFTER_FAILURE_MS)
+            delay(wait)
             val coords = synchronized(this@RadarCorridorStore) {
                 if (gen != retryGeneration) return@synchronized null
-                if (inFlight || _rings.value.isNotEmpty()) return@synchronized null
+                if (retryPolicy.isInFlight()) return@synchronized null
+                if (retryPolicy.isPermanentStop()) return@synchronized null
+                if (!retryPolicy.isAppInForeground()) return@synchronized null
+                if (!RadarMapOverlayPolicy.shouldDrawCorridorsOnMap()) return@synchronized null
+                if (_rings.value.isNotEmpty()) return@synchronized null
                 if (!_availability.value.unavailable) return@synchronized null
-                if (lastLat.isNaN() || lastLon.isNaN()) return@synchronized null
-                lastAtMs = 0L
-                lastLat to lastLon
+                val lat = if (!pendingLat.isNaN()) pendingLat else lastLat
+                val lon = if (!pendingLon.isNaN()) pendingLon else lastLon
+                if (lat.isNaN() || lon.isNaN()) return@synchronized null
+                // Do not zero lastAtMs to bypass spacing — policy gate owns timing.
+                lat to lon
             } ?: return@launch
             val (lat, lon) = coords
-            Log.i(TAG, "idle retry after failure at ($lat,$lon)")
+            Log.i(TAG, "spaced retry after failure at ($lat,$lon) waitedMs=$wait")
             request(lat, lon)
         }
     }
 
-    private fun classifyFailure(e: Exception?, detail: String): CorridorUnavailableReason {
+    private fun maybeResumeAfterForeground() {
+        val coords = synchronized(this) {
+            if (!_availability.value.unavailable) return
+            if (retryPolicy.isPermanentStop()) return
+            if (!RadarMapOverlayPolicy.shouldDrawCorridorsOnMap()) return
+            val lat = if (!pendingLat.isNaN()) pendingLat else lastLat
+            val lon = if (!pendingLon.isNaN()) pendingLon else lastLon
+            if (lat.isNaN() || lon.isNaN()) return
+            lat to lon
+        }
+        val remaining = retryPolicy.remainingBackoffMs()
+        if (remaining > 0L) {
+            Log.i(TAG, "foreground resume — wait remainingMs=$remaining")
+            scheduleIdleRetry(remaining)
+        } else {
+            Log.i(TAG, "foreground resume — corridor retry now")
+            request(coords.first, coords.second)
+        }
+    }
+
+    private fun classifyFailure(detail: String): CorridorUnavailableReason {
         val d = detail.lowercase()
         return when {
             d.contains("unconfigured") || d.contains("tiles_api_unconfigured") ||
-                d.contains("road_geometry_source_missing") ->
+                d.contains("road_geometry_source_missing") ||
+                d.contains("radar_roads_api_unconfigured") ->
                 CorridorUnavailableReason.Unconfigured
-            d.contains("http 401") || d.contains("unauthorized") || d.contains("http 403") ->
+            d.contains("http 401") || d.contains("unauthorized") ||
+                d.contains("http 403") || d.contains("forbidden") ->
                 CorridorUnavailableReason.Unauthorized
-            d.contains("network") || d.contains("unable to resolve") || d.contains("timeout") ->
+            d.contains("network") || d.contains("unable to resolve") ||
+                d.contains("timeout") || d.contains("http 429") ||
+                d.contains("http 5") ->
                 CorridorUnavailableReason.Network
-            e is RoadGeometryUnavailableException -> CorridorUnavailableReason.Unauthorized
             else -> CorridorUnavailableReason.Unknown
         }
     }
