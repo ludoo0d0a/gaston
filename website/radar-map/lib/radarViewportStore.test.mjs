@@ -157,6 +157,32 @@ describe("radarViewportStore smart upsert", () => {
     assert.ok(radarIdsOf(after).has("new-east"));
   });
 
+  it("removes corridors with their radar on prune (GAS-25 lockstep)", () => {
+    const store = createRadarViewportStore();
+    const gen = beginRequest(store);
+    upsertPayload(
+      store,
+      payload([radar("in", 49.25, 5.75), radar("out", 49.45, 5.95)], {
+        approaches: [
+          { id: "ap:in", radar_id: "in", lat: 49.25, lon: 5.75 },
+          { id: "ap:out", radar_id: "out", lat: 49.45, lon: 5.95 },
+        ],
+        corridors: [
+          { radar_id: "in", approach_id: "ap:in" },
+          { radar_id: "out", approach_id: "ap:out" },
+        ],
+      }),
+      { generation: gen, bounds: BOX_A },
+    );
+    pruneOutsideBounds(store, BOX_IN);
+    assert.ok(store.radars.has("in"));
+    assert.equal(store.radars.has("out"), false);
+    assert.ok(store.approaches.has("ap:in"));
+    assert.equal(store.approaches.has("ap:out"), false);
+    assert.ok(store.corridors.has("ap:in"));
+    assert.equal(store.corridors.has("ap:out"), false);
+  });
+
   it("dedupes radars and corridors by stable ids (tile edges)", () => {
     const store = createRadarViewportStore();
     const gen = beginRequest(store);

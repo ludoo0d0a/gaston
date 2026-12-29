@@ -22,11 +22,13 @@ export function buildFixtureRadars({
     const lat = minLat + ((r + 0.5) / rows) * (maxLat - minLat);
     const lon = minLon + ((c + 0.5) / cols) * (maxLon - minLon);
     const id = `fixture_radar_${String(i).padStart(4, "0")}`;
+    // Sprinkle unknown speeds so GAS-26 "- km/h" / "-" badge can be checked.
+    const vma = i % 17 === 0 ? null : 80 + (i % 5) * 10;
     radars.push({
       id,
       lat,
       lon,
-      vma: 80 + (i % 5) * 10,
+      vma,
       type: "fixe",
       country: "FR",
       source: "fixture",

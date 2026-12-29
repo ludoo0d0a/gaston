@@ -3,18 +3,32 @@
  * Pan/zoom uses smart upsert (GAS-23): keep in-bounds radars, add newly visible
  * ones, prune only those outside padded bounds. API still caps at 200/request;
  * the client merges samples so visible markers do not swap/blink.
- * Selecting a radar isolates its corridor; Esc / map click / popup close restores.
+ * Danger overlays are road corridors only (GAS-25: buildMapOverlayFeatures /
+ * ensureDangerCorridors — never disc fallbacks). Corridors upsert with their radar.
+ * Selecting a radar isolates its corridor; Esc / empty-map tap restores overlays
+ * (GAS-26: simplified popup, no close control). Drag/zoom must not clear;
+ * another radar tap switches the popup. If the selected radar leaves the view
+ * after upsert, selection and popup are cleared so overlays are not left dimmed.
  * Dev controls (API / clé / Charger) only on localhost or ?dev=1.
  */
 import { mountAppNav } from "./lib/appNav.js";
+import { buildMapOverlayFeatures } from "./lib/dangerCorridor.js";
 import { classifyLoadError, fetchJson } from "./lib/fetchJson.js";
+import { formatSpeedCompact } from "./lib/formatSpeed.js";
 import { readResponseJson } from "./lib/httpJson.js";
 import {
   clearPanel,
   renderPanelMessage,
 } from "./lib/panelState.js";
 import {
+  buildRadarPopupHtml,
+  shouldClearSelectionAfterUpsert,
+  shouldClearSelectionOnMapClick,
+  shouldRestoreOverlaysOnPopupClose,
+} from "./lib/radarPopup.js";
+import {
   beginRequest,
+  corridorKey,
   createRadarViewportStore,
   markAreaFailed,
   padBounds,
@@ -119,7 +133,8 @@ geolocateCtrl.on("error", () => {
 });
 
 let popup = new maplibregl.Popup({
-  closeButton: true,
+  closeButton: false,
+  closeOnClick: false,
   maxWidth: "min(300px, 88vw)",
   className: "radar-popup",
   offset: 14,
@@ -136,6 +151,10 @@ let overlayHandlersBound = false;
 /** True once the user pans/zooms — GPS auto-center must not override. */
 let userMovedMap = false;
 let gpsCentered = false;
+/** Touch/desktop: pan/zoom must not clear selection if a click follows. */
+let gestureWasPanOrZoom = false;
+/** Ignore Popup "close" while focusRadar updates an already-open popup. */
+let ignorePopupClose = false;
 
 function queryBounds(query) {
   if (
@@ -164,7 +183,13 @@ function queryBounds(query) {
 function publishStore(bounds) {
   lastData = storeSnapshot(viewportStore, bounds ? padBounds(bounds) : undefined);
   renderData(lastData);
-  applySelectionState();
+  // No popup close cross (GAS-26): if upsert pruned the selected radar, drop
+  // selection so overlays are not left dimmed with an orphan popup.
+  if (shouldClearSelectionAfterUpsert(selectedId, lastData?.radars)) {
+    clearSelection();
+  } else {
+    applySelectionState();
+  }
   return lastData;
 }
 
@@ -233,15 +258,37 @@ function ensureOverlayLayers() {
 function bindOverlayHandlersOnce() {
   if (overlayHandlersBound) return;
   overlayHandlersBound = true;
+  const markGesture = () => {
+    gestureWasPanOrZoom = true;
+  };
+  map.on("dragstart", markGesture);
+  map.on("zoomstart", markGesture);
+  map.on("rotatestart", markGesture);
+  map.on("pitchstart", markGesture);
+  map.getCanvas().addEventListener(
+    "pointerdown",
+    () => {
+      gestureWasPanOrZoom = false;
+    },
+    { passive: true },
+  );
   map.on("click", "radar-circle", (e) => {
     const f = e.features?.[0];
     if (!f) return;
     e.originalEvent?.stopPropagation?.();
+    gestureWasPanOrZoom = false;
     focusRadar(f.properties.id, { fly: false });
   });
   map.on("click", (e) => {
-    const hits = map.queryRenderedFeatures(e.point, { layers: ["radar-circle"] });
-    if (hits.length === 0) clearSelection();
+    const hits = map.queryRenderedFeatures(e.point, {
+      layers: ["radar-circle"],
+    });
+    const clear = shouldClearSelectionOnMapClick({
+      radarHitCount: hits.length,
+      gestureWasPanOrZoom,
+    });
+    gestureWasPanOrZoom = false;
+    if (clear) clearSelection();
   });
   map.on("mouseenter", "radar-circle", () => {
     map.getCanvas().style.cursor = "pointer";
@@ -254,7 +301,10 @@ function bindOverlayHandlersOnce() {
     scheduleViewportFetch();
   });
   popup.on("close", () => {
-    if (selectedId) clearSelection({ keepPopup: true });
+    if (ignorePopupClose) return;
+    if (shouldRestoreOverlaysOnPopupClose(selectedId)) {
+      clearSelection({ keepPopup: true });
+    }
   });
 }
 
@@ -287,21 +337,6 @@ document.addEventListener("keydown", (ev) => {
 
 function emptyFc() {
   return { type: "FeatureCollection", features: [] };
-}
-
-function circlePolygon(lon, lat, radiusM, steps = 64) {
-  const coords = [];
-  const latRad = (lat * Math.PI) / 180;
-  const mPerDegLat = 111320;
-  const mPerDegLon = 111320 * Math.cos(latRad);
-  for (let i = 0; i <= steps; i++) {
-    const a = (i / steps) * Math.PI * 2;
-    coords.push([
-      lon + (Math.cos(a) * radiusM) / mPerDegLon,
-      lat + (Math.sin(a) * radiusM) / mPerDegLat,
-    ]);
-  }
-  return coords;
 }
 
 function setStatus(msg, isError = false) {
@@ -621,92 +656,40 @@ function radarCategoryColor(r) {
   return r?.category?.color || "#c62828";
 }
 
+/** Keep store corridors in lockstep with radars currently held (GAS-23 + GAS-25). */
+function syncStoreCorridors(corridors) {
+  const keepRadarIds = new Set(viewportStore.radars.keys());
+  viewportStore.corridors.clear();
+  for (const c of corridors || []) {
+    if (c?.radar_id == null) continue;
+    if (!keepRadarIds.has(String(c.radar_id))) continue;
+    viewportStore.corridors.set(corridorKey(c), c);
+  }
+}
+
 function renderData(data) {
-  const radarFeatures = [];
-  const dangerFeatures = [];
-  const approachFeatures = [];
-  const corridors = data.danger_corridors || [];
-  const radarsWithCorridor = new Set(corridors.map((c) => c.radar_id));
-  const colorByRadar = new Map();
-  for (const r of data.radars || []) {
-    colorByRadar.set(r.id, radarCategoryColor(r));
-  }
-
-  for (const c of corridors) {
-    if (!c.coordinates || c.coordinates.length < 4) continue;
-    const color = colorByRadar.get(c.radar_id) || "#c62828";
-    dangerFeatures.push({
-      type: "Feature",
-      id: `dz:${c.radar_id}:${c.approach_id}`,
-      geometry: { type: "Polygon", coordinates: [c.coordinates] },
-      properties: {
-        id: c.radar_id,
-        approach_id: c.approach_id,
-        kind: "corridor",
-        half_width_m: c.half_width_m,
-        category_color: color,
+  // Corridors only — never invent a disc. Missing API corridors are filled
+  // from approaches via bufferApproachPath; no approach → pin only.
+  const colored = {
+    ...data,
+    radars: (data.radars || []).map((r) => ({
+      ...r,
+      category: {
+        ...(r.category || {}),
+        color: radarCategoryColor(r),
       },
-    });
-  }
-
-  for (const r of data.radars || []) {
-    const color = radarCategoryColor(r);
-    radarFeatures.push({
-      type: "Feature",
-      id: r.id,
-      geometry: { type: "Point", coordinates: [r.lon, r.lat] },
-      properties: {
-        id: r.id,
-        vma: r.vma,
-        type: r.type,
-        country: r.country,
-        bidirectional: r.bidirectional,
-        danger_radius_m: r.danger_radius_m,
-        category_color: color,
-        category_id: r.category?.id || "fixe",
-      },
-    });
-    if (!radarsWithCorridor.has(r.id)) {
-      dangerFeatures.push({
-        type: "Feature",
-        id: `dz:${r.id}:disc`,
-        geometry: {
-          type: "Polygon",
-          coordinates: [circlePolygon(r.lon, r.lat, r.danger_radius_m || 300)],
-        },
-        properties: {
-          id: r.id,
-          radius_m: r.danger_radius_m,
-          kind: "disc_fallback",
-          category_color: color,
-        },
-      });
-    }
-  }
+    })),
+  };
+  const { dangerFeatures, approachFeatures, radarFeatures, corridors } =
+    buildMapOverlayFeatures(colored);
+  // Keep corridors on the payload / store so selection + prune stay aligned.
+  data.danger_corridors = corridors;
+  syncStoreCorridors(corridors);
 
   const byRadar = new Map();
   for (const a of data.approaches || []) {
     if (!byRadar.has(a.radar_id)) byRadar.set(a.radar_id, []);
     byRadar.get(a.radar_id).push(a);
-  }
-  for (const [radarId, list] of byRadar) {
-    const color = colorByRadar.get(radarId) || "#c62828";
-    list.forEach((a, leg) => {
-      approachFeatures.push({
-        type: "Feature",
-        id: `ap:${a.id}`,
-        geometry: { type: "LineString", coordinates: a.coordinates },
-        properties: {
-          id: a.id,
-          radar_id: radarId,
-          leg,
-          distance_m: a.distance_m,
-          bearing: a.approach_bearing_deg,
-          name: a.name || a.ref || "",
-          category_color: color,
-        },
-      });
-    });
   }
 
   map.getSource("radars").setData({
@@ -756,7 +739,7 @@ function renderData(data) {
     const distLabel =
       distKm < 1 ? `${Math.round(distKm * 1000)} m` : `${distKm.toFixed(1)} km`;
     const typeLabel = cat.label || r.type || r.kind || "radar";
-    const vma = r.vma ?? props.vma ?? "?";
+    const vmaLabel = formatSpeedCompact(r.vma ?? props.vma);
     const color = cat.color || "#c62828";
     const detailHref = radarDetailHref(r);
     const editHref = radarEditHref(r);
@@ -764,7 +747,7 @@ function renderData(data) {
       ? `<a class="row-edit" href="${escapeHtml(editHref)}" title="modifier">✎</a>`
       : "";
     li.innerHTML = `
-      <span class="vma-badge" title="VMA" style="--cat-color:${escapeHtml(color)}">${escapeHtml(String(vma))}</span>
+      <span class="vma-badge" title="VMA" style="--cat-color:${escapeHtml(color)}">${escapeHtml(vmaLabel)}</span>
       <div class="row-main">
         <div class="row-title"><i class="cat-dot" style="background:${escapeHtml(color)}"></i>${escapeHtml(typeLabel)}${road ? ` · ${escapeHtml(String(road))}` : ""}</div>
         <div class="row-meta">${escapeHtml(String(place))}${place && dirLabel ? " · " : ""}${escapeHtml(String(dirLabel))}</div>
@@ -974,38 +957,30 @@ function focusRadar(id, { fly = true } = {}) {
   const cat = r.category || {};
   const color = cat.color || "#c62828";
   const addr = humanAddress(r);
-  const vma = r.vma ?? r.props?.vma;
   const detailHref = radarDetailHref(r);
-  const pills = [
-    `<span class="pop-pill" style="--pill-color:${escapeHtml(color)}">${escapeHtml(cat.label || r.type || "Radar")}</span>`,
-  ];
-  if (vma != null && vma !== "") {
-    pills.push(
-      `<span class="pop-pill pop-pill-tonal">${escapeHtml(String(vma))} km/h</span>`,
-    );
-  }
-  popup
-    .setLngLat([r.lon, r.lat])
-    .setHTML(
-      `<div class="pop pop-m3">` +
-        `<div class="pop-pills">${pills.join("")}</div>` +
-        (addr
-          ? `<p class="pop-address">${escapeHtml(addr)}</p>`
-          : `<p class="pop-address pop-address-muted">Adresse non renseignée</p>`) +
-        `<p class="pop-approach">${escapeHtml(approachSummary(approaches))}</p>` +
-        `<div class="pop-actions">` +
-        `<a class="pop-cta" href="${escapeHtml(detailHref)}">Détails →</a>` +
-        `<button type="button" class="pop-clear" id="popClear">Tout afficher</button>` +
-        `</div>` +
-        `</div>`,
-    )
-    .addTo(map);
-  queueMicrotask(() => {
-    document.getElementById("popClear")?.addEventListener("click", (ev) => {
-      ev.preventDefault();
-      clearSelection();
+  // setHTML / addTo on an open popup can emit "close"; do not treat that as
+  // the user dismissing the selection (no close cross — GAS-26).
+  ignorePopupClose = true;
+  try {
+    popup
+      .setLngLat([r.lon, r.lat])
+      .setHTML(
+        buildRadarPopupHtml({
+          typeLabel: cat.label || r.type || "Radar",
+          color,
+          vma: r.vma ?? r.props?.vma,
+          address: addr,
+          approachText: approachSummary(approaches),
+          detailHref,
+          escapeHtml,
+        }),
+      )
+      .addTo(map);
+  } finally {
+    queueMicrotask(() => {
+      ignorePopupClose = false;
     });
-  });
+  }
 }
 
 function escapeHtml(s) {
@@ -1039,6 +1014,11 @@ window.__gastonIsAdmin = false;
 /** Test/harness hook (?debug=1): stable radar ids currently in the upsert store. */
 if (params.get("debug") === "1") {
   window.__gastonMap = map;
+  window.__gastonFocusRadar = (id, opts) => focusRadar(id, opts);
+  window.__gastonClearSelection = () => clearSelection();
+  window.__gastonSetSuppressMoveFetch = (v) => {
+    suppressMoveFetch = Boolean(v);
+  };
   window.__gastonRadarDebug = () => ({
     ids: [...viewportStore.radars.keys()],
     radars: [...viewportStore.radars.values()].map((r) => ({
@@ -1050,6 +1030,8 @@ if (params.get("debug") === "1") {
     generation: viewportStore.generation,
     provider: viewportStore.provider,
     selectedId,
+    gestureWasPanOrZoom,
+    popupOpen: popup.isOpen(),
     bounds: (() => {
       try {
         const b = map.getBounds();
