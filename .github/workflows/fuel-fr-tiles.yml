@@ -44,8 +44,13 @@ permissions:
   contents: read
 
 concurrency:
+  # One R2 writer at a time. cancel-in-progress:false keeps an in-progress run.
+  # queue:max keeps older pending runs (default "single" would cancel a late
+  # pending brands run when a price cron queues into the same group).
+  # @see https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs
   group: fuel-fr-tiles
   cancel-in-progress: false
+  queue: max
 
 jobs:
   fuel-fr:
@@ -72,23 +77,16 @@ jobs:
         id: mode
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            # GitHub does not expose which cron fired; run brands on Sundays in brand window.
-            DOW=$(date -u +%u)
-            HOUR=$(date -u +%H)
-            MIN=$(date -u +%M)
-            if [ "$DOW" = "7" ] && [ "$HOUR" = "03" ] && [ "$MIN" -ge 15 ] && [ "$MIN" -lt 30 ]; then
-              echo "mode=brands" >> "$GITHUB_OUTPUT"
-            else
-              echo "mode=prices" >> "$GITHUB_OUTPUT"
-            fi
-            echo "upload=true" >> "$GITHUB_OUTPUT"
-            echo "force=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "mode=${{ github.event.inputs.mode || 'prices' }}" >> "$GITHUB_OUTPUT"
-            echo "upload=${{ github.event.inputs.upload || 'true' }}" >> "$GITHUB_OUTPUT"
-            echo "force=${{ github.event.inputs.force || 'false' }}" >> "$GITHUB_OUTPUT"
-          fi
+          # github.event.schedule is the exact cron string that fired (not wall clock).
+          # @see https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#schedule
+          RESOLVED="$(node scripts/stations/fuel-fr/resolveFuelFrMode.mjs \
+            --event "${{ github.event_name }}" \
+            --schedule "${{ github.event.schedule }}" \
+            --mode "${{ github.event.inputs.mode || 'prices' }}" \
+            --upload "${{ github.event.inputs.upload || 'true' }}" \
+            --force "${{ github.event.inputs.force || 'false' }}")"
+          printf '%s\n' "$RESOLVED" | tee -a "$GITHUB_OUTPUT"
+          echo "event=${{ github.event_name }} schedule='${{ github.event.schedule }}'"
       - name: Install osmium (brand catalog)
         if: steps.mode.outputs.mode == 'brands' || steps.mode.outputs.mode == 'both'
         run: sudo apt-get update -qq && sudo apt-get install -y osmium-tool
