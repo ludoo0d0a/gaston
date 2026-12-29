@@ -24,6 +24,23 @@ export function shouldRestoreOverlaysOnPopupClose(selectedId) {
 }
 
 /**
+ * After an upsert/prune, clear selection (and popup) when the selected radar
+ * is no longer in the visible snapshot — avoids orphan popups / dimmed overlays
+ * with no close cross (GAS-23 + GAS-26).
+ *
+ * @param {string|null|undefined} selectedId
+ * @param {Iterable<{ id?: string }>|null|undefined} radars
+ */
+export function shouldClearSelectionAfterUpsert(selectedId, radars) {
+  if (selectedId == null || selectedId === "") return false;
+  const id = String(selectedId);
+  for (const r of radars || []) {
+    if (r?.id != null && String(r.id) === id) return false;
+  }
+  return true;
+}
+
+/**
  * @param {{
  *   typeLabel: string,
  *   color: string,

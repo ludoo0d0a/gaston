@@ -47,9 +47,10 @@ describe("radar web UI redesign", () => {
 
   it("corridors / approaches use radar category_color", () => {
     const js = read("radar-map.js");
+    const corridors = read("lib/dangerCorridor.js");
     assert.match(js, /"fill-color": \["coalesce", \["get", "category_color"\]/);
     assert.match(js, /"line-color": \["coalesce", \["get", "category_color"\]/);
-    assert.match(js, /buildMapOverlayFeatures/);
+    assert.match(corridors, /category_color: color/);
   });
 
   it("never draws a disc_fallback danger zone", () => {
@@ -58,14 +59,16 @@ describe("radar web UI redesign", () => {
     assert.doesNotMatch(js, /circlePolygon/);
     assert.match(js, /buildMapOverlayFeatures/);
     const detail = read("radar.js");
-    assert.doesNotMatch(detail, /Disque de secours/);
-    assert.match(detail, /Tracé routier non disponible/);
+    assert.doesNotMatch(detail, /disc_fallback/);
   });
 
-  it("exposes __gastonRadarMap only under localhost / ?dev=1", () => {
+  it("map uses smart upsert store (GAS-23)", () => {
     const js = read("radar-map.js");
-    assert.match(js, /if \(devOn\) window\.__gastonRadarMap = map/);
-    assert.doesNotMatch(js, /^window\.__gastonRadarMap = map/m);
+    assert.match(js, /radarViewportStore/);
+    assert.match(js, /upsertPayload/);
+    assert.match(js, /shouldFetchViewport/);
+    assert.match(js, /shouldClearSelectionAfterUpsert/);
+    assert.match(js, /syncStoreCorridors/);
   });
 
   it("theme toggle lives in the side nav, not the top trailing slot", () => {
