@@ -6,7 +6,10 @@ import fr.geoking.gaston.api.radars.FranceRadarsClient
 import fr.geoking.gaston.api.radars.LufopOpenSpeedCamClient
 import fr.geoking.gaston.api.radars.LuxembourgRadarsClient
 import fr.geoking.gaston.api.radars.toDangerZone
+import fr.geoking.gaston.api.GastonApiCredentials
+import fr.geoking.gaston.road.RoadGeometryFailureKind
 import fr.geoking.gaston.road.RoadGeometrySource
+import fr.geoking.gaston.road.RoadGeometryUnavailableException
 import fr.geoking.gaston.shared.location.haversineKm
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -35,6 +38,19 @@ class DangerZoneRepository(
     private val corridorAttemptedIds = mutableSetOf<String>()
     /** Guards [cachedZones] / [corridorAttemptedIds] updates (alert loop + map UIs share this repo). */
     private val stateLock = Mutex()
+    /**
+     * Last hard failure from approach enrichment (unconfigured / 401 / network).
+     * Cleared on the next enrich attempt. Map UI uses this when rings stay empty.
+     * Message is sanitized (never contains the API key).
+     */
+    @Volatile
+    var lastCorridorFetchError: String? = null
+        private set
+
+    /** Typed cause matching [lastCorridorFetchError], when known. */
+    @Volatile
+    var lastCorridorFetchKind: RoadGeometryFailureKind? = null
+        private set
 
     /**
      * Returns danger zones near the vehicle, refreshing when the vehicle leaves the cached area.
@@ -152,6 +168,8 @@ class DangerZoneRepository(
      * if the API has no approach for a radar, that zone stays without a corridor.
      */
     private suspend fun enrichNearbyWithRoadGeometry(latitude: Double, longitude: Double, limit: Int) {
+        lastCorridorFetchError = null
+        lastCorridorFetchKind = null
         val pending = stateLock.withLock {
             cachedZones
                 .filter {
@@ -175,6 +193,9 @@ class DangerZoneRepository(
             zone.distanceMetersFrom(latitude, longitude) + zone.radiusMeters
         }
         val polylines = if (roads == null) {
+            lastCorridorFetchError = "road_geometry_source_missing"
+            lastCorridorFetchKind = RoadGeometryFailureKind.Unconfigured
+            fetchFailed = true
             emptyList()
         } else {
             try {
@@ -186,8 +207,20 @@ class DangerZoneRepository(
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
+            } catch (e: RoadGeometryUnavailableException) {
+                val detail = GastonApiCredentials.sanitizeMessage(e.message)
+                corridorLog.w(e) { "Approach fetch skipped: $detail kind=${e.kind}" }
+                lastCorridorFetchError = detail
+                lastCorridorFetchKind = e.kind
+                fetchFailed = true
+                emptyList()
             } catch (e: Exception) {
-                corridorLog.w(e) { "Approach fetch skipped: ${e.message}" }
+                val detail = GastonApiCredentials.sanitizeMessage(
+                    e.message ?: e::class.simpleName ?: "approach_fetch_failed",
+                )
+                corridorLog.w(e) { "Approach fetch skipped: $detail" }
+                lastCorridorFetchError = detail
+                lastCorridorFetchKind = RoadGeometryUnavailableException.inferKind(detail)
                 fetchFailed = true
                 emptyList()
             }

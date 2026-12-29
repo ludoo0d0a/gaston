@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   buildRadarPopupHtml,
+  shouldClearSelectionAfterUpsert,
   shouldClearSelectionOnMapClick,
   shouldRestoreOverlaysOnPopupClose,
 } from "./radarPopup.js";
@@ -46,6 +47,19 @@ describe("radar popup close / restore", () => {
     assert.equal(shouldRestoreOverlaysOnPopupClose("radar-1"), true);
     assert.equal(shouldRestoreOverlaysOnPopupClose(null), false);
     assert.equal(shouldRestoreOverlaysOnPopupClose(""), false);
+  });
+
+  it("clears selection after upsert when selected radar left the snapshot", () => {
+    assert.equal(
+      shouldClearSelectionAfterUpsert("keep", [{ id: "keep" }, { id: "other" }]),
+      false,
+    );
+    assert.equal(
+      shouldClearSelectionAfterUpsert("gone", [{ id: "keep" }]),
+      true,
+    );
+    assert.equal(shouldClearSelectionAfterUpsert(null, [{ id: "keep" }]), false);
+    assert.equal(shouldClearSelectionAfterUpsert("gone", []), true);
   });
 });
 

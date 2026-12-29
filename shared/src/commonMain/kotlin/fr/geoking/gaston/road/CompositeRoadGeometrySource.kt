@@ -3,8 +3,12 @@ package fr.geoking.gaston.road
 import fr.geoking.gaston.aac.RoadNetworkClass
 
 /**
- * Tries [primary] (e.g. Gaston backend) first; falls back to [fallback] (Overpass/Room)
- * when the primary returns empty or throws (except cancellation).
+ * Tries [primary] (e.g. Worker tiles) first; falls back to [fallback] (`/v1/radar-roads`)
+ * when the primary returns empty or throws a **transient** failure.
+ *
+ * Permanent failures (unconfigured / malformed key / 401 / 403) are rethrown so the
+ * typed cause reaches [fr.geoking.gaston.aac.DangerZoneRepository] and the corridor store.
+ * Never falls through to Overpass — callers wire Worker sources only.
  */
 class CompositeRoadGeometrySource(
     private val primary: RoadGeometrySource?,
@@ -46,6 +50,9 @@ class CompositeRoadGeometrySource(
             block()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (e: RoadGeometryUnavailableException) {
+            if (e.kind.isPermanent) throw e
+            null
         } catch (_: Exception) {
             null
         }
