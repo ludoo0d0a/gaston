@@ -42,10 +42,13 @@ class GastonRadarTilesApiClient(
                     val body = json.decodeFromString(RadarTilesManifest.serializer(), response.bodyAsText())
                     TileManifestFetch.Ok(body, etag = etag)
                 }
-                else -> TileManifestFetch.Error(
-                    status = response.status.value,
-                    message = response.bodyAsText().take(200),
-                )
+                else -> {
+                    val retryAfter = response.headers["Retry-After"]
+                    TileManifestFetch.Error(
+                        status = response.status.value,
+                        message = appendRetryAfter(response.bodyAsText().take(200), retryAfter),
+                    )
+                }
             }
         }.getOrElse { e ->
             TileManifestFetch.Error(status = null, message = e.message ?: "network_error")
@@ -78,13 +81,27 @@ class GastonRadarTilesApiClient(
                     )
                 }
                 HttpStatusCode.NotFound -> TileCellFetch.Missing(cell)
-                else -> TileCellFetch.Error(
-                    status = response.status.value,
-                    message = response.bodyAsText().take(200),
-                )
+                else -> {
+                    val retryAfter = response.headers["Retry-After"]
+                    TileCellFetch.Error(
+                        status = response.status.value,
+                        message = appendRetryAfter(response.bodyAsText().take(200), retryAfter),
+                    )
+                }
             }
         }.getOrElse { e ->
             TileCellFetch.Error(status = null, message = e.message ?: "network_error")
+        }
+    }
+
+    companion object {
+        internal fun appendRetryAfter(message: String, retryAfterHeader: String?): String {
+            val seconds = retryAfterHeader?.trim()?.toLongOrNull()?.takeIf { it > 0 } ?: return message
+            return if (message.contains("retry-after", ignoreCase = true)) {
+                message
+            } else {
+                "$message retry-after:$seconds"
+            }
         }
     }
 }

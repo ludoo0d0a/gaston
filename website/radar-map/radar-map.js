@@ -1,8 +1,14 @@
 /**
  * Gaston radar map — calls Worker GET /v1/public/radar-map (never APP_API_KEY).
- * Normal use: pan/zoom refreshes the viewport (debounced, cancellable), up to 200.
- * Selecting a radar isolates its corridor; Esc / empty-map tap restores.
- * Drag/zoom must not clear; another radar tap switches the popup.
+ * Pan/zoom uses smart upsert (GAS-23): keep in-bounds radars, add newly visible
+ * ones, prune only those outside padded bounds. API still caps at 200/request;
+ * the client merges samples so visible markers do not swap/blink.
+ * Danger overlays are road corridors only (GAS-25: buildMapOverlayFeatures /
+ * ensureDangerCorridors — never disc fallbacks). Corridors upsert with their radar.
+ * Selecting a radar isolates its corridor; Esc / empty-map tap restores overlays
+ * (GAS-26: simplified popup, no close control). Drag/zoom must not clear;
+ * another radar tap switches the popup. If the selected radar leaves the view
+ * after upsert, selection and popup are cleared so overlays are not left dimmed.
  * Dev controls (API / clé / Charger) only on localhost or ?dev=1.
  */
 import { mountAppNav } from "./lib/appNav.js";
@@ -16,9 +22,22 @@ import {
 } from "./lib/panelState.js";
 import {
   buildRadarPopupHtml,
+  shouldClearSelectionAfterUpsert,
   shouldClearSelectionOnMapClick,
   shouldRestoreOverlaysOnPopupClose,
 } from "./lib/radarPopup.js";
+import {
+  beginRequest,
+  corridorKey,
+  createRadarViewportStore,
+  markAreaFailed,
+  padBounds,
+  pruneOutsideBounds,
+  resetForProvider,
+  shouldFetchViewport,
+  storeSnapshot,
+  upsertPayload,
+} from "./lib/radarViewportStore.js";
 import { registerAppServiceWorker } from "./lib/registerSw.js";
 import { getAnyTileNear, getTile, putTile } from "./lib/tileCache.js";
 import {
@@ -84,12 +103,8 @@ const map = new maplibregl.Map({
   center: hasDeepLink
     ? [Number(params.get("lon") || 5.955), Number(params.get("lat") || 49.45)]
     : [6.1, 49.05],
-  zoom: hasDeepLink
-    ? Number(params.get("zoom") || 12.5)
-    : 9.2,
+  zoom: hasDeepLink ? 12.5 : 9.2,
 });
-// Harness / debug only — never expose the MapLibre instance in production.
-if (devOn) window.__gastonRadarMap = map;
 
 map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-left");
 
@@ -124,7 +139,9 @@ let popup = new maplibregl.Popup({
   className: "radar-popup",
   offset: 14,
 });
+/** @type {ReturnType<typeof storeSnapshot>|null} */
 let lastData = null;
+const viewportStore = createRadarViewportStore();
 let abortCtrl = null;
 let debounceTimer = null;
 let suppressMoveFetch = false;
@@ -136,6 +153,45 @@ let userMovedMap = false;
 let gpsCentered = false;
 /** Touch/desktop: pan/zoom must not clear selection if a click follows. */
 let gestureWasPanOrZoom = false;
+/** Ignore Popup "close" while focusRadar updates an already-open popup. */
+let ignorePopupClose = false;
+
+function queryBounds(query) {
+  if (
+    query.minLat != null &&
+    query.maxLat != null &&
+    query.minLon != null &&
+    query.maxLon != null
+  ) {
+    return {
+      minLat: query.minLat,
+      maxLat: query.maxLat,
+      minLon: query.minLon,
+      maxLon: query.maxLon,
+    };
+  }
+  // Radius-only (dev form): approximate square bbox.
+  const d = (query.radius || 8) / 111.32;
+  return {
+    minLat: query.lat - d,
+    maxLat: query.lat + d,
+    minLon: query.lon - d,
+    maxLon: query.lon + d,
+  };
+}
+
+function publishStore(bounds) {
+  lastData = storeSnapshot(viewportStore, bounds ? padBounds(bounds) : undefined);
+  renderData(lastData);
+  // No popup close cross (GAS-26): if upsert pruned the selected radar, drop
+  // selection so overlays are not left dimmed with an orphan popup.
+  if (shouldClearSelectionAfterUpsert(selectedId, lastData?.radars)) {
+    clearSelection();
+  } else {
+    applySelectionState();
+  }
+  return lastData;
+}
 
 function ensureOverlayLayers() {
   if (!map.getSource("danger-zones")) {
@@ -245,6 +301,7 @@ function bindOverlayHandlersOnce() {
     scheduleViewportFetch();
   });
   popup.on("close", () => {
+    if (ignorePopupClose) return;
     if (shouldRestoreOverlaysOnPopupClose(selectedId)) {
       clearSelection({ keepPopup: true });
     }
@@ -362,15 +419,70 @@ function scheduleViewportFetch() {
   clearTimeout(debounceTimer);
   // 450ms — reduce pan/zoom refetch storms against Free D1.
   debounceTimer = setTimeout(() => {
-    void fetchRadars(viewportQuery(), { fly: false });
+    const q = viewportQuery();
+    const bounds = queryBounds(q);
+    // Zoom-in onto a fully loaded (non-limited) area: prune only, no API call.
+    if (!shouldFetchViewport(viewportStore, bounds, q.provider || "")) {
+      pruneOutsideBounds(viewportStore, padBounds(bounds));
+      const snap = publishStore(bounds);
+      updateStatusFromSnapshot(snap, { fromCache: true, skippedFetch: true });
+      return;
+    }
+    void fetchRadars(q, { fly: false });
   }, 450);
 }
 
+function updateStatusFromSnapshot(
+  snap,
+  { fromCache = false, skippedFetch = false, errorSuffix = "" } = {},
+) {
+  const nR = snap?.meta?.count_radars ?? snap?.radars?.length ?? 0;
+  const nA = snap?.meta?.count_approaches ?? snap?.approaches?.length ?? 0;
+  let msg = `${nR} radar(s), ${nA} approche(s)`;
+  if (skippedFetch) msg += " · zone déjà chargée";
+  else if (fromCache) msg += " · données en cache";
+  if (snap?.meta?.limited) {
+    msg += ` — échantillon stable (≤${snap.meta.limit || 200}`;
+    if (snap.meta.total_candidates) {
+      msg += ` / ${snap.meta.total_candidates}`;
+    }
+    msg += ")";
+  }
+  if (nR === 0 && !errorSuffix) {
+    const fromTiles = snap?.meta?.source === "r2-tiles";
+    msg += fromTiles
+      ? " — aucun radar dans ce cadre (tuiles R2)"
+      : " — base vide (Radars seed France / Luxembourg + radar-approaches-*)";
+  }
+  if (errorSuffix) msg = `${msg} — ${errorSuffix}`;
+  setStatus(msg, Boolean(errorSuffix));
+  if (LIMITED) {
+    LIMITED.hidden = !snap?.meta?.limited;
+    LIMITED.textContent = snap?.meta?.limited
+      ? snap.meta.note ||
+        "Zone dense : jusqu’à 200 radars par requête — les radars déjà affichés restent stables ; zoomez pour densifier."
+      : "";
+  }
+  if (ATTR) {
+    ATTR.textContent = (snap?.meta?.attribution || []).join(" · ");
+  }
+}
+
 async function fetchRadars(query, { fly = false } = {}) {
+  const bounds = queryBounds(query);
+  const provider = query.provider || "";
+
+  if ((viewportStore.provider || "") !== provider) {
+    resetForProvider(viewportStore, provider);
+    lastData = null;
+  }
+
+  const generation = beginRequest(viewportStore);
   if (abortCtrl) abortCtrl.abort();
   abortCtrl = new AbortController();
-  const timeout = setTimeout(() => abortCtrl.abort(), 12_000);
-  setStatus("Chargement…");
+  const requestAbort = abortCtrl;
+  const timeout = setTimeout(() => requestAbort.abort(), 12_000);
+  setStatus(viewportStore.radars.size ? "Mise à jour…" : "Chargement…");
   clearPanel(LIST_PANEL);
   const url = radarMapUrl(query.apiBase, query);
   const headers = { Accept: "application/json" };
@@ -379,28 +491,37 @@ async function fetchRadars(query, { fly = false } = {}) {
   let data;
   let fromCache = false;
   const versionHint =
+    viewportStore.meta?.dataset_version ||
     lastData?.meta?.dataset_version ||
     sessionStorage.getItem("gastonDatasetVersion") ||
     "";
   let responseEtag = "";
   try {
     const cached = versionHint
-      ? await getTile(query.lat, query.lon, versionHint, query.provider || "")
-      : await getAnyTileNear(query.lat, query.lon, query.provider || "");
+      ? await getTile(query.lat, query.lon, versionHint, provider)
+      : await getAnyTileNear(query.lat, query.lon, provider);
     if (cached?.etag) headers["If-None-Match"] = cached.etag;
-    if (cached?.data?.radars) {
-      lastData = cached.data;
-      renderData(cached.data);
-      applySelectionState();
-      setStatus(`${cached.data.meta?.count_radars ?? 0} radar(s) · cache…`);
+    // Warm the store from cache without wiping existing in-bounds radars.
+    if (cached?.data?.radars && generation === viewportStore.generation) {
+      upsertPayload(viewportStore, cached.data, {
+        generation,
+        bounds,
+        provider,
+        markLoaded: false,
+      });
+      const warm = publishStore(bounds);
+      setStatus(`${warm.meta?.count_radars ?? 0} radar(s) · cache…`);
     }
 
     const res = await fetch(url, {
       headers,
       credentials: "same-origin",
-      signal: abortCtrl.signal,
+      signal: requestAbort.signal,
       cache: "no-store",
     });
+    // A newer pan/zoom started — drop this response entirely.
+    if (generation !== viewportStore.generation) return;
+
     responseEtag = res.headers.get("etag") || cached?.etag || "";
     if (res.status === 304 && cached?.data) {
       data = cached.data;
@@ -408,18 +529,32 @@ async function fetchRadars(query, { fly = false } = {}) {
     } else {
       data = await readResponseJson(res);
     }
+    if (generation !== viewportStore.generation) return;
+
     if (!res.ok && res.status !== 304) {
       const info = classifyLoadError(data, res.status);
-      const stale =
-        cached?.data ||
-        lastData ||
-        (await getAnyTileNear(query.lat, query.lon, query.provider || ""))
-          ?.data;
+      markAreaFailed(viewportStore, bounds, provider, generation);
+      if (viewportStore.radars.size > 0) {
+        const snap = publishStore(bounds);
+        updateStatusFromSnapshot(snap, {
+          fromCache: true,
+          errorSuffix: info.message,
+        });
+        return;
+      }
+      const stale = cached?.data;
       if (stale?.radars) {
-        lastData = stale;
-        renderData(stale);
-        applySelectionState();
-        setStatus(`données en cache — ${info.message}`, true);
+        upsertPayload(viewportStore, stale, {
+          generation,
+          bounds,
+          provider,
+          markLoaded: false,
+        });
+        const snap = publishStore(bounds);
+        updateStatusFromSnapshot(snap, {
+          fromCache: true,
+          errorSuffix: info.message,
+        });
         return;
       }
       LIST.innerHTML = "";
@@ -431,15 +566,17 @@ async function fetchRadars(query, { fly = false } = {}) {
       return;
     }
   } catch (e) {
+    // Aborted because a newer request replaced us — leave the store alone.
     if (e?.name === "AbortError") {
-      const stale =
-        lastData ||
-        (await getAnyTileNear(query.lat, query.lon, query.provider || ""))
-          ?.data;
-      if (stale?.radars) {
-        renderData(stale);
-        applySelectionState();
-        setStatus("données en cache — délai dépassé", true);
+      if (generation !== viewportStore.generation) return;
+      // Real timeout of the current generation.
+      markAreaFailed(viewportStore, bounds, provider, generation);
+      if (viewportStore.radars.size > 0) {
+        const snap = publishStore(bounds);
+        updateStatusFromSnapshot(snap, {
+          fromCache: true,
+          errorSuffix: "délai dépassé",
+        });
         return;
       }
       LIST.innerHTML = "";
@@ -448,13 +585,14 @@ async function fetchRadars(query, { fly = false } = {}) {
       renderPanelMessage(LIST_PANEL, { ...info, retryId: "map" });
       return;
     }
-    const stale =
-      lastData ||
-      (await getAnyTileNear(query.lat, query.lon, query.provider || ""))?.data;
-    if (stale?.radars) {
-      renderData(stale);
-      applySelectionState();
-      setStatus(`données en cache — ${e.message}`, true);
+    if (generation !== viewportStore.generation) return;
+    markAreaFailed(viewportStore, bounds, provider, generation);
+    if (viewportStore.radars.size > 0) {
+      const snap = publishStore(bounds);
+      updateStatusFromSnapshot(snap, {
+        fromCache: true,
+        errorSuffix: e.message,
+      });
       return;
     }
     LIST.innerHTML = "";
@@ -466,8 +604,16 @@ async function fetchRadars(query, { fly = false } = {}) {
     clearTimeout(timeout);
   }
 
+  if (generation !== viewportStore.generation) return;
+
   clearPanel(LIST_PANEL);
-  lastData = data;
+  upsertPayload(viewportStore, data, {
+    generation,
+    bounds,
+    provider,
+    markLoaded: true,
+  });
+  const snap = publishStore(bounds);
   const version = data.meta?.dataset_version || versionHint || "1";
   if (data.meta?.dataset_version) {
     sessionStorage.setItem("gastonDatasetVersion", data.meta.dataset_version);
@@ -476,12 +622,10 @@ async function fetchRadars(query, { fly = false } = {}) {
     query.lat,
     query.lon,
     version,
-    query.provider || "",
+    provider,
     responseEtag,
     data,
   );
-  renderData(data);
-  applySelectionState();
   if (fly) {
     suppressMoveFetch = true;
     map.flyTo({
@@ -490,32 +634,11 @@ async function fetchRadars(query, { fly = false } = {}) {
     });
     map.once("moveend", () => {
       suppressMoveFetch = false;
-      // After centering, reload the real viewport bbox (up to 200).
+      // After centering, reload the real viewport bbox (upsert merge).
       scheduleViewportFetch();
     });
   }
-  const nR = data.meta?.count_radars ?? 0;
-  const nA = data.meta?.count_approaches ?? 0;
-  let msg = `${nR} radar(s), ${nA} approche(s)`;
-  if (fromCache) msg += " · données en cache";
-  if (data.meta?.limited) {
-    msg += ` — limités à ${data.meta.limit} / ${data.meta.total_candidates}`;
-  }
-  if (nR === 0) {
-    const fromTiles = data.meta?.source === "r2-tiles";
-    msg += fromTiles
-      ? " — aucun radar dans ce cadre (tuiles R2)"
-      : " — base vide (Radars seed France / Luxembourg + radar-approaches-*)";
-  }
-  setStatus(msg);
-  if (LIMITED) {
-    LIMITED.hidden = !data.meta?.limited;
-    LIMITED.textContent = data.meta?.limited
-      ? data.meta.note ||
-        "Résultats limités à 200 radars — zoomez pour tout voir."
-      : "";
-  }
-  ATTR.textContent = (data.meta?.attribution || []).join(" · ");
+  updateStatusFromSnapshot(snap, { fromCache });
 }
 
 /** Dev « Charger » : centre sur lat/lon du formulaire puis recharge le cadre. */
@@ -533,6 +656,17 @@ function radarCategoryColor(r) {
   return r?.category?.color || "#c62828";
 }
 
+/** Keep store corridors in lockstep with radars currently held (GAS-23 + GAS-25). */
+function syncStoreCorridors(corridors) {
+  const keepRadarIds = new Set(viewportStore.radars.keys());
+  viewportStore.corridors.clear();
+  for (const c of corridors || []) {
+    if (c?.radar_id == null) continue;
+    if (!keepRadarIds.has(String(c.radar_id))) continue;
+    viewportStore.corridors.set(corridorKey(c), c);
+  }
+}
+
 function renderData(data) {
   // Corridors only — never invent a disc. Missing API corridors are filled
   // from approaches via bufferApproachPath; no approach → pin only.
@@ -548,13 +682,15 @@ function renderData(data) {
   };
   const { dangerFeatures, approachFeatures, radarFeatures, corridors } =
     buildMapOverlayFeatures(colored);
+  // Keep corridors on the payload / store so selection + prune stay aligned.
+  data.danger_corridors = corridors;
+  syncStoreCorridors(corridors);
+
   const byRadar = new Map();
   for (const a of data.approaches || []) {
     if (!byRadar.has(a.radar_id)) byRadar.set(a.radar_id, []);
     byRadar.get(a.radar_id).push(a);
   }
-  // Keep corridors on lastData so selection / detail use the ensured set.
-  data.danger_corridors = corridors;
 
   map.getSource("radars").setData({
     type: "FeatureCollection",
@@ -822,20 +958,29 @@ function focusRadar(id, { fly = true } = {}) {
   const color = cat.color || "#c62828";
   const addr = humanAddress(r);
   const detailHref = radarDetailHref(r);
-  popup
-    .setLngLat([r.lon, r.lat])
-    .setHTML(
-      buildRadarPopupHtml({
-        typeLabel: cat.label || r.type || "Radar",
-        color,
-        vma: r.vma ?? r.props?.vma,
-        address: addr,
-        approachText: approachSummary(approaches),
-        detailHref,
-        escapeHtml,
-      }),
-    )
-    .addTo(map);
+  // setHTML / addTo on an open popup can emit "close"; do not treat that as
+  // the user dismissing the selection (no close cross — GAS-26).
+  ignorePopupClose = true;
+  try {
+    popup
+      .setLngLat([r.lon, r.lat])
+      .setHTML(
+        buildRadarPopupHtml({
+          typeLabel: cat.label || r.type || "Radar",
+          color,
+          vma: r.vma ?? r.props?.vma,
+          address: addr,
+          approachText: approachSummary(approaches),
+          detailHref,
+          escapeHtml,
+        }),
+      )
+      .addTo(map);
+  } finally {
+    queueMicrotask(() => {
+      ignorePopupClose = false;
+    });
+  }
 }
 
 function escapeHtml(s) {
@@ -866,6 +1011,42 @@ document.body.addEventListener("click", (ev) => {
 });
 
 window.__gastonIsAdmin = false;
+/** Test/harness hook (?debug=1): stable radar ids currently in the upsert store. */
+if (params.get("debug") === "1") {
+  window.__gastonMap = map;
+  window.__gastonFocusRadar = (id, opts) => focusRadar(id, opts);
+  window.__gastonClearSelection = () => clearSelection();
+  window.__gastonSetSuppressMoveFetch = (v) => {
+    suppressMoveFetch = Boolean(v);
+  };
+  window.__gastonRadarDebug = () => ({
+    ids: [...viewportStore.radars.keys()],
+    radars: [...viewportStore.radars.values()].map((r) => ({
+      id: String(r.id),
+      lat: r.lat,
+      lon: r.lon,
+    })),
+    count: viewportStore.radars.size,
+    generation: viewportStore.generation,
+    provider: viewportStore.provider,
+    selectedId,
+    gestureWasPanOrZoom,
+    popupOpen: popup.isOpen(),
+    bounds: (() => {
+      try {
+        const b = map.getBounds();
+        return {
+          minLat: b.getSouth(),
+          maxLat: b.getNorth(),
+          minLon: b.getWest(),
+          maxLon: b.getEast(),
+        };
+      } catch {
+        return null;
+      }
+    })(),
+  });
+}
 function injectAdminEditLinks() {
   if (!window.__gastonIsAdmin || !LIST) return;
   for (const li of LIST.querySelectorAll("li[data-id]")) {

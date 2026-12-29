@@ -38,6 +38,7 @@ import fr.geoking.gaston.auto.dashboard.AutoNetworkLocationInfoScreen
 import fr.geoking.gaston.auto.parked.AutoParkCandidateResultScreen
 import fr.geoking.gaston.auto.parked.AutoRememberParkedCarScreen
 import fr.geoking.gaston.auto.route.AutoRoutePlanningScreen
+import fr.geoking.gaston.radar.RadarCorridorProcessForeground
 
 /**
  * Android Auto session without wiring the phone voice manager into the car (no car STT/TTS session hook).
@@ -62,11 +63,20 @@ class CarAppSession : Session(), KoinComponent {
                 if (sessionStartedAtElapsedMs == 0L) {
                     sessionStartedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
                 }
+                // Corridor loads: car session visibility (OR with phone Activities).
+                // onStop when another car app hides us is intentional — map not visible.
+                RadarCorridorProcessForeground.onCarStarted()
                 // Park suggestion: CarConnection disconnect + this destroy fallback
                 // (in-projection FGS deferred — docs/park-stop-fgs.md).
             }
 
+            override fun onStop(owner: LifecycleOwner) {
+                RadarCorridorProcessForeground.onCarStopped()
+            }
+
             override fun onDestroy(owner: LifecycleOwner) {
+                // Belt-and-suspenders if onStop was skipped; idempotent when already stopped.
+                RadarCorridorProcessForeground.onCarStopped()
                 parkSuggester.startIfEligible(sessionStartedAtElapsedMs = sessionStartedAtElapsedMs)
             }
         })

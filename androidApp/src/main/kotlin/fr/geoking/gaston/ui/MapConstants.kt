@@ -35,6 +35,27 @@ fun overpassAmenityOptionsForUi(): List<Pair<String, Int>> =
         }
     }
 
+/**
+ * Category to open when entering Lieux without an explicit amenity:
+ * current selection, else [lastOther], else [cacheWarm] — first id still in
+ * [overpassAmenityOptionsForUi]; else the first allowed non-radar / non-weather amenity.
+ * Never returns a gated-off category.
+ */
+fun preferredOtherAmenityType(
+    selected: Set<String>,
+    lastOther: Set<String> = emptySet(),
+    cacheWarm: Set<String> = emptySet(),
+): String {
+    val allowed = overpassAmenityOptionsForUi().map { it.first }
+    val remembered = when {
+        selected.isNotEmpty() -> selected
+        lastOther.isNotEmpty() -> lastOther
+        else -> cacheWarm
+    }
+    allowed.firstOrNull { it in remembered }?.let { return it }
+    return allowed.first { it != "speed_camera" && it != "weather" }
+}
+
 val VEHICLE_TYPE_OPTIONS = listOf(
     VehicleType.Car to "Car",
     VehicleType.Truck to "Truck",

@@ -12,6 +12,7 @@ import fr.geoking.gaston.poi.sanitizeUserPoiProviderSelection
 import fr.geoking.gaston.entitlements.DefaultEntitlements
 import fr.geoking.gaston.entitlements.Plan
 import fr.geoking.gaston.shared.network.NetworkSettings
+import fr.geoking.gaston.ui.preferredOtherAmenityType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -246,6 +247,11 @@ data class AppSettings(
     val selectedOverpassAmenityTypes: Set<String> = emptySet(),
     /** Amenities to keep fetching in the background after the user leaves Other mode (cache warming). */
     val cacheWarmAmenityTypes: Set<String> = emptySet(),
+    /**
+     * Last amenity chip selection in Other mode (survives leaving Fuel/EV).
+     * Used by [setOtherMode] with no argument to restore the previous category.
+     */
+    val lastOtherAmenityTypes: Set<String> = emptySet(),
     val phoneMapEngine: MapEngine = MapEngine.DEFAULT_PRODUCTION,
     val mapTheme: MapTheme = MapTheme.Voyager,
     val mapBaseView: MapBaseView = MapBaseView.Streets,
@@ -306,6 +312,7 @@ fun AppSettings.applyFeatureFlags(): AppSettings {
         next = next.copy(
             radarWarningEnabled = false,
             selectedOverpassAmenityTypes = next.selectedOverpassAmenityTypes - "speed_camera",
+            lastOtherAmenityTypes = next.lastOtherAmenityTypes - "speed_camera",
             selectedPoiProviders = next.selectedPoiProviders.filterNot { it.providesRadar }.toSet(),
         )
     }
@@ -316,6 +323,7 @@ fun AppSettings.applyFeatureFlags(): AppSettings {
         next = next.copy(
             selectedOverpassAmenityTypes = next.selectedOverpassAmenityTypes - "weather",
             cacheWarmAmenityTypes = next.cacheWarmAmenityTypes - "weather",
+            lastOtherAmenityTypes = next.lastOtherAmenityTypes - "weather",
             selectedPoiProviders = next.selectedPoiProviders - PoiProviderType.OpenMeteoWeather,
         )
     }
@@ -323,6 +331,7 @@ fun AppSettings.applyFeatureFlags(): AppSettings {
         next = next.copy(
             selectedOverpassAmenityTypes = next.selectedOverpassAmenityTypes - "parking",
             cacheWarmAmenityTypes = next.cacheWarmAmenityTypes - "parking",
+            lastOtherAmenityTypes = next.lastOtherAmenityTypes - "parking",
         )
     }
     val phoneEngine = if (next.phoneMapEngine.isEnabledByFeatureFlag()) {
@@ -596,6 +605,8 @@ open class SettingsManager(
                 ?: emptySet(),
             cacheWarmAmenityTypes = prefs.getStringSet("cache_warm_amenity_types", null)?.toSet()
                 ?: emptySet(),
+            lastOtherAmenityTypes = prefs.getStringSet("last_other_amenity_types", null)?.toSet()
+                ?: emptySet(),
             phoneMapEngine = phoneMapEngine,
             mapTheme = mapTheme,
             mapBaseView = mapBaseView,
@@ -715,6 +726,7 @@ open class SettingsManager(
             .putString("gas_consumption_l_per_100km", sanitized.gasConsumptionLper100km?.toString())
             .putStringSet("overpass_amenity_types", settings.selectedOverpassAmenityTypes)
             .putStringSet("cache_warm_amenity_types", settings.cacheWarmAmenityTypes)
+            .putStringSet("last_other_amenity_types", settings.lastOtherAmenityTypes)
             .putString("phone_map_engine", settings.phoneMapEngine.name)
             .putString("map_theme", settings.mapTheme.name)
             .putString("map_base_view", settings.mapBaseView.name)
@@ -927,6 +939,11 @@ open class SettingsManager(
                 } else {
                     current.cacheWarmAmenityTypes - "weather"
                 },
+                lastOtherAmenityTypes = if (leavingOther && current.selectedOverpassAmenityTypes.isNotEmpty()) {
+                    current.selectedOverpassAmenityTypes
+                } else {
+                    current.lastOtherAmenityTypes
+                },
             )
         )
     }
@@ -948,18 +965,40 @@ open class SettingsManager(
                 } else {
                     current.cacheWarmAmenityTypes - "weather"
                 },
+                lastOtherAmenityTypes = if (leavingOther && current.selectedOverpassAmenityTypes.isNotEmpty()) {
+                    current.selectedOverpassAmenityTypes
+                } else {
+                    current.lastOtherAmenityTypes
+                },
             )
         )
     }
 
-    open fun setOtherMode(amenityType: String = "parking") {
-        if (amenityType == "speed_camera" && !FeatureFlag.RADAR) return
-        if (amenityType == "weather" && !FeatureFlag.METEO) return
-        if (amenityType == "parking" && !FeatureFlag.PARKING) return
+    /**
+     * Enter Other (Lieux) mode with [amenityType], or with a resolved default when null.
+     *
+     * No-arg / null always enters Other: restores the last allowed amenity from
+     * [AppSettings.selectedOverpassAmenityTypes] or [AppSettings.cacheWarmAmenityTypes],
+     * else the first allowed non-radar, non-weather chip from [overpassAmenityOptionsForUi].
+     * Explicit requests for a FeatureFlag-gated category still no-op when that flag is off.
+     */
+    open fun setOtherMode(amenityType: String? = null) {
         val current = _settings.value
+        val resolved = if (amenityType == null) {
+            preferredOtherAmenityType(
+                selected = current.selectedOverpassAmenityTypes,
+                lastOther = current.lastOtherAmenityTypes,
+                cacheWarm = current.cacheWarmAmenityTypes,
+            )
+        } else {
+            if (amenityType == "speed_camera" && !FeatureFlag.RADAR) return
+            if (amenityType == "weather" && !FeatureFlag.METEO) return
+            if (amenityType == "parking" && !FeatureFlag.PARKING) return
+            amenityType
+        }
         // Radar uses Lufop / Luxembourg (+ R2 tiles) only — do not select Overpass for
         // speed_camera or highway=speed_camera quota storms fire on every map open.
-        val providers = when (amenityType) {
+        val providers = when (resolved) {
             "speed_camera" -> setOf(
                 PoiProviderType.LufopOpenSpeedCam,
                 PoiProviderType.LuxembourgRadars,
@@ -972,8 +1011,9 @@ open class SettingsManager(
                 useVehicleFilter = false,
                 poiProviderSelectionMode = PoiProviderSelectionMode.Manual,
                 selectedPoiProviders = providers,
-                selectedOverpassAmenityTypes = setOf(amenityType),
-                cacheWarmAmenityTypes = (current.cacheWarmAmenityTypes + amenityType) - "weather",
+                selectedOverpassAmenityTypes = setOf(resolved),
+                cacheWarmAmenityTypes = (current.cacheWarmAmenityTypes + resolved) - "weather",
+                lastOtherAmenityTypes = setOf(resolved),
                 // Exclusive amenity view: hide traffic event markers.
                 mapTrafficEnabled = false,
             )
@@ -1253,6 +1293,7 @@ open class SettingsManager(
             current.copy(
                 selectedOverpassAmenityTypes = gatedTypes,
                 cacheWarmAmenityTypes = (current.cacheWarmAmenityTypes + gatedTypes) - "weather",
+                lastOtherAmenityTypes = gatedTypes.ifEmpty { current.lastOtherAmenityTypes },
                 selectedPoiProviders = providers,
                 // Amenity chips are exclusive with the traffic overlay (dashboard / phone chip).
                 mapTrafficEnabled = false,

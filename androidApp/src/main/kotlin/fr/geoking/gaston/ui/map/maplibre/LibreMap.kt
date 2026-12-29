@@ -1,6 +1,9 @@
 package fr.geoking.gaston.ui.map.maplibre
 
 import android.util.Log
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -9,10 +12,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import fr.geoking.gaston.SettingsManager
 import fr.geoking.gaston.api.belib.StationAvailabilitySummary
 import fr.geoking.gaston.api.traffic.TrafficEvent
@@ -20,8 +26,10 @@ import fr.geoking.gaston.api.weather.RainViewerMapsClient
 import fr.geoking.gaston.isRadarMapLayerOn
 import fr.geoking.gaston.poi.Poi
 import fr.geoking.gaston.radar.RadarCorridorStore
+import fr.geoking.gaston.radar.RadarCorridorUnavailableUi
 import fr.geoking.gaston.radar.RadarMapOverlayPolicy
 import fr.geoking.gaston.ui.map.PhoneMapPoiHitTest
+import fr.geoking.gaston.ui.map.RadarCorridorsUnavailableHint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withContext
@@ -116,6 +124,12 @@ fun LibreMap(
         }
     }
     val corridorRings by RadarCorridorStore.rings.collectAsState()
+    val corridorAvailability by RadarCorridorStore.availability.collectAsState()
+    val showCorridorsUnavailable = RadarCorridorUnavailableUi.shouldShowHint(
+        drawCorridors = drawCorridors,
+        availability = corridorAvailability,
+        ringCount = corridorRings.size,
+    )
 
     // Heavy POI/icon/GeoJSON work off Main so map gestures stay responsive in dense cities.
     // styleEpoch: setStyle clears custom layers — re-apply after every style load.
@@ -178,57 +192,67 @@ fun LibreMap(
         listOf(userLat, userLon, userHeading, paddingBottomPx, styleEpoch)
     }
 
-    MapLibreView(
-        modifier = modifier,
-        styleUrl = styleUrl,
-        styleJson = styleJson,
-        cameraPosition = CameraPosition.Builder()
-            .target(initialCameraPosition.first)
-            .zoom(initialCameraPosition.second)
-            .build(),
-        onMapReady = { map ->
-            mapLibreMap = map
-            map.moveCamera(CameraUpdateFactory.paddingTo(0.0, 0.0, 0.0, paddingBottomPx.toDouble()))
-            lastPaddingBottomPx[0] = paddingBottomPx
-            onMapReady(map)
-        },
-        onStyleLoaded = {
-            // Custom sources/layers are gone after setStyle — bump so overlay effects re-run.
-            styleEpoch++
-            mapLibreMap?.let { map ->
-                MapLibreSharedHelper.resetPoiLayerImageTracking(map)
-                MapLibreSharedHelper.initPoiLayer(map)
-            }
-        },
-        onMapClick = { latLng ->
-            val map = mapLibreMap ?: return@MapLibreView
-            val screenPoint = map.projection.toScreenLocation(latLng)
-            val nearestPoi = PhoneMapPoiHitTest.findNearestPoiAtScreenPoint(
-                screenX = screenPoint.x,
-                screenY = screenPoint.y,
-                pois = poisInView,
-                markerWidthPx = 120,
-            ) { poi ->
-                val pos = map.projection.toScreenLocation(LatLng(poi.latitude, poi.longitude))
-                pos.x to pos.y
-            }
-            onPoiClick(nearestPoi)
-        },
-        syncToken = lightSyncToken,
-        update = { map ->
-            if (lastPaddingBottomPx[0] != paddingBottomPx) {
+    Box(modifier = modifier.fillMaxSize()) {
+        MapLibreView(
+            modifier = Modifier.fillMaxSize(),
+            styleUrl = styleUrl,
+            styleJson = styleJson,
+            cameraPosition = CameraPosition.Builder()
+                .target(initialCameraPosition.first)
+                .zoom(initialCameraPosition.second)
+                .build(),
+            onMapReady = { map ->
+                mapLibreMap = map
                 map.moveCamera(CameraUpdateFactory.paddingTo(0.0, 0.0, 0.0, paddingBottomPx.toDouble()))
                 lastPaddingBottomPx[0] = paddingBottomPx
+                onMapReady(map)
+            },
+            onStyleLoaded = {
+                // Custom sources/layers are gone after setStyle — bump so overlay effects re-run.
+                styleEpoch++
+                mapLibreMap?.let { map ->
+                    MapLibreSharedHelper.resetPoiLayerImageTracking(map)
+                    MapLibreSharedHelper.initPoiLayer(map)
+                }
+            },
+            onMapClick = { latLng ->
+                val map = mapLibreMap ?: return@MapLibreView
+                val screenPoint = map.projection.toScreenLocation(latLng)
+                val nearestPoi = PhoneMapPoiHitTest.findNearestPoiAtScreenPoint(
+                    screenX = screenPoint.x,
+                    screenY = screenPoint.y,
+                    pois = poisInView,
+                    markerWidthPx = 120,
+                ) { poi ->
+                    val pos = map.projection.toScreenLocation(LatLng(poi.latitude, poi.longitude))
+                    pos.x to pos.y
+                }
+                onPoiClick(nearestPoi)
+            },
+            syncToken = lightSyncToken,
+            update = { map ->
+                if (lastPaddingBottomPx[0] != paddingBottomPx) {
+                    map.moveCamera(CameraUpdateFactory.paddingTo(0.0, 0.0, 0.0, paddingBottomPx.toDouble()))
+                    lastPaddingBottomPx[0] = paddingBottomPx
+                }
+                // Never draw the dense Overpass cyan road web on the normal Carte.
+                MapLibreSharedHelper.syncRoadVectorLayer(map, emptyList())
+                MapLibreSharedHelper.syncUserLocationLayer(
+                    context = context,
+                    map = map,
+                    userLat = userLat,
+                    userLon = userLon,
+                    userHeading = userHeading
+                )
             }
-            // Never draw the dense Overpass cyan road web on the normal Carte.
-            MapLibreSharedHelper.syncRoadVectorLayer(map, emptyList())
-            MapLibreSharedHelper.syncUserLocationLayer(
-                context = context,
-                map = map,
-                userLat = userLat,
-                userLon = userLon,
-                userHeading = userHeading
+        )
+        if (showCorridorsUnavailable) {
+            RadarCorridorsUnavailableHint(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = contentPaddingBottom + 56.dp)
+                    .zIndex(2f),
             )
         }
-    )
+    }
 }

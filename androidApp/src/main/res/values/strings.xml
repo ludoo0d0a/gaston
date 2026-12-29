@@ -1010,6 +1010,7 @@
     <string name="dev_recalculate_radar_corridor_synthetic">Corridor updated (synthetic, %1$d rings)</string>
     <string name="dev_recalculate_radar_corridor_none">No danger zone matched this radar</string>
     <string name="dev_recalculate_radar_corridor_failed">Corridor recalculation failed</string>
+    <string name="radar_corridors_unavailable">Corridors unavailable</string>
 
     <!-- Station Details / Amenities -->
     <string name="poi_station_details">Station details</string>
