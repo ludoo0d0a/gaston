@@ -297,7 +297,8 @@ fun SearchCategorySelector(
                             selected = settings.mapTrafficEnabled,
                             onClick = {
                                 if (settings.mapTrafficEnabled) {
-                                    settingsManager.setOtherMode("parking")
+                                    // Same fallback as Lieux tap (not hardcoded parking).
+                                    settingsManager.setOtherMode()
                                 } else {
                                     settingsManager.setTrafficMode()
                                 }

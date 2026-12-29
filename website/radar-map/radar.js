@@ -3,7 +3,9 @@
  * Loads the public radar-map API around lat/lon and selects `id`.
  */
 import { mountAppNav } from "./lib/appNav.js";
+import { ensureDangerCorridors } from "./lib/dangerCorridor.js";
 import { classifyLoadError, fetchJson } from "./lib/fetchJson.js";
+import { formatSpeedKmH } from "./lib/formatSpeed.js";
 import { readResponseJson } from "./lib/httpJson.js";
 import {
   clearPanel,
@@ -80,9 +82,11 @@ function editHref(r) {
 
 function corridorStatus(r, approaches, corridors) {
   const hasCorridor = (corridors || []).some((c) => c.radar_id === r.id);
-  if (hasCorridor) return "Corridor calculé";
-  if ((approaches || []).length) return "Approche sans polygone corridor";
-  return `Disque de secours · ${r.danger_radius_m || "?"} m`;
+  if (hasCorridor) return "Corridor le long de la route";
+  if ((approaches || []).length) {
+    return "Approche enregistrée — corridor non calculable (géométrie trop courte)";
+  }
+  return "Tracé routier non disponible pour l’instant — pin seul, sans zone";
 }
 
 function renderRadar(data, radar) {
@@ -90,20 +94,21 @@ function renderRadar(data, radar) {
   const cat = radar.category || {};
   const color = cat.color || "#c62828";
   const approaches = (data.approaches || []).filter((a) => a.radar_id === radar.id);
-  const corridors = (data.danger_corridors || []).filter(
-    (c) => c.radar_id === radar.id,
-  );
+  const corridors = ensureDangerCorridors({
+    approaches,
+    danger_corridors: (data.danger_corridors || []).filter(
+      (c) => c.radar_id === radar.id,
+    ),
+  });
   const addr = humanAddress(radar);
-  const vma = radar.vma ?? radar.props?.vma;
+  const vmaLabel = formatSpeedKmH(radar.vma ?? radar.props?.vma);
 
   document.title = `Gaston — ${cat.label || radar.type || radar.id}`;
   radarTitle.textContent = cat.label || radar.type || "Radar";
   radarSubtitle.textContent = addr || radar.id;
   radarPills.innerHTML =
     `<span class="pop-pill" style="--pill-color:${escapeHtml(color)}">${escapeHtml(cat.label || radar.type || "Radar")}</span>` +
-    (vma != null && vma !== ""
-      ? `<span class="pop-pill pop-pill-tonal">${escapeHtml(String(vma))} km/h</span>`
-      : "");
+    `<span class="pop-pill pop-pill-tonal">${escapeHtml(vmaLabel)}</span>`;
 
   summaryCard.hidden = false;
   summaryList.innerHTML =
@@ -112,7 +117,7 @@ function renderRadar(data, radar) {
     dlRow("Pays", radar.country) +
     dlRow("Source", radar.source) +
     dlRow("Type", radar.type) +
-    dlRow("VMA", vma != null ? `${vma} km/h` : null) +
+    dlRow("VMA", vmaLabel) +
     dlRow(
       "Coordonnées",
       `${Number(radar.lat).toFixed(5)}, ${Number(radar.lon).toFixed(5)}`,
@@ -154,7 +159,7 @@ function renderRadar(data, radar) {
             ${dlRow("Direction", bearing)}
             ${dlRow("Route", road)}
             ${dlRow("Classe", a.road_class)}
-            ${dlRow("Maxspeed", a.maxspeed != null ? `${a.maxspeed} km/h` : null)}
+            ${dlRow("Maxspeed", formatSpeedKmH(a.maxspeed))}
             ${dlRow("Provider", a.provider)}
           </dl>
         </article>`;

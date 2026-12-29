@@ -14,18 +14,61 @@ function read(name) {
 describe("radar web UI redesign", () => {
   it("map popup is compact M3 first-level (no raw props dump)", () => {
     const js = read("radar-map.js");
-    assert.match(js, /pop-m3/);
-    assert.match(js, /Détails →/);
+    const popup = read("lib/radarPopup.js");
+    assert.match(popup, /pop-m3/);
+    assert.match(popup, /Détails →/);
+    assert.match(js, /buildRadarPopupHtml/);
     assert.match(js, /radarDetailHref/);
     assert.doesNotMatch(js, /Champs source/);
     assert.doesNotMatch(js, /JSON\.stringify\(v\)/);
   });
 
+  it("unknown speeds use shared formatSpeed helpers", () => {
+    const mapJs = read("radar-map.js");
+    const detailJs = read("radar.js");
+    assert.match(mapJs, /formatSpeedCompact/);
+    assert.match(mapJs, /buildRadarPopupHtml/);
+    assert.match(detailJs, /formatSpeedKmH/);
+    assert.doesNotMatch(mapJs, /vma \?\? props\.vma \?\? "\?"/);
+  });
+
+  it("popup has no Tout afficher button and no close cross", () => {
+    const mapJs = read("radar-map.js");
+    const css = read("radar-map.css");
+    assert.match(mapJs, /closeButton:\s*false/);
+    assert.match(mapJs, /shouldClearSelectionOnMapClick/);
+    assert.match(mapJs, /Escape/);
+    assert.doesNotMatch(mapJs, /Tout afficher/);
+    assert.doesNotMatch(mapJs, /popClear/);
+    assert.doesNotMatch(css, /pop-clear/);
+  });
+
+
+
   it("corridors / approaches use radar category_color", () => {
     const js = read("radar-map.js");
+    const corridors = read("lib/dangerCorridor.js");
     assert.match(js, /"fill-color": \["coalesce", \["get", "category_color"\]/);
     assert.match(js, /"line-color": \["coalesce", \["get", "category_color"\]/);
-    assert.match(js, /category_color: color/);
+    assert.match(corridors, /category_color: color/);
+  });
+
+  it("never draws a disc_fallback danger zone", () => {
+    const js = read("radar-map.js");
+    assert.doesNotMatch(js, /disc_fallback/);
+    assert.doesNotMatch(js, /circlePolygon/);
+    assert.match(js, /buildMapOverlayFeatures/);
+    const detail = read("radar.js");
+    assert.doesNotMatch(detail, /disc_fallback/);
+  });
+
+  it("map uses smart upsert store (GAS-23)", () => {
+    const js = read("radar-map.js");
+    assert.match(js, /radarViewportStore/);
+    assert.match(js, /upsertPayload/);
+    assert.match(js, /shouldFetchViewport/);
+    assert.match(js, /shouldClearSelectionAfterUpsert/);
+    assert.match(js, /syncStoreCorridors/);
   });
 
   it("theme toggle lives in the side nav, not the top trailing slot", () => {
