@@ -62,11 +62,12 @@ import fr.geoking.gaston.poi.Poi
 import fr.geoking.gaston.poi.PoiProviderType
 import fr.geoking.gaston.repository.FuelForecastRepository
 import fr.geoking.gaston.ui.UpdateAvailableDialog
-import fr.geoking.gaston.ui.UpdateInProgressBanner
+import fr.geoking.gaston.ui.UpdateDownloadBubble
 import fr.geoking.gaston.ui.anim.AnimationPalettes
 import com.google.android.play.core.appupdate.AppUpdateInfo
-import com.google.android.play.core.install.model.InstallStatus
 import fr.geoking.gaston.update.InAppUpdateHelper
+import fr.geoking.gaston.update.PlayUpdateProgressMonitor
+import fr.geoking.gaston.update.UpdateBubbleState
 import fr.geoking.gaston.feature.auth.GoogleAuthManager
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -94,6 +95,7 @@ import fr.geoking.gaston.ui.components.DisclaimerDialog
 class MainActivity : ComponentActivity() {
 
     private val inAppUpdateHelper by lazy { get<InAppUpdateHelper>() }
+    private val updateProgressMonitor by lazy { get<PlayUpdateProgressMonitor>() }
     private val mapDepsState = MutableStateFlow<MapDeps?>(null)
     private val pendingNavDestination = MutableStateFlow<NavDestination?>(null)
     private val pendingRememberParked = MutableStateFlow<RememberParkedRequest?>(null)
@@ -202,6 +204,7 @@ class MainActivity : ComponentActivity() {
         // Check for updates once at startup.
         // Only meaningful for Play Store distribution.
         if (BuildConfig.IS_PLAYSTORE_DISTRIBUTION) {
+            updateProgressMonitor.start()
             inAppUpdateHelper.checkForUpdate()
         }
 
@@ -239,6 +242,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (BuildConfig.IS_PLAYSTORE_DISTRIBUTION) {
+            updateProgressMonitor.refresh()
+        }
     }
 
     private fun installMainComposeContent(
@@ -260,6 +266,7 @@ class MainActivity : ComponentActivity() {
                     networkService = networkService,
                     fuelForecastRepository = fuelForecastRepository,
                     inAppUpdateHelper = inAppUpdateHelper,
+                    updateProgressMonitor = updateProgressMonitor,
                     updateResultLauncher = updateResultLauncher,
                     pendingNavDestination = pendingNavDestination,
                     pendingRememberParked = pendingRememberParked,
@@ -279,7 +286,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        inAppUpdateHelper.unregister()
+        // Keep Play listeners across configuration changes so we do not miss
+        // FAILED/CANCELED and so the bubble can refresh from a live session.
+        if (!isChangingConfigurations) {
+            if (BuildConfig.IS_PLAYSTORE_DISTRIBUTION) {
+                updateProgressMonitor.stop()
+            }
+            inAppUpdateHelper.unregister()
+        }
         super.onDestroy()
     }
 }
@@ -294,6 +308,7 @@ private fun MainActivityComposeRoot(
     networkService: NetworkService,
     fuelForecastRepository: FuelForecastRepository,
     inAppUpdateHelper: InAppUpdateHelper,
+    updateProgressMonitor: PlayUpdateProgressMonitor,
     updateResultLauncher: ActivityResultLauncher<IntentSenderRequest>,
     pendingNavDestination: MutableStateFlow<NavDestination?>,
     pendingRememberParked: MutableStateFlow<RememberParkedRequest?>,
@@ -373,12 +388,7 @@ private fun MainActivityComposeRoot(
         }
     }
 
-    val installStatus by inAppUpdateHelper.installStatus.collectAsState()
-    val isUpdateInProgress = remember(installStatus) {
-        installStatus == InstallStatus.PENDING ||
-                installStatus == InstallStatus.DOWNLOADING ||
-                installStatus == InstallStatus.INSTALLING
-    }
+    val updateBubbleState by updateProgressMonitor.bubbleState.collectAsState()
 
     // Process-wide HUN + TTS loop (DangerZoneAlertCoordinator, same pattern as border HUN).
     val dangerZoneCoordinator = remember {
@@ -397,7 +407,6 @@ private fun MainActivityComposeRoot(
             fuelForecastRepository = fuelForecastRepository,
             inAppUpdateHelper = inAppUpdateHelper,
             onStartUpdate = { info -> inAppUpdateHelper.startUpdate(info, updateResultLauncher) },
-            isUpdateInProgress = isUpdateInProgress,
             pendingNavDestinationFlow = pendingNavDestination,
             pendingRememberParkedFlow = pendingRememberParked,
             pendingOpenRadarMapFlow = pendingOpenRadarMap,
@@ -416,6 +425,16 @@ private fun MainActivityComposeRoot(
                     .zIndex(10f)
             )
         }
+        // Floating update bubble: over every phone screen, does not fill the Box
+        // so touches outside the card still reach the map / controls underneath.
+        if (updateBubbleState !is UpdateBubbleState.Hidden) {
+            UpdateDownloadBubble(
+                state = updateBubbleState,
+                modifier = Modifier
+                    .align(androidx.compose.ui.Alignment.BottomCenter)
+                    .zIndex(20f),
+            )
+        }
     }
 }
 
@@ -430,7 +449,6 @@ fun MainUI(
     fuelForecastRepository: FuelForecastRepository? = null,
     inAppUpdateHelper: InAppUpdateHelper? = null,
     onStartUpdate: (AppUpdateInfo) -> Unit = {},
-    isUpdateInProgress: Boolean = false,
     pendingNavDestinationFlow: kotlinx.coroutines.flow.MutableStateFlow<NavDestination?>? = null,
     pendingRememberParkedFlow: kotlinx.coroutines.flow.MutableStateFlow<RememberParkedRequest?>? = null,
     pendingOpenRadarMapFlow: kotlinx.coroutines.flow.MutableStateFlow<OpenRadarMapRequest?>? = null,
@@ -596,9 +614,6 @@ fun MainUI(
         }
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(modifier = Modifier.fillMaxSize()) {
-                if (isUpdateInProgress) {
-                    UpdateInProgressBanner(modifier = Modifier.fillMaxWidth())
-                }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when {
                     showNetworkDiagnostics -> {
