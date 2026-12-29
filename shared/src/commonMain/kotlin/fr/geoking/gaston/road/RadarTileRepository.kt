@@ -59,7 +59,7 @@ class RadarTileRepository(
             is TileManifestFetch.Ok -> version = manifestResult.manifest.version
             is TileManifestFetch.NotModified -> version = manifestResult.version
             is TileManifestFetch.Error -> {
-                lastError = "manifest: ${manifestResult.message}"
+                lastError = "manifest: HTTP ${manifestResult.status ?: "?"}: ${manifestResult.message}"
                 offline = true
             }
             TileManifestFetch.Unavailable -> {
@@ -115,7 +115,7 @@ class RadarTileRepository(
                         // empty cell — ok
                     }
                     is TileCellFetch.Error -> {
-                        lastError = "tile $cell: ${fetch.message}"
+                        lastError = "tile $cell: HTTP ${fetch.status ?: "?"}: ${fetch.message}"
                         val fallback = cachedForVersion ?: store.getLatest(cell)
                         if (fallback != null) {
                             fromCache++
