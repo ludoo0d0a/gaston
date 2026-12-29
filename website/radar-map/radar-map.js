@@ -6,6 +6,7 @@
  * Dev controls (API / clé / Charger) only on localhost or ?dev=1.
  */
 import { mountAppNav } from "./lib/appNav.js";
+import { buildMapOverlayFeatures } from "./lib/dangerCorridor.js";
 import { classifyLoadError, fetchJson } from "./lib/fetchJson.js";
 import { formatSpeedCompact } from "./lib/formatSpeed.js";
 import { readResponseJson } from "./lib/httpJson.js";
@@ -83,8 +84,12 @@ const map = new maplibregl.Map({
   center: hasDeepLink
     ? [Number(params.get("lon") || 5.955), Number(params.get("lat") || 49.45)]
     : [6.1, 49.05],
-  zoom: hasDeepLink ? 12.5 : 9.2,
+  zoom: hasDeepLink
+    ? Number(params.get("zoom") || 12.5)
+    : 9.2,
 });
+// Harness / debug only — never expose the MapLibre instance in production.
+if (devOn) window.__gastonRadarMap = map;
 
 map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-left");
 
@@ -275,21 +280,6 @@ document.addEventListener("keydown", (ev) => {
 
 function emptyFc() {
   return { type: "FeatureCollection", features: [] };
-}
-
-function circlePolygon(lon, lat, radiusM, steps = 64) {
-  const coords = [];
-  const latRad = (lat * Math.PI) / 180;
-  const mPerDegLat = 111320;
-  const mPerDegLon = 111320 * Math.cos(latRad);
-  for (let i = 0; i <= steps; i++) {
-    const a = (i / steps) * Math.PI * 2;
-    coords.push([
-      lon + (Math.cos(a) * radiusM) / mPerDegLon,
-      lat + (Math.sin(a) * radiusM) / mPerDegLat,
-    ]);
-  }
-  return coords;
 }
 
 function setStatus(msg, isError = false) {
@@ -544,92 +534,27 @@ function radarCategoryColor(r) {
 }
 
 function renderData(data) {
-  const radarFeatures = [];
-  const dangerFeatures = [];
-  const approachFeatures = [];
-  const corridors = data.danger_corridors || [];
-  const radarsWithCorridor = new Set(corridors.map((c) => c.radar_id));
-  const colorByRadar = new Map();
-  for (const r of data.radars || []) {
-    colorByRadar.set(r.id, radarCategoryColor(r));
-  }
-
-  for (const c of corridors) {
-    if (!c.coordinates || c.coordinates.length < 4) continue;
-    const color = colorByRadar.get(c.radar_id) || "#c62828";
-    dangerFeatures.push({
-      type: "Feature",
-      id: `dz:${c.radar_id}:${c.approach_id}`,
-      geometry: { type: "Polygon", coordinates: [c.coordinates] },
-      properties: {
-        id: c.radar_id,
-        approach_id: c.approach_id,
-        kind: "corridor",
-        half_width_m: c.half_width_m,
-        category_color: color,
+  // Corridors only — never invent a disc. Missing API corridors are filled
+  // from approaches via bufferApproachPath; no approach → pin only.
+  const colored = {
+    ...data,
+    radars: (data.radars || []).map((r) => ({
+      ...r,
+      category: {
+        ...(r.category || {}),
+        color: radarCategoryColor(r),
       },
-    });
-  }
-
-  for (const r of data.radars || []) {
-    const color = radarCategoryColor(r);
-    radarFeatures.push({
-      type: "Feature",
-      id: r.id,
-      geometry: { type: "Point", coordinates: [r.lon, r.lat] },
-      properties: {
-        id: r.id,
-        vma: r.vma,
-        type: r.type,
-        country: r.country,
-        bidirectional: r.bidirectional,
-        danger_radius_m: r.danger_radius_m,
-        category_color: color,
-        category_id: r.category?.id || "fixe",
-      },
-    });
-    if (!radarsWithCorridor.has(r.id)) {
-      dangerFeatures.push({
-        type: "Feature",
-        id: `dz:${r.id}:disc`,
-        geometry: {
-          type: "Polygon",
-          coordinates: [circlePolygon(r.lon, r.lat, r.danger_radius_m || 300)],
-        },
-        properties: {
-          id: r.id,
-          radius_m: r.danger_radius_m,
-          kind: "disc_fallback",
-          category_color: color,
-        },
-      });
-    }
-  }
-
+    })),
+  };
+  const { dangerFeatures, approachFeatures, radarFeatures, corridors } =
+    buildMapOverlayFeatures(colored);
   const byRadar = new Map();
   for (const a of data.approaches || []) {
     if (!byRadar.has(a.radar_id)) byRadar.set(a.radar_id, []);
     byRadar.get(a.radar_id).push(a);
   }
-  for (const [radarId, list] of byRadar) {
-    const color = colorByRadar.get(radarId) || "#c62828";
-    list.forEach((a, leg) => {
-      approachFeatures.push({
-        type: "Feature",
-        id: `ap:${a.id}`,
-        geometry: { type: "LineString", coordinates: a.coordinates },
-        properties: {
-          id: a.id,
-          radar_id: radarId,
-          leg,
-          distance_m: a.distance_m,
-          bearing: a.approach_bearing_deg,
-          name: a.name || a.ref || "",
-          category_color: color,
-        },
-      });
-    });
-  }
+  // Keep corridors on lastData so selection / detail use the ensured set.
+  data.danger_corridors = corridors;
 
   map.getSource("radars").setData({
     type: "FeatureCollection",
