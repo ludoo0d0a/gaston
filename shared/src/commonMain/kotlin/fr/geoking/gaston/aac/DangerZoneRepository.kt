@@ -34,13 +34,17 @@ class DangerZoneRepository(
     private var cacheCenterLat: Double = Double.NaN
     private var cacheCenterLon: Double = Double.NaN
     private var cacheRadiusKm: Double = 0.0
-    /** Zones already queried for backend approaches (hit or miss) — one try each. */
-    private val corridorAttemptedIds = mutableSetOf<String>()
-    /** Guards [cachedZones] / [corridorAttemptedIds] updates (alert loop + map UIs share this repo). */
+    /**
+     * Per-zone enrich memory: confirmed empty (TTL) vs failed (paced retry).
+     * See [CorridorEnrichAttemptPolicy].
+     */
+    private val corridorAttempts = mutableMapOf<String, CorridorEnrichAttemptPolicy.Attempt>()
+    /** Guards [cachedZones] / [corridorAttempts] updates (alert loop + map UIs share this repo). */
     private val stateLock = Mutex()
     /**
      * Last hard failure from approach enrichment (unconfigured / 401 / network).
-     * Cleared on the next enrich attempt. Map UI uses this when rings stay empty.
+     * Cleared only when a new enrich fetch starts (not when pending is empty), so the map /
+     * debug UI keep the typed cause from [#457](GAS-32) while cached rings still show.
      * Message is sanitized (never contains the API key).
      */
     @Volatile
@@ -51,6 +55,9 @@ class DangerZoneRepository(
     @Volatile
     var lastCorridorFetchKind: RoadGeometryFailureKind? = null
         private set
+
+    /** Test / clock hook for attempt TTLs. */
+    internal var nowMs: () -> Long = { System.currentTimeMillis() }
 
     /**
      * Returns danger zones near the vehicle, refreshing when the vehicle leaves the cached area.
@@ -69,7 +76,7 @@ class DangerZoneRepository(
                 cacheCenterLat = Double.NaN
                 cacheCenterLon = Double.NaN
                 cacheRadiusKm = 0.0
-                corridorAttemptedIds.clear()
+                corridorAttempts.clear()
             }
             return emptyList()
         }
@@ -98,9 +105,10 @@ class DangerZoneRepository(
                     cacheCenterLon = longitude
                     cacheRadiusKm = radiusKm
                 }
-                // Drop attempt marks only for zones that left the cache — never re-clear
-                // enrichments we just preserved (that caused corridor blink on pan).
-                corridorAttemptedIds.retainAll { id -> cachedZones.any { it.id == id } }
+                // Drop attempt marks only for zones that left the cache — never wipe
+                // empty/failure memory for radars we still keep (pan blink / re-poll).
+                val liveIds = cachedZones.map { it.id }.toSet()
+                corridorAttempts.keys.retainAll(liveIds)
             }
         }
 
@@ -159,7 +167,7 @@ class DangerZoneRepository(
                     it
                 }
             }
-            corridorAttemptedIds.remove(target.id)
+            corridorAttempts.remove(target.id)
             target.id
         } ?: return CorridorRecalculateResult(matched = false)
 
@@ -181,22 +189,25 @@ class DangerZoneRepository(
      * if the API has no approach for a radar, that zone stays without a corridor.
      */
     private suspend fun enrichNearbyWithRoadGeometry(latitude: Double, longitude: Double, limit: Int) {
-        lastCorridorFetchError = null
-        lastCorridorFetchKind = null
+        val clock = nowMs()
         val pending = stateLock.withLock {
             cachedZones
                 .filter {
                     it.kind == DangerZoneKind.SpeedControlArea &&
                         it.approachPaths.isEmpty() &&
                         it.corridorRings.isEmpty() &&
-                        it.id !in corridorAttemptedIds &&
+                        !CorridorEnrichAttemptPolicy.isBlocked(corridorAttempts[it.id], clock) &&
                         it.distanceMetersFrom(latitude, longitude) <= it.radiusMeters + CORRIDOR_PREFETCH_METERS
                 }
                 .sortedBy { it.distanceMetersFrom(latitude, longitude) }
                 .take(limit)
         }
         corridorLog.i { "enrich at ($latitude,$longitude): pending=${pending.size} cachedZones=${cachedZones.size}" }
+        // Do not clear lastCorridorFetchError here when idle — keep #457 typed cause visible.
         if (pending.isEmpty()) return
+
+        lastCorridorFetchError = null
+        lastCorridorFetchKind = null
 
         val roads = roadGeometryRepository
         var fetchFailed = false
@@ -239,6 +250,7 @@ class DangerZoneRepository(
             }
         }
 
+        val stamp = nowMs()
         for (zone in pending) {
             val backendApproaches = polylines.filter { RadarApproachMatching.matchesZone(it, zone) }
             val approachPaths = backendApproaches.map { it.points }
@@ -248,9 +260,14 @@ class DangerZoneRepository(
                 emptyList()
             }
             if (rings.isEmpty()) {
-                // Retry later when the tiles API was down / unconfigured.
-                if (!fetchFailed && roads != null) {
-                    stateLock.withLock { corridorAttemptedIds.add(zone.id) }
+                stateLock.withLock {
+                    corridorAttempts[zone.id] = if (fetchFailed || roads == null) {
+                        // Paced retry while the radar stays nearby — do not remember forever.
+                        CorridorEnrichAttemptPolicy.recordFailed(stamp)
+                    } else {
+                        // Confirmed empty coverage — sticky for EMPTY_TTL_MS.
+                        CorridorEnrichAttemptPolicy.recordEmpty(stamp)
+                    }
                 }
                 corridorLog.i {
                     "zone ${zone.id}: no backend approaches — no corridor " +
@@ -283,7 +300,7 @@ class DangerZoneRepository(
                 cachedZones = cachedZones.map {
                     if (it.id == zone.id) enrichedZone else it
                 }
-                corridorAttemptedIds.add(zone.id)
+                corridorAttempts.remove(zone.id)
             }
             corridorLog.i {
                 "zone ${zone.id}: rings=${rings.size} approaches=${approachPaths.size} " +
@@ -325,7 +342,9 @@ class DangerZoneRepository(
         cacheCenterLat = Double.NaN
         cacheCenterLon = Double.NaN
         cacheRadiusKm = 0.0
-        corridorAttemptedIds.clear()
+        corridorAttempts.clear()
+        lastCorridorFetchError = null
+        lastCorridorFetchKind = null
     }
 
     /** For tests / diagnostics: is the mix not 100% radar-derived? */
