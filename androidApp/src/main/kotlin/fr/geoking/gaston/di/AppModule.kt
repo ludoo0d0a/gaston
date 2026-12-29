@@ -324,6 +324,9 @@ val appModule = module {
         )
     }
 
+    // Survives configuration changes so the update bubble does not flash/stick across rotation.
+    single { fr.geoking.gaston.update.PlayUpdateProgressMonitor(androidContext()) }
+
     single { fr.geoking.gaston.repository.StationPriceHistoryRepository(dao = get<AppDatabase>().stationPriceSampleDao(), nationalDao = get<AppDatabase>().nationalFuelPriceDao()) }
 
     single<WeatherLookup> {

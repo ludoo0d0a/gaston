@@ -10,13 +10,23 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
+ * Snapshot used when recovering UI after Activity recreation / resume.
+ * Mirrors the fields we read from Play's [com.google.android.play.core.appupdate.AppUpdateInfo].
+ */
+data class UpdateInfoSnapshot(
+    val installStatus: Int,
+    val bytesDownloaded: Long,
+    val totalBytes: Long,
+    val updateAvailability: Int,
+)
+
+/**
  * Observes Play flexible-update install state (including real byte progress) without
  * starting a second update flow.
  *
- * Uses a separate [AppUpdateManager] listener alongside
- * [fr.geoking.tools.inappupdate.InAppUpdateHelper]; both listen to the same Play session.
- * Call [start] from the Activity lifecycle and [refresh] on resume so rotation / process
- * recreation recovers mid-download status from [AppUpdateManager.getAppUpdateInfo].
+ * Scoped as a process singleton (Koin) so bubble state survives configuration changes.
+ * Call [start] from the Activity; [refresh] on resume so recreation re-reads Play and
+ * clears stale Installing when the session is gone.
  */
 class PlayUpdateProgressMonitor(
     context: Context,
@@ -28,7 +38,7 @@ class PlayUpdateProgressMonitor(
     val bubbleState: StateFlow<UpdateBubbleState> = _bubbleState.asStateFlow()
 
     private val listener = InstallStateUpdatedListener { state ->
-        publish(
+        applyLiveInstallState(
             installStatus = state.installStatus(),
             bytesDownloaded = state.bytesDownloaded(),
             totalBytes = state.totalBytesToDownload(),
@@ -54,30 +64,53 @@ class PlayUpdateProgressMonitor(
     fun refresh() {
         manager.appUpdateInfo
             .addOnSuccessListener { info ->
-                publish(
-                    installStatus = info.installStatus(),
-                    bytesDownloaded = info.bytesDownloaded(),
-                    totalBytes = info.totalBytesToDownload(),
+                applyRefreshSnapshot(
+                    UpdateInfoSnapshot(
+                        installStatus = info.installStatus(),
+                        bytesDownloaded = info.bytesDownloaded(),
+                        totalBytes = info.totalBytesToDownload(),
+                        updateAvailability = info.updateAvailability(),
+                    ),
                 )
             }
             .addOnFailureListener {
-                // Keep last known state; do not invent progress on a transient query failure.
+                // Cannot confirm Play state — clear sticky Installing so rotation never
+                // leaves a permanent "Installation…" bubble when the query fails.
+                if (_bubbleState.value is UpdateBubbleState.Installing) {
+                    _bubbleState.value = UpdateBubbleState.Hidden
+                }
             }
     }
 
-    /**
-     * Test / preview hook: apply a mapped state without going through Play.
-     */
-    internal fun publishForTests(state: UpdateBubbleState) {
-        _bubbleState.value = state
-    }
-
-    private fun publish(installStatus: Int, bytesDownloaded: Long, totalBytes: Long) {
+    /** Live [InstallState] callback path (trusted while the listener is registered). */
+    fun applyLiveInstallState(
+        installStatus: Int,
+        bytesDownloaded: Long,
+        totalBytes: Long,
+    ) {
         _bubbleState.value = mapInstallProgressToBubbleState(
             installStatus = installStatus,
             bytesDownloaded = bytesDownloaded,
             totalBytes = totalBytes,
         )
+    }
+
+    /**
+     * AppUpdateInfo snapshot path used after recreation / resume.
+     * Clears stale INSTALLING when Play no longer reports an in-progress session.
+     */
+    fun applyRefreshSnapshot(snapshot: UpdateInfoSnapshot) {
+        _bubbleState.value = mapAppUpdateInfoToBubbleState(
+            installStatus = snapshot.installStatus,
+            bytesDownloaded = snapshot.bytesDownloaded,
+            totalBytes = snapshot.totalBytes,
+            updateAvailability = snapshot.updateAvailability,
+        )
+    }
+
+    /** Test / preview hook: apply a mapped state without going through Play. */
+    internal fun publishForTests(state: UpdateBubbleState) {
+        _bubbleState.value = state
     }
 }
 

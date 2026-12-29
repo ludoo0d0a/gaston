@@ -95,7 +95,7 @@ import fr.geoking.gaston.ui.components.DisclaimerDialog
 class MainActivity : ComponentActivity() {
 
     private val inAppUpdateHelper by lazy { get<InAppUpdateHelper>() }
-    private val updateProgressMonitor by lazy { PlayUpdateProgressMonitor(this) }
+    private val updateProgressMonitor by lazy { get<PlayUpdateProgressMonitor>() }
     private val mapDepsState = MutableStateFlow<MapDeps?>(null)
     private val pendingNavDestination = MutableStateFlow<NavDestination?>(null)
     private val pendingRememberParked = MutableStateFlow<RememberParkedRequest?>(null)
@@ -286,10 +286,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (BuildConfig.IS_PLAYSTORE_DISTRIBUTION) {
-            updateProgressMonitor.stop()
+        // Keep Play listeners across configuration changes so we do not miss
+        // FAILED/CANCELED and so the bubble can refresh from a live session.
+        if (!isChangingConfigurations) {
+            if (BuildConfig.IS_PLAYSTORE_DISTRIBUTION) {
+                updateProgressMonitor.stop()
+            }
+            inAppUpdateHelper.unregister()
         }
-        inAppUpdateHelper.unregister()
         super.onDestroy()
     }
 }

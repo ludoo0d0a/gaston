@@ -1,6 +1,7 @@
 package fr.geoking.gaston.update
 
 import com.google.android.play.core.install.model.InstallStatus
+import com.google.android.play.core.install.model.UpdateAvailability
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -68,7 +69,7 @@ class UpdateBubbleStateTest {
     }
 
     @Test
-    fun installing_mapsToInstalling() {
+    fun installing_liveEvent_mapsToInstalling() {
         assertEquals(
             UpdateBubbleState.Installing,
             mapInstallProgressToBubbleState(InstallStatus.INSTALLING, 0L, 0L),
@@ -108,6 +109,14 @@ class UpdateBubbleStateTest {
     }
 
     @Test
+    fun installed_mapsToHidden() {
+        assertEquals(
+            UpdateBubbleState.Hidden,
+            mapInstallProgressToBubbleState(InstallStatus.INSTALLED, 0L, 0L),
+        )
+    }
+
+    @Test
     fun progressFractionOrNull_clampsAboveOne() {
         assertEquals(1f, progressFractionOrNull(1500L, 1000L)!!, 0.0001f)
     }
@@ -127,5 +136,84 @@ class UpdateBubbleStateTest {
         assertTrue(!isInstallSessionActive(InstallStatus.UNKNOWN))
         assertTrue(!isInstallSessionActive(InstallStatus.FAILED))
         assertTrue(!isInstallSessionActive(InstallStatus.CANCELED))
+    }
+
+    // --- AppUpdateInfo snapshot mapping (recreation / resume) ---
+
+    @Test
+    fun refresh_staleInstalling_withoutInProgressSession_hidesBubble() {
+        assertEquals(
+            UpdateBubbleState.Hidden,
+            mapAppUpdateInfoToBubbleState(
+                installStatus = InstallStatus.INSTALLING,
+                bytesDownloaded = 0L,
+                totalBytes = 0L,
+                updateAvailability = UpdateAvailability.UPDATE_NOT_AVAILABLE,
+            ),
+        )
+    }
+
+    @Test
+    fun refresh_installing_whileSessionInProgress_keepsInstalling() {
+        assertEquals(
+            UpdateBubbleState.Installing,
+            mapAppUpdateInfoToBubbleState(
+                installStatus = InstallStatus.INSTALLING,
+                bytesDownloaded = 0L,
+                totalBytes = 0L,
+                updateAvailability = UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS,
+            ),
+        )
+    }
+
+    @Test
+    fun refresh_downloaded_stillShowsInstalling_forRestart() {
+        assertEquals(
+            UpdateBubbleState.Installing,
+            mapAppUpdateInfoToBubbleState(
+                installStatus = InstallStatus.DOWNLOADED,
+                bytesDownloaded = 1000L,
+                totalBytes = 1000L,
+                updateAvailability = UpdateAvailability.UPDATE_AVAILABLE,
+            ),
+        )
+    }
+
+    @Test
+    fun refresh_downloading_withoutSession_hides() {
+        assertEquals(
+            UpdateBubbleState.Hidden,
+            mapAppUpdateInfoToBubbleState(
+                installStatus = InstallStatus.DOWNLOADING,
+                bytesDownloaded = 100L,
+                totalBytes = 200L,
+                updateAvailability = UpdateAvailability.UPDATE_NOT_AVAILABLE,
+            ),
+        )
+    }
+
+    @Test
+    fun refresh_failed_alwaysShowsFailed() {
+        assertTrue(
+            mapAppUpdateInfoToBubbleState(
+                installStatus = InstallStatus.FAILED,
+                bytesDownloaded = 0L,
+                totalBytes = 0L,
+                updateAvailability = UpdateAvailability.UPDATE_NOT_AVAILABLE,
+            ) is UpdateBubbleState.Failed,
+        )
+    }
+
+    @Test
+    fun refresh_canceled_alwaysShowsCanceled() {
+        assertEquals(
+            UpdateBubbleState.Canceled,
+            mapAppUpdateInfoToBubbleState(
+                installStatus = InstallStatus.CANCELED,
+                bytesDownloaded = 0L,
+                totalBytes = 0L,
+                updateAvailability = UpdateAvailability.UPDATE_NOT_AVAILABLE,
+            ),
+        )
     }
 }

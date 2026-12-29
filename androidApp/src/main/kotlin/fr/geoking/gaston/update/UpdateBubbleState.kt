@@ -1,6 +1,7 @@
 package fr.geoking.gaston.update
 
 import com.google.android.play.core.install.model.InstallStatus
+import com.google.android.play.core.install.model.UpdateAvailability
 
 /**
  * UI model for the floating in-app update bubble on the phone.
@@ -32,9 +33,10 @@ sealed class UpdateBubbleState {
 }
 
 /**
- * Maps Play [InstallStatus] + byte counters to [UpdateBubbleState].
+ * Maps a live Play [InstallState] callback to [UpdateBubbleState].
  *
- * Pure function — unit-tested without Play services.
+ * Live events are trusted: an [InstallStatus.INSTALLING] callback means install is
+ * happening now. Use [mapAppUpdateInfoToBubbleState] for resume/recreation snapshots.
  */
 fun mapInstallProgressToBubbleState(
     installStatus: Int,
@@ -43,20 +45,69 @@ fun mapInstallProgressToBubbleState(
 ): UpdateBubbleState {
     return when (installStatus) {
         InstallStatus.PENDING -> UpdateBubbleState.Waiting
-        InstallStatus.DOWNLOADING -> {
-            val fraction = progressFractionOrNull(bytesDownloaded, totalBytes)
-            UpdateBubbleState.Downloading(
-                progressFraction = fraction,
-                percent = fraction?.let { (it * 100f).toInt().coerceIn(0, 100) },
-            )
-        }
+        InstallStatus.DOWNLOADING -> downloadingState(bytesDownloaded, totalBytes)
         InstallStatus.INSTALLING,
         InstallStatus.DOWNLOADED,
         -> UpdateBubbleState.Installing
         InstallStatus.FAILED -> UpdateBubbleState.Failed()
         InstallStatus.CANCELED -> UpdateBubbleState.Canceled
+        InstallStatus.INSTALLED -> UpdateBubbleState.Hidden
         else -> UpdateBubbleState.Hidden
     }
+}
+
+/**
+ * Maps an [AppUpdateInfo] snapshot (resume / Activity recreation) to [UpdateBubbleState].
+ *
+ * Unlike live [InstallState] callbacks, snapshots can report a stale
+ * [InstallStatus.INSTALLING] after the session ended (common after rotation).
+ * Require [UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS] for INSTALLING,
+ * and always honour terminal FAILED / CANCELED / INSTALLED.
+ */
+fun mapAppUpdateInfoToBubbleState(
+    installStatus: Int,
+    bytesDownloaded: Long,
+    totalBytes: Long,
+    updateAvailability: Int,
+): UpdateBubbleState {
+    when (installStatus) {
+        InstallStatus.FAILED -> return UpdateBubbleState.Failed()
+        InstallStatus.CANCELED -> return UpdateBubbleState.Canceled
+        InstallStatus.INSTALLED -> return UpdateBubbleState.Hidden
+    }
+
+    val sessionInProgress =
+        updateAvailability == UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS
+
+    return when (installStatus) {
+        InstallStatus.PENDING -> {
+            if (sessionInProgress) UpdateBubbleState.Waiting else UpdateBubbleState.Hidden
+        }
+        InstallStatus.DOWNLOADING -> {
+            if (sessionInProgress) {
+                downloadingState(bytesDownloaded, totalBytes)
+            } else {
+                UpdateBubbleState.Hidden
+            }
+        }
+        InstallStatus.INSTALLING -> {
+            // Stale INSTALLING after recreation without an active session must not stick.
+            if (sessionInProgress) UpdateBubbleState.Installing else UpdateBubbleState.Hidden
+        }
+        InstallStatus.DOWNLOADED -> {
+            // Bytes are on device; completeUpdate() will restart. Show until process dies.
+            UpdateBubbleState.Installing
+        }
+        else -> UpdateBubbleState.Hidden
+    }
+}
+
+private fun downloadingState(bytesDownloaded: Long, totalBytes: Long): UpdateBubbleState {
+    val fraction = progressFractionOrNull(bytesDownloaded, totalBytes)
+    return UpdateBubbleState.Downloading(
+        progressFraction = fraction,
+        percent = fraction?.let { (it * 100f).toInt().coerceIn(0, 100) },
+    )
 }
 
 /**
