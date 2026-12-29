@@ -64,8 +64,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Fail before signing / upload when Worker key is missing. PR CI must still build without it.
+      # Fail before signing / upload when Worker key is missing / malformed / rejected.
+      # On 401/403 only: copy GASTON_API_KEY → Worker APP_API_KEY (one place to set the key),
+      # using existing CLOUDFLARE_RADAR_API_TOKEN + CLOUDFLARE_ACCOUNT_ID — no new secrets.
+      # Format check always runs first; sync never runs for blank/non-ASCII keys.
       - name: Require GASTON_API_KEY for Play release
+        env:
+          GASTON_SYNC_WORKER_APP_API_KEY: "1"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: bash scripts/require-gaston-api-key.sh
 
       - name: Release to Play
