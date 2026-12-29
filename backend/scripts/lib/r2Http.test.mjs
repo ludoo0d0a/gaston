@@ -187,6 +187,103 @@ test("r2PutObject falls back to REST with literal slash keys when verify fails",
   assert.ok(!put.url.includes("%2F"));
 });
 
+test("r2PutObject falls back to REST when verify ok but S3 returns 403", async () => {
+  clearR2S3CredentialCache();
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, method: init?.method || "GET" });
+    if (url.includes("/tokens/verify")) {
+      return {
+        ok: true,
+        json: async () => ({ result: { id: "tok-id" } }),
+      };
+    }
+    if (url.includes("r2.cloudflarestorage.com")) {
+      return {
+        ok: false,
+        status: 403,
+        text: async () => "SignatureDoesNotMatch",
+      };
+    }
+    // REST fallback
+    return { ok: true, status: 200, text: async () => "" };
+  };
+  const transport = {
+    mode: "s3",
+    creds: {
+      accessKeyId: "tok-id",
+      secretAccessKey: "deadbeef",
+      accountId: "acc",
+    },
+    accountId: "acc",
+    token: "tok-value",
+  };
+  const result = await r2PutObject({
+    bucket: "gaston-dumps",
+    key: "stations/fuel-fr/v1/u0t9.json",
+    body: "{}",
+    accountId: "acc",
+    token: "tok-value",
+    fetchImpl,
+    transport,
+    retries: 0,
+  });
+  assert.equal(result.transport, "rest");
+  assert.equal(transport.mode, "rest");
+  const restPut = calls.find(
+    (c) => c.method === "PUT" && c.url.includes("api.cloudflare.com"),
+  );
+  assert.ok(restPut);
+  assert.ok(restPut.url.includes("/objects/stations/fuel-fr/v1/u0t9.json"));
+  assert.ok(!restPut.url.includes("%2F"));
+});
+
+test("r2PutFiles switches remaining uploads to REST after S3 403", async () => {
+  clearR2S3CredentialCache();
+  const dir = mkdtempSync(join(tmpdir(), "r2-fallback-"));
+  try {
+    const a = join(dir, "a.json");
+    const b = join(dir, "b.json");
+    writeFileSync(a, "{}");
+    writeFileSync(b, "{}");
+    let s3Puts = 0;
+    let restPuts = 0;
+    const fetchImpl = async (url, init) => {
+      if (url.includes("/tokens/verify")) {
+        return { ok: true, json: async () => ({ result: { id: "id1" } }) };
+      }
+      if (url.includes("r2.cloudflarestorage.com")) {
+        s3Puts += 1;
+        return {
+          ok: false,
+          status: 403,
+          text: async () => "AccessDenied",
+        };
+      }
+      restPuts += 1;
+      return { ok: true, status: 200, text: async () => "" };
+    };
+    const uploaded = await r2PutFiles({
+      bucket: "gaston-dumps",
+      items: [
+        { key: "k/a.json", localPath: a },
+        { key: "k/b.json", localPath: b },
+      ],
+      concurrency: 1,
+      accountId: "acc",
+      token: "tok",
+      fetchImpl,
+      retries: 0,
+    });
+    assert.equal(uploaded.length, 2);
+    assert.ok(uploaded.every((u) => u.transport === "rest"));
+    assert.ok(s3Puts >= 1);
+    assert.equal(restPuts, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("r2PutFiles uploads in parallel and skips dry-run", async () => {
   clearR2S3CredentialCache();
   const dir = mkdtempSync(join(tmpdir(), "r2-put-"));

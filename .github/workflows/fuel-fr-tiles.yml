@@ -1,5 +1,6 @@
 # Publish French fuel station geohash tiles to R2 (gaston-dumps).
 # Prices: data-driven daytime probes (not blind 30-min 24h). Brand catalog: weekly + manual.
+# After brands/both, price tiles are force-published so new brands reach tiles.
 # Secrets: reuse CLOUDFLARE_RADAR_API_TOKEN + CLOUDFLARE_ACCOUNT_ID (no new secrets).
 
 name: Fuel FR tiles (R2)
@@ -115,7 +116,9 @@ jobs:
           fi
           node scripts/stations/fuel-fr/runBrandCatalog.mjs $EXTRA
       - name: Publish price tiles
-        if: steps.mode.outputs.mode == 'prices' || steps.mode.outputs.mode == 'both' || steps.mode.outputs.mode == 'fixture'
+        # brands/both: always rebuild tiles after brands.json so brand joins land
+        # even when the price set is unchanged (forced publish).
+        if: steps.mode.outputs.mode == 'prices' || steps.mode.outputs.mode == 'brands' || steps.mode.outputs.mode == 'both' || steps.mode.outputs.mode == 'fixture'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -126,7 +129,7 @@ jobs:
           if [ "${{ steps.mode.outputs.upload }}" = "true" ] && [ "$MODE" != "fixture" ]; then
             EXTRA="--upload"
           fi
-          if [ "${{ steps.mode.outputs.force }}" = "true" ]; then
+          if [ "${{ steps.mode.outputs.force }}" = "true" ] || [ "$MODE" = "brands" ] || [ "$MODE" = "both" ]; then
             EXTRA="$EXTRA --force"
           fi
           if [ "$MODE" = "fixture" ]; then

@@ -263,6 +263,39 @@ export function signS3Request(opts) {
   return { headers, amzDate, payloadHash };
 }
 
+/** HTTP statuses that are safe / useful to retry. */
+function isRetryableStatusMessage(msg) {
+  return (
+    msg.includes(" → 429") ||
+    msg.includes(" → 500") ||
+    msg.includes(" → 502") ||
+    msg.includes(" → 503") ||
+    msg.includes(" → 504")
+  );
+}
+
+/**
+ * S3 auth / client failures that should fall back to Cloudflare REST instead of
+ * failing the whole tile upload (token verify can succeed while SigV4 is rejected).
+ */
+function isS3NonRetryableFallbackMessage(msg) {
+  if (isRetryableStatusMessage(msg)) return false;
+  return (
+    / → (400|401|403|405|404)\b/.test(msg) ||
+    /AccessDenied|InvalidAccessKey|SignatureDoesNotMatch|InvalidArgument|Unauthorized/i.test(
+      msg,
+    )
+  );
+}
+
+function switchTransportToRest(transport, reason) {
+  if (!transport || transport.mode === "rest") return;
+  console.warn(
+    `[r2] S3 rejected (${reason}) — falling back to Cloudflare REST API with 1,200 req/5min rate limiter`,
+  );
+  transport.mode = "rest";
+}
+
 async function s3PutObject(opts, creds) {
   const fetchImpl = opts.fetchImpl || fetch;
   const body =
@@ -424,12 +457,27 @@ export async function r2PutObject(opts) {
     } catch (e) {
       lastErr = e instanceof Error ? e : new Error(String(e));
       const msg = lastErr.message || "";
-      const retryable =
-        msg.includes(" → 429") ||
-        msg.includes(" → 500") ||
-        msg.includes(" → 502") ||
-        msg.includes(" → 503") ||
-        msg.includes(" → 504");
+
+      // Token verify can succeed while S3 SigV4 is rejected — fall back to REST.
+      if (
+        transport.mode === "s3" &&
+        isS3NonRetryableFallbackMessage(msg)
+      ) {
+        switchTransportToRest(transport, msg.slice(0, 120));
+        try {
+          return await restPutObject(
+            opts,
+            transport.accountId,
+            transport.token,
+          );
+        } catch (restErr) {
+          lastErr =
+            restErr instanceof Error ? restErr : new Error(String(restErr));
+          break;
+        }
+      }
+
+      const retryable = isRetryableStatusMessage(msg);
       if (attempt < retries && retryable) {
         await sleep(250 * 2 ** attempt);
         continue;
@@ -469,7 +517,20 @@ export async function r2GetObject(opts) {
         s3Creds: opts.s3Creds,
       }));
     if (transport.mode === "s3") {
-      return await s3GetObject(opts, transport.creds);
+      try {
+        return await s3GetObject(opts, transport.creds);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (isS3NonRetryableFallbackMessage(msg)) {
+          switchTransportToRest(transport, msg.slice(0, 120));
+          return await restGetObject(
+            opts,
+            transport.accountId,
+            transport.token,
+          );
+        }
+        throw e;
+      }
     }
     return await restGetObject(opts, transport.accountId, transport.token);
   } catch {
@@ -525,6 +586,7 @@ export async function r2PutFiles(opts) {
       token: opts.token,
       transport,
       rateLimiter: opts.rateLimiter,
+      retries: opts.retries,
     });
     done += 1;
     opts.onProgress?.({ done, total: items.length, key: it.key });
