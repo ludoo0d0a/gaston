@@ -49,7 +49,23 @@ describe("radar web UI redesign", () => {
     const js = read("radar-map.js");
     assert.match(js, /"fill-color": \["coalesce", \["get", "category_color"\]/);
     assert.match(js, /"line-color": \["coalesce", \["get", "category_color"\]/);
-    assert.match(js, /category_color: color/);
+    assert.match(js, /buildMapOverlayFeatures/);
+  });
+
+  it("never draws a disc_fallback danger zone", () => {
+    const js = read("radar-map.js");
+    assert.doesNotMatch(js, /disc_fallback/);
+    assert.doesNotMatch(js, /circlePolygon/);
+    assert.match(js, /buildMapOverlayFeatures/);
+    const detail = read("radar.js");
+    assert.doesNotMatch(detail, /Disque de secours/);
+    assert.match(detail, /Tracé routier non disponible/);
+  });
+
+  it("exposes __gastonRadarMap only under localhost / ?dev=1", () => {
+    const js = read("radar-map.js");
+    assert.match(js, /if \(devOn\) window\.__gastonRadarMap = map/);
+    assert.doesNotMatch(js, /^window\.__gastonRadarMap = map/m);
   });
 
   it("theme toggle lives in the side nav, not the top trailing slot", () => {
