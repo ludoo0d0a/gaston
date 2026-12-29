@@ -352,6 +352,8 @@ class CarMapLibreRenderer(
             "attachSurface ${surfaceWidth}x${surfaceHeight} dpi=$surfaceDpi valid=$surfaceValid style=$styleUrl",
         )
         debugPhase = if (surfaceValid) "surface_ready" else "surface_invalid"
+        // Idempotent: attach may be called again without detach when the AA surface is reused.
+        fr.geoking.gaston.radar.RadarCorridorStore.removeRedrawListener(corridorRedrawListener)
         fr.geoking.gaston.radar.RadarCorridorStore.addRedrawListener(corridorRedrawListener)
         fetchOverpassRoads()
         scheduleVectorSnapshot()

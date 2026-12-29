@@ -112,6 +112,9 @@ object MapLibreSharedHelper {
                 SymbolLayer(POI_LAYER_ID, POI_SOURCE_ID).withProperties(
                     PropertyFactory.iconImage("{$POI_ICON_PROPERTY}"),
                     PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                    // Stay screen-upright when the map rotates (AA heading-up + phone).
+                    PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT),
+                    PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
                     PropertyFactory.iconAllowOverlap(true),
                     PropertyFactory.iconIgnorePlacement(true)
                 )
@@ -120,6 +123,8 @@ object MapLibreSharedHelper {
             // Older sessions keyed icons by poi-id; keep icon expression on poi-icon.
             (style.getLayer(POI_LAYER_ID) as? SymbolLayer)?.setProperties(
                 PropertyFactory.iconImage("{$POI_ICON_PROPERTY}"),
+                PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT),
+                PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
             )
         }
     }

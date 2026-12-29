@@ -10,28 +10,34 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Display
+import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.car.app.CarContext
 import androidx.car.app.SurfaceContainer
+import fr.geoking.gaston.BuildConfig
 import fr.geoking.gaston.SettingsManager
 import fr.geoking.gaston.api.belib.StationAvailabilitySummary
 import fr.geoking.gaston.api.traffic.TrafficEvent
 import fr.geoking.gaston.api.weather.RainViewerMapsClient
+import fr.geoking.gaston.isRadarMapLayerOn
+import fr.geoking.gaston.poi.Poi
+import fr.geoking.gaston.poi.PoiCategory
+import fr.geoking.gaston.radar.DangerZoneHudStore
+import fr.geoking.gaston.radar.RadarCorridorStore
+import fr.geoking.gaston.radar.RadarMapOverlayPolicy
 import fr.geoking.gaston.ui.map.components.AutoMapCamera
 import fr.geoking.gaston.ui.map.components.AutoMapFollowFocalPoint
 import fr.geoking.gaston.ui.map.components.AutoMapHeading
 import fr.geoking.gaston.ui.map.components.AutoMapPoiHitTest
 import fr.geoking.gaston.ui.map.components.AutoSurfaceRenderer
 import fr.geoking.gaston.ui.map.components.MapOrientationMode
-import fr.geoking.gaston.poi.Poi
-import fr.geoking.gaston.poi.PoiCategory
-import fr.geoking.gaston.radar.DangerZoneHudStore
 import fr.geoking.gaston.ui.map.maplibre.MapLibreSharedHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
 import org.maplibre.android.camera.CameraPosition
@@ -40,10 +46,19 @@ import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.offline.OfflineManager
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Hosts a real MapLibre [MapView] on the Android Auto surface via [VirtualDisplay] + [Presentation].
- * MapLibre owns the GL/EGL context and presents into [SurfaceContainer.surface] (fluid vector path).
+ *
+ * Surface content is **map only** (basemap, POIs, corridors, user arrow, OpenFreeMap/OSM
+ * attribution). Zoom/compass/settings live in the Car App Library ActionStrip / mapActionStrip.
+ * The danger-zone speed-limit badge is a driving-relevant map annotation (analogous to car
+ * quality NF-2 safe-area speed-limit overlays), not a control panel.
+ *
+ * Official VirtualDisplay pattern:
+ * https://developer.android.com/training/cars/apps/library/draw-maps
  */
 internal class MapLibreAaGlHost(
     private val carContext: CarContext,
@@ -57,6 +72,10 @@ internal class MapLibreAaGlHost(
     private var mapLibreMap: MapLibreMap? = null
     private var presenceBadge: DangerZonePresenceBadgeView? = null
     private var surfaceContainer: SurfaceContainer? = null
+    private var attachedSurfaceIdentity: Int? = null
+    private var attachedWidth: Int = 0
+    private var attachedHeight: Int = 0
+    private var attachedDpi: Int = 0
 
     /** Invoked on the main thread when the VirtualDisplay MapView could not be attached. */
     var onFatalError: (() -> Unit)? = null
@@ -91,15 +110,34 @@ internal class MapLibreAaGlHost(
     private var searchRadiusCenterLon: Double? = null
     private var searchRadiusKm: Double? = null
     private var styleReady: Boolean = false
+    private var firstCameraApplied: Boolean = false
+    private var lastAppliedCameraLat: Double = Double.NaN
+    private var lastAppliedCameraLon: Double = Double.NaN
+    private var lastAppliedBearing: Float = Float.NaN
     private var rainViewerTileUrl: String? = null
     private val hostScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ambientCacheConfigured = AtomicBoolean(false)
+    private var frameListener: MapView.OnDidFinishRenderingFrameListener? = null
+    private var failListener: MapView.OnDidFailLoadingMapListener? = null
+    private val corridorRedrawListener: () -> Unit = {
+        uiHandler.post { syncCorridors() }
+    }
+
+    init {
+        RadarCorridorStore.addRedrawListener(corridorRedrawListener)
+        ensureAmbientCacheLimit()
+    }
 
     fun setStyleUrl(url: String) {
         if (styleUrl == url) return
         styleUrl = url
         styleReady = false
+        firstCameraApplied = false
         uiHandler.post {
-            mapLibreMap?.setStyle(Style.Builder().fromUri(url)) { onStyleLoaded() }
+            val map = mapLibreMap ?: return@post
+            map.setStyle(Style.Builder().fromUri(url)) { style ->
+                onStyleLoaded(style)
+            }
         }
     }
 
@@ -109,7 +147,8 @@ internal class MapLibreAaGlHost(
         centerLat = lat
         centerLon = lon
         zoom = coercedZoom
-        uiHandler.post { updateCamera() }
+        maybeRequestCorridors()
+        uiHandler.post { updateCamera(styleJustLoaded = false) }
     }
 
     fun updateUserLocation(lat: Double, lon: Double, bearing: Float) {
@@ -118,7 +157,7 @@ internal class MapLibreAaGlHost(
         userHeading = bearing
         headingDegrees = bearing
         uiHandler.post {
-            updateCamera()
+            updateCamera(styleJustLoaded = false)
             syncUser()
         }
     }
@@ -126,12 +165,14 @@ internal class MapLibreAaGlHost(
     fun setMapOrientation(mode: MapOrientationMode, bearing: Float) {
         orientationMode = mode
         headingDegrees = bearing
-        uiHandler.post { updateCamera() }
+        uiHandler.post { updateCamera(styleJustLoaded = false) }
     }
 
     fun updateVisibleArea(area: Rect) {
         visibleArea = area
         presenceBadge?.setVisibleArea(area)
+        // Focal padding changes with visible area — re-apply camera without template invalidate.
+        uiHandler.post { updateCamera(styleJustLoaded = false) }
     }
 
     fun updatePois(
@@ -185,41 +226,36 @@ internal class MapLibreAaGlHost(
             Log.w(logTag, "attachSurface: invalid surface")
             return
         }
+        val surfaceId = System.identityHashCode(surface)
         uiHandler.post {
             try {
-                detachSurfaceInternal()
-                val displayManager = carContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-                val vd = displayManager.createVirtualDisplay(
-                    "GastonMapLibreGl-$logTag",
-                    container.width.coerceAtLeast(1),
-                    container.height.coerceAtLeast(1),
-                    container.dpi.coerceAtLeast(160),
-                    surface,
-                    0,
+                val action = MapLibreAaAttachPolicy.decide(
+                    hasLiveMap = virtualDisplay != null && mapView != null && mapLibreMap != null,
+                    previousSurfaceIdentity = attachedSurfaceIdentity,
+                    previousWidth = attachedWidth,
+                    previousHeight = attachedHeight,
+                    previousDpi = attachedDpi,
+                    newSurfaceIdentity = surfaceId,
+                    newWidth = container.width.coerceAtLeast(1),
+                    newHeight = container.height.coerceAtLeast(1),
+                    newDpi = container.dpi.coerceAtLeast(160),
+                    newSurfaceValid = surface.isValid,
                 )
-                virtualDisplay = vd
-                val pres = MapPresentation(carContext, vd.display)
-                presentation = pres
-                pres.show()
-                mapView = pres.mapView
-                presenceBadge = pres.presenceBadge
-                bindPresenceBadge(pres.presenceBadge)
-                mapView?.onCreate(null)
-                mapView?.onStart()
-                mapView?.onResume()
-                val url = styleUrl.ifBlank {
-                    resolveAutoMapStyleUrl(
-                        GlobalContext.get().get<SettingsManager>().settings.value,
-                        carContext,
-                    )
-                }.also { styleUrl = it }
-                mapView?.getMapAsync { map ->
-                    mapLibreMap = map
-                    map.uiSettings.setAllGesturesEnabled(false)
-                    map.setStyle(Style.Builder().fromUri(url)) { onStyleLoaded() }
-                    updateCamera()
+                when (action) {
+                    MapLibreAaAttachPolicy.Action.Reuse -> {
+                        Log.i(logTag, "VirtualDisplay reused ${container.width}x${container.height}")
+                        updateCamera(styleJustLoaded = false)
+                        return@post
+                    }
+                    MapLibreAaAttachPolicy.Action.Resize -> {
+                        resizeVirtualDisplay(container, surface, surfaceId)
+                        return@post
+                    }
+                    MapLibreAaAttachPolicy.Action.Recreate -> {
+                        detachSurfaceInternal()
+                        createVirtualDisplayMap(container, surface, surfaceId)
+                    }
                 }
-                Log.i(logTag, "VirtualDisplay MapView attached ${container.width}x${container.height} style=$url")
             } catch (e: Exception) {
                 Log.e(logTag, "Failed to attach VirtualDisplay MapView", e)
                 detachSurfaceInternal()
@@ -232,7 +268,110 @@ internal class MapLibreAaGlHost(
         uiHandler.post { detachSurfaceInternal() }
     }
 
+    fun release() {
+        RadarCorridorStore.removeRedrawListener(corridorRedrawListener)
+        detachSurface()
+        hostScope.cancel()
+        MapLibreAaDebugMetrics.reset()
+    }
+
+    private fun resizeVirtualDisplay(
+        container: SurfaceContainer,
+        surface: Surface,
+        surfaceId: Int,
+    ) {
+        val vd = virtualDisplay ?: run {
+            createVirtualDisplayMap(container, surface, surfaceId)
+            return
+        }
+        val w = container.width.coerceAtLeast(1)
+        val h = container.height.coerceAtLeast(1)
+        val dpi = container.dpi.coerceAtLeast(160)
+        try {
+            vd.resize(w, h, dpi)
+            attachedWidth = w
+            attachedHeight = h
+            attachedDpi = dpi
+            attachedSurfaceIdentity = surfaceId
+            Log.i(logTag, "VirtualDisplay resized ${w}x${h} dpi=$dpi")
+            updateCamera(styleJustLoaded = false)
+        } catch (e: Exception) {
+            Log.w(logTag, "resize failed; recreating", e)
+            detachSurfaceInternal()
+            createVirtualDisplayMap(container, surface, surfaceId)
+        }
+    }
+
+    private fun createVirtualDisplayMap(
+        container: SurfaceContainer,
+        surface: Surface,
+        surfaceId: Int,
+    ) {
+        MapLibreAaDebugMetrics.onAttachStarted()
+        ensureAmbientCacheLimit()
+        val displayManager = carContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        val w = container.width.coerceAtLeast(1)
+        val h = container.height.coerceAtLeast(1)
+        val dpi = container.dpi.coerceAtLeast(160)
+        val vd = displayManager.createVirtualDisplay(
+            "GastonMapLibreGl-$logTag",
+            w,
+            h,
+            dpi,
+            surface,
+            0,
+        )
+        virtualDisplay = vd
+        attachedSurfaceIdentity = surfaceId
+        attachedWidth = w
+        attachedHeight = h
+        attachedDpi = dpi
+        val pres = MapPresentation(carContext, vd.display)
+        presentation = pres
+        pres.show()
+        mapView = pres.mapView
+        presenceBadge = pres.presenceBadge
+        bindPresenceBadge(pres.presenceBadge)
+        mapView?.onCreate(null)
+        mapView?.onStart()
+        mapView?.onResume()
+        // Cap FPS for car screens; avoid burning GPU for 60 Hz HUD-less map.
+        runCatching { mapView?.setMaximumFps(MAX_FPS) }
+        installDebugFrameListener(pres.mapView)
+        installFailListener(pres.mapView)
+        val url = styleUrl.ifBlank {
+            resolveAutoMapStyleUrl(
+                GlobalContext.get().get<SettingsManager>().settings.value,
+                carContext,
+            )
+        }.also { styleUrl = it }
+        mapView?.getMapAsync { map ->
+            mapLibreMap = map
+            configureMapUi(map)
+            map.setStyle(Style.Builder().fromUri(url)) { style ->
+                onStyleLoaded(style)
+            }
+            // Instant first camera so the surface is not blank while style loads.
+            updateCamera(styleJustLoaded = true)
+        }
+        Log.i(logTag, "VirtualDisplay MapView attached ${w}x${h} style=$url")
+    }
+
+    private fun configureMapUi(map: MapLibreMap) {
+        // Draw-maps: disable mobile map UI; car controls are ActionStrip / mapActionStrip only.
+        map.uiSettings.setAllGesturesEnabled(false)
+        map.uiSettings.isCompassEnabled = false
+        map.uiSettings.isLogoEnabled = true
+        map.uiSettings.isAttributionEnabled = true
+        map.uiSettings.isRotateGesturesEnabled = false
+        map.uiSettings.isTiltGesturesEnabled = false
+        // Modest parent-tile prefetch while driving; keeps lower zoom visible on weak networks.
+        runCatching { map.setPrefetchZoomDelta(PREFETCH_ZOOM_DELTA) }
+    }
+
     private fun detachSurfaceInternal() {
+        removeDebugFrameListener()
+        removeFailListener()
         try {
             presentation?.dismiss()
         } catch (e: Exception) {
@@ -250,35 +389,100 @@ internal class MapLibreAaGlHost(
         mapView = null
         mapLibreMap = null
         styleReady = false
+        firstCameraApplied = false
+        lastAppliedCameraLat = Double.NaN
+        lastAppliedCameraLon = Double.NaN
+        lastAppliedBearing = Float.NaN
         try {
             virtualDisplay?.release()
         } catch (e: Exception) {
             Log.w(logTag, "virtualDisplay release failed", e)
         }
         virtualDisplay = null
+        attachedSurfaceIdentity = null
+        attachedWidth = 0
+        attachedHeight = 0
+        attachedDpi = 0
     }
 
-    private fun onStyleLoaded() {
+    private fun onStyleLoaded(style: Style) {
         styleReady = true
+        MapLibreAaDebugMetrics.onStyleLoaded()
+        MapLibreAaStylePatcher.applyLabelReadability(style)
         val map = mapLibreMap ?: return
         MapLibreSharedHelper.initPoiLayer(map)
         MapLibreSharedHelper.initUserLocationLayer(carContext, map)
+        MapLibreAaStylePatcher.applyPoiIconViewportAlignment(style, MapLibreSharedHelper.POI_LAYER_ID)
         syncPois()
         syncTraffic()
+        syncCorridors()
         syncSearchRadius()
         syncUser()
-        updateCamera()
+        updateCamera(styleJustLoaded = true)
+        maybeRequestCorridors()
     }
 
-    private fun updateCamera() {
+    private fun updateCamera(styleJustLoaded: Boolean) {
         val map = mapLibreMap ?: return
         val bearing = AutoMapHeading.effectiveBearing(orientationMode, headingDegrees)
+        val padding = AutoMapFollowFocalPoint.mapLibrePadding(
+            visibleArea = visibleArea,
+            surfaceWidth = surfaceContainer?.width ?: attachedWidth.coerceAtLeast(1),
+            surfaceHeight = surfaceContainer?.height ?: attachedHeight.coerceAtLeast(1),
+            headingUp = orientationMode == MapOrientationMode.HeadingUp,
+        )
+        val decision = MapLibreAaCameraPolicy.decide(
+            styleJustLoaded = styleJustLoaded,
+            firstCameraApplied = firstCameraApplied,
+            movedMeters = if (lastAppliedCameraLat.isNaN()) {
+                Double.POSITIVE_INFINITY
+            } else {
+                MapLibreAaCameraPolicy.approxMeters(
+                    lastAppliedCameraLat,
+                    lastAppliedCameraLon,
+                    centerLat,
+                    centerLon,
+                )
+            },
+            bearingDeltaDeg = if (lastAppliedBearing.isNaN()) {
+                180f
+            } else {
+                MapLibreAaCameraPolicy.shortestBearingDelta(lastAppliedBearing, bearing)
+            },
+        )
+        if (!styleJustLoaded && firstCameraApplied && !decision.animate) {
+            // Still refresh padding when visible area changes without a move.
+            val padChanged = map.cameraPosition.padding?.let { existing ->
+                existing.size < 4 ||
+                    existing[0].toInt() != padding.left ||
+                    existing[1].toInt() != padding.top ||
+                    existing[2].toInt() != padding.right ||
+                    existing[3].toInt() != padding.bottom
+            } ?: true
+            if (!padChanged) return
+        }
         val cameraPosition = CameraPosition.Builder()
             .target(LatLng(centerLat, centerLon))
             .zoom(zoom.toDouble())
             .bearing(bearing.toDouble())
+            .tilt(0.0)
+            .padding(
+                padding.left.toDouble(),
+                padding.top.toDouble(),
+                padding.right.toDouble(),
+                padding.bottom.toDouble(),
+            )
             .build()
-        map.moveCamera(CameraUpdateFactory.newCameraPosition(cameraPosition))
+        val update = CameraUpdateFactory.newCameraPosition(cameraPosition)
+        if (decision.animate) {
+            map.easeCamera(update, decision.durationMs)
+        } else {
+            map.moveCamera(update)
+        }
+        firstCameraApplied = true
+        lastAppliedCameraLat = centerLat
+        lastAppliedCameraLon = centerLon
+        lastAppliedBearing = bearing
     }
 
     private fun syncPois() {
@@ -300,7 +504,6 @@ internal class MapLibreAaGlHost(
             map = map,
             tileUrlTemplate = if (weatherActive) rainViewerTileUrl else null,
         )
-        // Traffic pins are drawn by [syncTraffic] (zones + points); keep station/amenity pins here.
         val stationPois = lastPois.filter { it.poiCategory != PoiCategory.Traffic }
         MapLibreSharedHelper.syncPoiLayer(
             context = carContext,
@@ -321,6 +524,26 @@ internal class MapLibreAaGlHost(
         val map = mapLibreMap ?: return
         if (!styleReady) return
         MapLibreSharedHelper.syncTrafficLayer(map, lastTrafficEvents)
+    }
+
+    private fun syncCorridors() {
+        val map = mapLibreMap ?: return
+        if (!styleReady) return
+        val radarOn = runCatching {
+            GlobalContext.getOrNull()?.get<SettingsManager>()?.settings?.value?.isRadarMapLayerOn() == true
+        }.getOrDefault(false)
+        val draw = RadarMapOverlayPolicy.shouldDrawCorridorsOnPhoneMap(radarOn)
+        val rings = if (draw) RadarCorridorStore.rings.value else emptyList()
+        MapLibreSharedHelper.syncRadarRoadCorridorLayer(map, rings)
+    }
+
+    private fun maybeRequestCorridors() {
+        val radarOn = runCatching {
+            GlobalContext.getOrNull()?.get<SettingsManager>()?.settings?.value?.isRadarMapLayerOn() == true
+        }.getOrDefault(false)
+        if (RadarMapOverlayPolicy.shouldDrawCorridorsOnPhoneMap(radarOn)) {
+            RadarCorridorStore.request(centerLat, centerLon)
+        }
     }
 
     private fun syncSearchRadius() {
@@ -349,22 +572,77 @@ internal class MapLibreAaGlHost(
     private fun followFocalPoint(): AutoMapFollowFocalPoint.FocalPoint =
         AutoMapFollowFocalPoint.focalPointPx(
             visibleArea = visibleArea,
-            surfaceWidth = surfaceContainer?.width ?: 800,
-            surfaceHeight = surfaceContainer?.height ?: 480,
+            surfaceWidth = surfaceContainer?.width ?: attachedWidth.coerceAtLeast(800),
+            surfaceHeight = surfaceContainer?.height ?: attachedHeight.coerceAtLeast(480),
             headingUp = orientationMode == MapOrientationMode.HeadingUp,
         )
 
     private fun bindPresenceBadge(badge: DangerZonePresenceBadgeView) {
         badge.setVisibleArea(visibleArea)
         try {
-            val store = GlobalContext.getOrNull()
-                ?.get<DangerZoneHudStore>()
+            val store = GlobalContext.getOrNull()?.get<DangerZoneHudStore>()
             if (store != null) {
                 badge.bindHudStore(store)
             }
         } catch (e: Exception) {
             Log.w(logTag, "Failed to bind danger-zone HUD store", e)
         }
+    }
+
+    private fun ensureAmbientCacheLimit() {
+        if (!ambientCacheConfigured.compareAndSet(false, true)) return
+        runCatching {
+            OfflineManager.getInstance(carContext).setMaximumAmbientCacheSize(
+                AMBIENT_CACHE_BYTES,
+                object : OfflineManager.FileSourceCallback {
+                    override fun onSuccess() {
+                        Log.i(logTag, "Ambient tile cache capped at ${AMBIENT_CACHE_BYTES / (1024 * 1024)} MiB")
+                    }
+
+                    override fun onError(message: String) {
+                        Log.w(logTag, "setMaximumAmbientCacheSize: $message")
+                    }
+                },
+            )
+        }.onFailure { e ->
+            Log.w(logTag, "Ambient cache configure failed", e)
+            ambientCacheConfigured.set(false)
+        }
+    }
+
+    private fun installDebugFrameListener(view: MapView) {
+        if (!BuildConfig.DEBUG) return
+        removeDebugFrameListener()
+        val listener = MapView.OnDidFinishRenderingFrameListener { fully, encodingMs, _ ->
+            MapLibreAaDebugMetrics.onFrame(fully, encodingMs)
+        }
+        frameListener = listener
+        view.addOnDidFinishRenderingFrameListener(listener)
+    }
+
+    private fun removeDebugFrameListener() {
+        val listener = frameListener ?: return
+        mapView?.removeOnDidFinishRenderingFrameListener(listener)
+        frameListener = null
+    }
+
+    private fun installFailListener(view: MapView) {
+        removeFailListener()
+        val listener = MapView.OnDidFailLoadingMapListener { error ->
+            Log.e(logTag, "Map style/load failed: $error")
+            uiHandler.post {
+                detachSurfaceInternal()
+                onFatalError?.invoke()
+            }
+        }
+        failListener = listener
+        view.addOnDidFailLoadingMapListener(listener)
+    }
+
+    private fun removeFailListener() {
+        val listener = failListener ?: return
+        mapView?.removeOnDidFailLoadingMapListener(listener)
+        failListener = null
     }
 
     private inner class MapPresentation(
@@ -388,6 +666,7 @@ internal class MapLibreAaGlHost(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 ),
             )
+            // Driving-relevant speed-limit / zone presence only — not buttons or lists.
             root.addView(
                 presenceBadge,
                 FrameLayout.LayoutParams(
@@ -397,5 +676,12 @@ internal class MapLibreAaGlHost(
             )
             setContentView(root)
         }
+    }
+
+    companion object {
+        private const val MAX_FPS = 30
+        private const val PREFETCH_ZOOM_DELTA = 2
+        /** Sensible on-device ambient cache (~100 MiB) for OpenFreeMap tiles. */
+        private const val AMBIENT_CACHE_BYTES = 100L * 1024L * 1024L
     }
 }

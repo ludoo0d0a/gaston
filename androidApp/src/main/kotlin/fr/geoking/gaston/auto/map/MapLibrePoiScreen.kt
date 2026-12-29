@@ -812,6 +812,8 @@ open class MapLibrePoiScreen(
             MapOrientationMode.HeadingUp -> MapOrientationMode.NorthUp
         }
         applyMapOrientationToRenderer()
+        // Restart location cadence (1s flow vs 30s poll) without an extra template step beyond this invalidate.
+        startHeadingUpdates()
         if (orientationMode == MapOrientationMode.HeadingUp) {
             lifecycleScope.launch { refreshHeadingFromLocation() }
         } else {
@@ -840,9 +842,18 @@ open class MapLibrePoiScreen(
     private fun startHeadingUpdates() {
         stopHeadingUpdates()
         headingUpdateJob = lifecycleScope.launch {
-            while (isActive) {
-                refreshHeadingFromLocation()
-                delay(30_000)
+            // Heading-up needs frequent fixes so the map can ease between them.
+            // North-up can poll slowly. Camera ease does not call invalidate() by itself
+            // (template quota / driver-distraction: map animation ≠ template refresh).
+            if (orientationMode == MapOrientationMode.HeadingUp) {
+                LocationHelper.getLocationUpdates(carContext, intervalMs = 1_000L).collect { location ->
+                    applyLocationFix(location)
+                }
+            } else {
+                while (isActive) {
+                    refreshHeadingFromLocation()
+                    delay(30_000)
+                }
             }
         }
     }
@@ -860,45 +871,54 @@ open class MapLibrePoiScreen(
         }
         val location = LocationHelper.getCurrentLocation(carContext, timeoutMs = 2_000L, priority = priority)
         if (location != null) {
-            val lat = location.latitude
-            val lon = location.longitude
-            val newPos = lat to lon
-            lastKnownBearingDegrees = AutoMapHeading.resolveBearing(location, lastKnownBearingDegrees)
-
-            searchLat = lat
-            searchLon = lon
-            searchCenterFlow.value = newPos
-            // Keep following the vehicle after zoom; only freeze the camera while a station is selected.
-            if (mapSelectedPoi == null) {
-                mapRenderer?.updateLocation(lat, lon, zoom)
-                lastAppliedSearchLat = lat
-                lastAppliedSearchLon = lon
-                lastAppliedZoom = zoom
-            }
-            mapRenderer?.updateUserLocation(lat, lon, lastKnownBearingDegrees)
-
-            if (shouldAddTrailPoint(historyPoints.lastOrNull(), newPos)) {
-                historyPoints.add(newPos)
-            }
-
-            val shouldRequery = itineraryPoints.isEmpty() &&
-                mapSelectedPoi == null &&
-                shouldRequeryPois(lastQueryCoverage, lat, lon, currentSearchRadiusKm().toInt())
-            if (shouldRequery) {
-                loadPois(preserveZoom = true, showLoading = false)
-            } else if (shouldRedrawFromMovement(lastRedrawPosition, newPos)) {
-                lastRedrawPosition = newPos
-                syncRendererWithMapState()
-                if (orientationMode == MapOrientationMode.HeadingUp) {
-                    applyMapOrientationToRenderer()
-                } else {
-                    invalidate()
-                }
-            } else if (orientationMode == MapOrientationMode.HeadingUp) {
-                applyMapOrientationToRenderer()
-            }
-            invalidateIfCompassSectorChanged()
+            applyLocationFix(location)
         }
+    }
+
+    /**
+     * Applies a GPS fix to the map camera / user arrow.
+     * Does **not** invalidate the template on every fix — only when the compass ActionStrip
+     * icon sector changes or a POI requery/list refresh is required.
+     */
+    private fun applyLocationFix(location: android.location.Location) {
+        val lat = location.latitude
+        val lon = location.longitude
+        val newPos = lat to lon
+        lastKnownBearingDegrees = AutoMapHeading.resolveBearing(location, lastKnownBearingDegrees)
+
+        searchLat = lat
+        searchLon = lon
+        searchCenterFlow.value = newPos
+        // Keep following the vehicle after zoom; only freeze the camera while a station is selected.
+        if (mapSelectedPoi == null) {
+            mapRenderer?.updateLocation(lat, lon, zoom)
+            lastAppliedSearchLat = lat
+            lastAppliedSearchLon = lon
+            lastAppliedZoom = zoom
+        }
+        mapRenderer?.updateUserLocation(lat, lon, lastKnownBearingDegrees)
+
+        if (shouldAddTrailPoint(historyPoints.lastOrNull(), newPos)) {
+            historyPoints.add(newPos)
+        }
+
+        val shouldRequery = itineraryPoints.isEmpty() &&
+            mapSelectedPoi == null &&
+            shouldRequeryPois(lastQueryCoverage, lat, lon, currentSearchRadiusKm().toInt())
+        if (shouldRequery) {
+            loadPois(preserveZoom = true, showLoading = false)
+        } else if (shouldRedrawFromMovement(lastRedrawPosition, newPos)) {
+            lastRedrawPosition = newPos
+            syncRendererWithMapState()
+            if (orientationMode == MapOrientationMode.HeadingUp) {
+                applyMapOrientationToRenderer()
+            } else {
+                invalidate()
+            }
+        } else if (orientationMode == MapOrientationMode.HeadingUp) {
+            applyMapOrientationToRenderer()
+        }
+        invalidateIfCompassSectorChanged()
     }
 
     override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
@@ -908,13 +928,12 @@ open class MapLibrePoiScreen(
     }
 
     private fun attachToSurface(surfaceContainer: SurfaceContainer) {
-        mapRenderer?.detachSurface()
-        surfaceAttached = false
         startHeadingUpdates()
         val surface = surfaceContainer.surface
         if (surface == null) {
             Log.w("MapLibrePoiScreen", "SurfaceContainer.surface is null; skipping renderer start")
             mapRenderer = null
+            surfaceAttached = false
             return
         }
         mapWidthPx = surfaceContainer.width
@@ -922,6 +941,11 @@ open class MapLibrePoiScreen(
         val renderer = mapRenderer ?: createMapRenderer().also { mapRenderer = it }
         val settings = settingsManager.settings.value
         canvasMapModeConfig.styleUrlResolver(settings, carContext)?.let { renderer.setStyleUrl(it) }
+        // Same Surface → keep producer (VirtualDisplay reuse/resize per draw-maps). New Surface → detach first.
+        val previous = AaSurfaceSession.container?.surface
+        if (previous != null && previous !== surface) {
+            renderer.detachSurface()
+        }
         renderer.attachSurface(surfaceContainer)
         surfaceAttached = true
         (currentVisibleArea ?: AaSurfaceSession.visibleArea)?.let {
