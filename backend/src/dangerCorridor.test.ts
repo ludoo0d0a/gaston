@@ -55,4 +55,31 @@ describe("dangerCorridor", () => {
     assert.ok(ring.length >= 6);
     assert.equal(corridorsForApproaches([{ id: "a", radar_id: "r", coordinates: [[5.96, 49.45]] }]).length, 0);
   });
+
+  it("mitered join on a sharp bend stays near half-width (no spike)", () => {
+    const path = [
+      [5.96, 49.45],
+      [5.961, 49.45],
+      [5.961, 49.451],
+    ];
+    const ring = bufferApproachPath(path, 35);
+    assert.ok(ring.length >= 2 * path.length);
+    // Left edge at the corner (index 1) should not fly out ≫ miter limit × 35 m.
+    const corner = path[1];
+    const leftCorner = ring[1];
+    const dLat = ((leftCorner[1] - corner[1]) * Math.PI) / 180;
+    const dLon = ((leftCorner[0] - corner[0]) * Math.PI) / 180;
+    const lat = (corner[1] * Math.PI) / 180;
+    const dist = 6_371_000 * 2 * Math.asin(
+      Math.min(
+        1,
+        Math.sqrt(
+          Math.sin(dLat / 2) ** 2 +
+            Math.cos(lat) * Math.cos((leftCorner[1] * Math.PI) / 180) *
+              Math.sin(dLon / 2) ** 2,
+        ),
+      ),
+    );
+    assert.ok(dist <= 35 * 2.5 + 2, `corner offset ${dist.toFixed(1)} m`);
+  });
 });

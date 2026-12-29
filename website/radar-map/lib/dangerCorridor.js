@@ -1,10 +1,13 @@
 /**
  * Buffer an approach LineString into a closed corridor polygon (lon/lat rings).
- * Mirrors backend/src/dangerCorridor.ts and shared RadarRoadCorridorCalculator (±35 m).
+ * Mirrors backend/src/dangerCorridor.ts (±35 m) with mitered joins at vertices
+ * so sharp bends do not produce spikes / self-overlaps.
  */
 
 const EARTH_M = 6_371_000;
 export const HALF_WIDTH_M = 35;
+/** Cap miter length as a multiple of half-width (bevel beyond this). */
+const MITER_LIMIT = 2.5;
 
 function toRad(d) {
   return (d * Math.PI) / 180;
@@ -14,7 +17,7 @@ function toDeg(r) {
   return (r * 180) / Math.PI;
 }
 
-function bearingDeg(lat1, lon1, lat2, lon2) {
+export function bearingDeg(lat1, lon1, lat2, lon2) {
   const φ1 = toRad(lat1);
   const φ2 = toRad(lat2);
   const Δλ = toRad(lon2 - lon1);
@@ -24,7 +27,7 @@ function bearingDeg(lat1, lon1, lat2, lon2) {
   return (toDeg(Math.atan2(y, x)) + 360) % 360;
 }
 
-function offsetMeters(lat, lon, bearing, distanceM) {
+export function offsetMeters(lat, lon, bearing, distanceM) {
   const δ = distanceM / EARTH_M;
   const θ = toRad(bearing);
   const φ1 = toRad(lat);
@@ -41,30 +44,115 @@ function offsetMeters(lat, lon, bearing, distanceM) {
   return [toDeg(λ2), toDeg(φ2)];
 }
 
-/** Path as [lon, lat][] ordered toward the radar → closed ring [lon, lat][]. */
+export function haversineM(lon1, lat1, lon2, lat2) {
+  const φ1 = toRad(lat1);
+  const φ2 = toRad(lat2);
+  const dφ = toRad(lat2 - lat1);
+  const dλ = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dφ / 2) ** 2 +
+    Math.cos(φ1) * Math.cos(φ2) * Math.sin(dλ / 2) ** 2;
+  return 2 * EARTH_M * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+/** Drop consecutive duplicates / non-finite points. */
+export function cleanPath(pathLonLat) {
+  const out = [];
+  for (const p of pathLonLat || []) {
+    if (!Array.isArray(p) || p.length < 2) continue;
+    const [lon, lat] = p;
+    if (![lon, lat].every((n) => Number.isFinite(n))) continue;
+    const prev = out[out.length - 1];
+    if (prev && prev[0] === lon && prev[1] === lat) continue;
+    out.push([lon, lat]);
+  }
+  return out;
+}
+
+function leftBearing(segBearing) {
+  return (segBearing - 90 + 360) % 360;
+}
+
+function rightBearing(segBearing) {
+  return (segBearing + 90) % 360;
+}
+
+/**
+ * Unit vector in ENU (east, north) for a compass bearing.
+ */
+function bearingToEn(bearing) {
+  const θ = toRad(bearing);
+  return [Math.sin(θ), Math.cos(θ)];
+}
+
+/**
+ * Offset a vertex with mitered join of incoming/outgoing segment normals.
+ * Falls back to bevel when the miter would exceed MITER_LIMIT × halfWidth.
+ */
+function offsetVertex(lon, lat, inBearing, outBearing, side, halfWidthM) {
+  const inN = side === "left" ? leftBearing(inBearing) : rightBearing(inBearing);
+  const outN =
+    side === "left" ? leftBearing(outBearing) : rightBearing(outBearing);
+  if (inBearing == null) {
+    return offsetMeters(lat, lon, outN, halfWidthM);
+  }
+  if (outBearing == null) {
+    return offsetMeters(lat, lon, inN, halfWidthM);
+  }
+  const [ex1, ny1] = bearingToEn(inN);
+  const [ex2, ny2] = bearingToEn(outN);
+  let sx = ex1 + ex2;
+  let sy = ny1 + ny2;
+  const len = Math.hypot(sx, sy);
+  if (len < 1e-9) {
+    // ~180° fold — bevel using outgoing normal.
+    return offsetMeters(lat, lon, outN, halfWidthM);
+  }
+  sx /= len;
+  sy /= len;
+  // cos(half-angle) ≈ dot(unit miter, unit normal)
+  const cosHalf = Math.max(1e-6, Math.min(1, sx * ex1 + sy * ny1));
+  const miterLen = halfWidthM / cosHalf;
+  if (miterLen > halfWidthM * MITER_LIMIT) {
+    return offsetMeters(lat, lon, outN, halfWidthM);
+  }
+  const miterBearing = (toDeg(Math.atan2(sx, sy)) + 360) % 360;
+  return offsetMeters(lat, lon, miterBearing, miterLen);
+}
+
+/**
+ * Path as [lon, lat][] ordered toward the radar → closed ring [lon, lat][].
+ * Mitered joins keep the ribbon smooth at bends (no outer spikes).
+ */
 export function bufferApproachPath(pathLonLat, halfWidthM = HALF_WIDTH_M) {
-  if (!Array.isArray(pathLonLat) || pathLonLat.length < 2) return [];
+  const path = cleanPath(pathLonLat);
+  if (path.length < 2) return [];
+
+  const segs = [];
+  for (let i = 0; i < path.length - 1; i++) {
+    const [lon1, lat1] = path[i];
+    const [lon2, lat2] = path[i + 1];
+    segs.push(bearingDeg(lat1, lon1, lat2, lon2));
+  }
+
   const left = [];
   const right = [];
-  for (let i = 0; i < pathLonLat.length - 1; i++) {
-    const [lon1, lat1] = pathLonLat[i];
-    const [lon2, lat2] = pathLonLat[i + 1];
-    if (
-      ![lon1, lat1, lon2, lat2].every((n) => Number.isFinite(n)) ||
-      (lon1 === lon2 && lat1 === lat2)
-    ) {
-      continue;
+  for (let i = 0; i < path.length; i++) {
+    const [lon, lat] = path[i];
+    const inB = i === 0 ? null : segs[i - 1];
+    const outB = i === path.length - 1 ? null : segs[i];
+    if (inB == null) {
+      left.push(offsetMeters(lat, lon, leftBearing(outB), halfWidthM));
+      right.push(offsetMeters(lat, lon, rightBearing(outB), halfWidthM));
+    } else if (outB == null) {
+      left.push(offsetMeters(lat, lon, leftBearing(inB), halfWidthM));
+      right.push(offsetMeters(lat, lon, rightBearing(inB), halfWidthM));
+    } else {
+      left.push(offsetVertex(lon, lat, inB, outB, "left", halfWidthM));
+      right.push(offsetVertex(lon, lat, inB, outB, "right", halfWidthM));
     }
-    const seg = bearingDeg(lat1, lon1, lat2, lon2);
-    const lb = (seg - 90 + 360) % 360;
-    const rb = (seg + 90) % 360;
-    if (left.length === 0) {
-      left.push(offsetMeters(lat1, lon1, lb, halfWidthM));
-      right.push(offsetMeters(lat1, lon1, rb, halfWidthM));
-    }
-    left.push(offsetMeters(lat2, lon2, lb, halfWidthM));
-    right.push(offsetMeters(lat2, lon2, rb, halfWidthM));
   }
+
   if (left.length < 2) return [];
   const ring = [...left, ...right.reverse()];
   const first = ring[0];
@@ -73,6 +161,78 @@ export function bufferApproachPath(pathLonLat, halfWidthM = HALF_WIDTH_M) {
     ring.push([first[0], first[1]]);
   }
   return ring;
+}
+
+/**
+ * Midpoints between left/right edges should stay near the source path
+ * (corridor centre line ≈ approach). Returns max centreline drift in meters.
+ */
+export function maxCentrelineDriftM(pathLonLat, halfWidthM = HALF_WIDTH_M) {
+  const path = cleanPath(pathLonLat);
+  const ring = bufferApproachPath(path, halfWidthM);
+  if (path.length < 2 || ring.length < 4) return Infinity;
+  const leftCount = path.length;
+  const left = ring.slice(0, leftCount);
+  const right = ring.slice(leftCount, leftCount * 2).reverse();
+  let max = 0;
+  for (let i = 0; i < path.length; i++) {
+    const midLon = (left[i][0] + right[i][0]) / 2;
+    const midLat = (left[i][1] + right[i][1]) / 2;
+    max = Math.max(
+      max,
+      haversineM(path[i][0], path[i][1], midLon, midLat),
+    );
+  }
+  return max;
+}
+
+/**
+ * True if any corridor vertex lies more than [tolM] past the radar tip
+ * along the final approach bearing (opposite side of a one-way tip).
+ */
+export function extendsPastRadarTip(
+  pathLonLat,
+  halfWidthM = HALF_WIDTH_M,
+  tolM = 5,
+) {
+  const path = cleanPath(pathLonLat);
+  if (path.length < 2) return false;
+  const tip = path[path.length - 1];
+  const prev = path[path.length - 2];
+  const along = bearingDeg(prev[1], prev[0], tip[1], tip[0]);
+  const ring = bufferApproachPath(path, halfWidthM);
+  for (const [lon, lat] of ring) {
+    const dist = haversineM(tip[0], tip[1], lon, lat);
+    if (dist <= halfWidthM + tolM) continue;
+    const b = bearingDeg(tip[1], tip[0], lat, lon);
+    const delta = Math.abs(((b - along + 540) % 360) - 180);
+    // Within 60° of the forward (past-tip) direction and far from tip → overshoot.
+    if (delta < 60 && dist > halfWidthM + tolM) return true;
+  }
+  return false;
+}
+
+/**
+ * Detect obvious self-overlap / spike: consecutive edge points that reverse
+ * more than ~150° relative to the path (outer spike at a bend).
+ */
+export function hasSharpJoinSpike(pathLonLat, halfWidthM = HALF_WIDTH_M) {
+  const path = cleanPath(pathLonLat);
+  const ring = bufferApproachPath(path, halfWidthM);
+  if (path.length < 3 || ring.length < 6) return false;
+  const leftCount = path.length;
+  const left = ring.slice(0, leftCount);
+  for (let i = 1; i < left.length - 1; i++) {
+    const drift = haversineM(
+      path[i][0],
+      path[i][1],
+      left[i][0],
+      left[i][1],
+    );
+    // With miter limit 2.5, edge distance should stay ≤ ~2.5 × halfWidth.
+    if (drift > halfWidthM * (MITER_LIMIT + 0.3)) return true;
+  }
+  return false;
 }
 
 export function corridorsForApproaches(approaches) {

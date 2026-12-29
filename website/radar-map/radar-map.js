@@ -88,8 +88,8 @@ const map = new maplibregl.Map({
     ? Number(params.get("zoom") || 12.5)
     : 9.2,
 });
-// Harness / debug: let screenshot scripts inspect GeoJSON sources.
-window.__gastonRadarMap = map;
+// Harness / debug only — never expose the MapLibre instance in production.
+if (devOn) window.__gastonRadarMap = map;
 
 map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-left");
 

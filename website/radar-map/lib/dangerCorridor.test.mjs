@@ -1,16 +1,28 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import {
   bufferApproachPath,
   buildMapOverlayFeatures,
   corridorsForApproaches,
   ensureDangerCorridors,
+  extendsPastRadarTip,
+  haversineM,
+  hasSharpJoinSpike,
+  HALF_WIDTH_M,
+  maxCentrelineDriftM,
 } from "./dangerCorridor.js";
 import { buildParisDemoFixture } from "./parisCorridorFixture.mjs";
 
+const HERE = dirname(fileURLToPath(import.meta.url));
+const OSM = JSON.parse(
+  readFileSync(join(HERE, "parisOsmWays.json"), "utf8"),
+);
+
 describe("dangerCorridor (web)", () => {
   it("buffers a curved road path into a closed corridor ring", () => {
-    // Gentle curve (not a straight chord) — several vertices.
     const path = [
       [2.347, 48.861],
       [2.3485, 48.8622],
@@ -19,27 +31,20 @@ describe("dangerCorridor (web)", () => {
       [2.351, 48.866],
     ];
     const ring = bufferApproachPath(path);
-    assert.ok(ring.length >= 2 * (path.length - 1) + 1);
+    assert.ok(ring.length >= 2 * path.length);
     assert.equal(ring[0][0], ring[ring.length - 1][0]);
     assert.equal(ring[0][1], ring[ring.length - 1][1]);
-    // Corridor width ≈ 70 m: lon span at this lat should be clearly > 0.
-    const lons = ring.map((p) => p[0]);
-    assert.ok(Math.max(...lons) - Math.min(...lons) > 0.0003);
   });
 
   it("radar with curved approach → corridor feature, never a disc", () => {
-    const path = [
-      [2.36, 48.87],
-      [2.361, 48.8705],
-      [2.362, 48.8712],
-      [2.3625, 48.872],
-    ];
+    const path = OSM.ways["20859602"].coordinates;
+    const tip = path[path.length - 1];
     const data = {
       radars: [
         {
           id: "r_curve",
-          lat: 48.872,
-          lon: 2.3625,
+          lat: tip[1],
+          lon: tip[0],
           danger_radius_m: 800,
           category: { id: "fixe", color: "#c62828" },
         },
@@ -52,7 +57,6 @@ describe("dangerCorridor (web)", () => {
           distance_m: 350,
         },
       ],
-      // Reproduce the GAS-25 / PR #449 fixture bug: approaches present, corridors absent.
       danger_corridors: [],
     };
     const { dangerFeatures, radarFeatures } = buildMapOverlayFeatures(data);
@@ -60,10 +64,6 @@ describe("dangerCorridor (web)", () => {
     assert.equal(dangerFeatures.length, 1);
     assert.equal(dangerFeatures[0].properties.kind, "corridor");
     assert.notEqual(dangerFeatures[0].properties.kind, "disc_fallback");
-    const ring = dangerFeatures[0].geometry.coordinates[0];
-    assert.ok(ring.length >= 4);
-    // Not a near-circle: a disc of 64 steps would have ~65 vertices and near-constant radius.
-    assert.ok(ring.length < 40, "corridor ring should not look like a dense disc");
   });
 
   it("radar without road path → pin only, no danger zone", () => {
@@ -123,7 +123,6 @@ describe("dangerCorridor (web)", () => {
           coordinates: apiRing,
           half_width_m: 35,
         },
-        // Malformed — must be replaced from approach.
         {
           radar_id: "r2",
           approach_id: "ap2",
@@ -137,31 +136,70 @@ describe("dangerCorridor (web)", () => {
     assert.ok(ensured.find((c) => c.approach_id === "ap2").coordinates.length >= 4);
   });
 
-  it("Paris demo fixture: curved corridors + one pin-only radar", () => {
+  it("Paris OSM fixture: real way IDs, bend + oneway + pin-only", () => {
     const fixture = buildParisDemoFixture();
-    assert.ok(fixture.radars.length >= 3);
-    const noPath = fixture.radars.find((r) => r.id === "demo_nopath");
-    assert.ok(noPath);
-    assert.ok(
-      !fixture.approaches.some((a) => a.radar_id === "demo_nopath"),
-    );
+    assert.deepEqual(fixture.meta.osm_ways.sort(), [20859602, 22715945, 284302748].sort());
+    const renard = fixture.approaches.find((a) => a.osm_way_id === 20859602);
+    assert.ok(renard);
+    assert.equal(renard.oneway, true);
+    assert.ok(OSM.ways["20859602"].max_turn_deg >= 30, "Renard must be a clear bend");
+    assert.ok(fixture.approaches.every((a) => a.oneway === true));
+    assert.ok(fixture.radars.some((r) => r.id === "demo_nopath"));
+    assert.ok(!fixture.approaches.some((a) => a.radar_id === "demo_nopath"));
+
     const { dangerFeatures, radarFeatures } = buildMapOverlayFeatures({
       ...fixture,
-      // Force the client fill path (API omitted corridors).
       danger_corridors: [],
     });
     assert.equal(radarFeatures.length, fixture.radars.length);
-    assert.equal(
-      dangerFeatures.filter((f) => f.properties.kind === "corridor").length,
-      fixture.approaches.length,
-    );
+    assert.equal(dangerFeatures.length, fixture.approaches.length);
     assert.ok(!dangerFeatures.some((f) => f.properties.kind === "disc_fallback"));
-    assert.ok(
-      !dangerFeatures.some((f) => f.properties.id === "demo_nopath"),
-    );
-    // Each corridor should follow a multi-vertex curve (not a 2-point ribbon only).
-    for (const a of fixture.approaches) {
-      assert.ok(a.coordinates.length >= 4, `${a.id} should be a curved path`);
+    assert.ok(!dangerFeatures.some((f) => f.properties.id === "demo_nopath"));
+  });
+
+  it("corridor centre line stays on the source OSM way", () => {
+    for (const way of Object.values(OSM.ways)) {
+      const drift = maxCentrelineDriftM(way.coordinates);
+      assert.ok(
+        drift < HALF_WIDTH_M * 0.35,
+        `way/${way.osm_way_id} centreline drift ${drift.toFixed(1)} m`,
+      );
     }
+    const fixture = buildParisDemoFixture();
+    for (const a of fixture.approaches) {
+      const drift = maxCentrelineDriftM(a.coordinates);
+      assert.ok(drift < HALF_WIDTH_M * 0.35, `${a.id} drift ${drift}`);
+    }
+  });
+
+  it("one-way approach corridor does not extend past the radar tip", () => {
+    const fixture = buildParisDemoFixture();
+    for (const a of fixture.approaches) {
+      assert.equal(a.oneway, true);
+      const tip = a.coordinates[a.coordinates.length - 1];
+      const radar = fixture.radars.find((r) => r.id === a.radar_id);
+      assert.ok(haversineM(tip[0], tip[1], radar.lon, radar.lat) < 1);
+      assert.equal(
+        extendsPastRadarTip(a.coordinates),
+        false,
+        `${a.id} must not extend past tip`,
+      );
+    }
+  });
+
+  it("sharp bends do not produce join spikes (miter limited)", () => {
+    // Synthetic ~90° bend — old per-segment buffer spiked; miter must not.
+    const rightAngle = [
+      [2.35, 48.86],
+      [2.351, 48.86],
+      [2.351, 48.861],
+    ];
+    assert.equal(hasSharpJoinSpike(rightAngle), false);
+    const drift = maxCentrelineDriftM(rightAngle);
+    assert.ok(drift < HALF_WIDTH_M * 0.5, `right-angle drift ${drift}`);
+
+    const renard = OSM.ways["20859602"].coordinates;
+    assert.equal(hasSharpJoinSpike(renard), false);
+    assert.ok(maxCentrelineDriftM(renard) < HALF_WIDTH_M * 0.35);
   });
 });

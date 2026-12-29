@@ -62,6 +62,12 @@ describe("radar web UI redesign", () => {
     assert.match(detail, /Tracé routier non disponible/);
   });
 
+  it("exposes __gastonRadarMap only under localhost / ?dev=1", () => {
+    const js = read("radar-map.js");
+    assert.match(js, /if \(devOn\) window\.__gastonRadarMap = map/);
+    assert.doesNotMatch(js, /^window\.__gastonRadarMap = map/m);
+  });
+
   it("theme toggle lives in the side nav, not the top trailing slot", () => {
     const nav = read("lib/appNav.js");
     assert.match(nav, /drawerTopHtml/);

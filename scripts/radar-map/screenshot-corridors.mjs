@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 /**
- * Phone screenshots (412×915) of the radar map with curved-road corridor fixtures.
+ * Phone screenshots (412×915) of the radar map with real OSM-way corridor fixtures.
  * Light + dark. Does not call the Access-gated Worker.
  *
  * Usage:
- *   node scripts/radar-map/screenshot-corridors.mjs
  *   OUT_DIR=/opt/cursor/artifacts node scripts/radar-map/screenshot-corridors.mjs
  */
 import http from "node:http";
@@ -24,11 +23,13 @@ const CHROME =
   "/usr/bin/google-chrome-stable";
 
 const FIXTURE = buildParisDemoFixture();
-/** Reproduce the #449 bug: approaches present, corridors omitted from JSON. */
 const FIXTURE_NO_CORRIDORS = {
   ...FIXTURE,
   danger_corridors: [],
 };
+
+// Cluster around Châtelet / Beaubourg so each corridor + street is readable.
+const CENTER = { lat: 48.8588, lon: 2.3505, zoom: 15.6 };
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -117,12 +118,12 @@ async function inspect(page) {
       dangerKinds: danger.map((f) => f.properties?.kind),
       radarIds: radars.map((f) => f.properties?.id),
       approachCount: approaches.length,
+      approachNames: approaches.map((f) => f.properties?.name),
     };
   });
 }
 
 async function capture(page, theme, outName) {
-  // Seed theme on the origin before the map boot script reads localStorage.
   await page.goto(`http://127.0.0.1:${PORT}/about.html`, {
     waitUntil: "domcontentloaded",
     timeout: 30_000,
@@ -130,16 +131,16 @@ async function capture(page, theme, outName) {
   await page.evaluate((t) => {
     localStorage.setItem("gaston-theme", t);
   }, theme);
-  // api=/api forces same-origin fixture proxy (localhost otherwise defaults to :8787).
+  // api=/api → same-origin fixture; dev=1 exposes __gastonRadarMap on localhost.
   await page.goto(
-    `http://127.0.0.1:${PORT}/?lat=48.8625&lon=2.3485&zoom=14&api=/api`,
+    `http://127.0.0.1:${PORT}/?lat=${CENTER.lat}&lon=${CENTER.lon}&zoom=${CENTER.zoom}&api=/api&dev=1`,
     { waitUntil: "networkidle2", timeout: 90_000 },
   );
   await page.waitForFunction(() => window.__gastonRadarMap?.loaded?.() === true, {
     timeout: 60_000,
   });
   await waitForCorridors(page);
-  await sleep(3000);
+  await sleep(3500);
   const kinds = await inspect(page);
   console.log(theme, kinds);
   if (kinds.dangerKinds.some((k) => k === "disc_fallback")) {
@@ -164,6 +165,11 @@ async function capture(page, theme, outName) {
 async function main() {
   await new Promise((resolve) => server.listen(PORT, "127.0.0.1", resolve));
   console.log(`fixture server http://127.0.0.1:${PORT}`);
+  console.log(
+    "OSM ways",
+    FIXTURE.meta.osm_ways,
+    FIXTURE.approaches.map((a) => a.name),
+  );
 
   const require = createRequire(import.meta.url);
   let puppeteer;
@@ -173,7 +179,6 @@ async function main() {
     try {
       puppeteer = require("puppeteer-core");
     } catch {
-      console.error("Installing puppeteer-core into /tmp/node_modules…");
       const { execSync } = await import("node:child_process");
       execSync("npm install --prefix /tmp puppeteer-core@23", {
         stdio: "inherit",
@@ -189,6 +194,7 @@ async function main() {
       "--no-sandbox",
       "--disable-gpu",
       "--disable-dev-shm-usage",
+      "--enable-unsafe-swiftshader",
       "--window-size=412,915",
     ],
     defaultViewport: {
@@ -204,16 +210,12 @@ async function main() {
     if (m.type() === "error") console.log("console.error:", m.text());
   });
   page.on("pageerror", (e) => console.log("pageerror:", e.message));
-  page.on("requestfailed", (r) => {
-    const u = r.url();
-    if (/maplibre|demotiles|tile|openstreetmap|unpkg/i.test(u)) {
-      console.log("requestfailed:", u, r.failure()?.errorText);
-    }
-  });
 
   const files = [];
-  files.push(await capture(page, "light", "gas25-mobile-412x915-light.png"));
-  files.push(await capture(page, "dark", "gas25-mobile-412x915-dark.png"));
+  files.push(
+    await capture(page, "light", "gas25-mobile-412x915-light-osm.png"),
+  );
+  files.push(await capture(page, "dark", "gas25-mobile-412x915-dark-osm.png"));
 
   await browser.close();
   server.close();
