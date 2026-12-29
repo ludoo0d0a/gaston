@@ -60,7 +60,7 @@ A `Surface` accepts one producer (Canvas **or** EGL). `AaSurfaceSession` caches 
 | Surface content | Map tiles, POIs, radar **road corridors** (shared `RadarCorridorStore`), user arrow, OSM/OpenFreeMap attribution. Danger-zone **speed-limit badge** only (driving-relevant annotation). No buttons/lists/debug HUD on the surface |
 | Controls | ActionStrip + mapActionStrip (`MapController`) only; mobile MapLibre UI chrome disabled |
 | Labels | Style patched at load (`MapLibreAaStylePatcher`): place names viewport-aligned; street names map-aligned + `text-keep-upright`; place text-size floor 12 when constant |
-| Camera | One coordinated ease per GPS fix (position+bearing+zoom); duration = measured fix interval (250–1200 ms); shortest-path bearing; standstill holds heading |
+| Camera | One coordinated **linear** ease per GPS fix (`easeCamera(..., false)`); duration = measured fix interval (250–1200 ms); visible-area/orientation must not restart the ease; shortest-path bearing; standstill holds heading |
 | Attach | Reuse / resize same Surface; **rebind** via `VirtualDisplay.setSurface` after surface loss; pause MapView without destroying it; full release on screen/session destroy. If setSurface/resize fails on a host, recreate |
 | Style failure | Keep cached style when already loaded; bounded backoff retry; session-only Custom fallback — never persists Raster |
 | Theme | MR-1: `CarContext.isDarkMode` when `mapThemeMode=System`; user light/dark override otherwise |

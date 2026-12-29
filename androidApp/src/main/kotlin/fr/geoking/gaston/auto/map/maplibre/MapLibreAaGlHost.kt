@@ -8,6 +8,7 @@ import android.hardware.display.VirtualDisplay
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import android.view.Surface
@@ -124,7 +125,13 @@ internal class MapLibreAaGlHost(
     private var styleFailAttempt: Int = 0
     private val styleRetryRunnable = Runnable { retryStyleLoad() }
     private val cameraScheduler = MapLibreAaCameraScheduler()
-    private val cameraFlushRunnable = Runnable { flushVehicleCamera(styleJustLoaded = false) }
+    private var vehicleFlushPosted: Boolean = false
+    private val vehicleCameraFlushRunnable = Runnable {
+        vehicleFlushPosted = false
+        flushVehicleCamera(styleJustLoaded = false)
+    }
+    private var vehicleEaseEndsAtElapsedMs: Long = 0L
+    private var pendingDeferredNonVehicleApply: Boolean = false
     private val resourceGuard = MapLibreAaResourceGuard(
         register = { RadarCorridorStore.addRedrawListener(it) },
         unregister = { RadarCorridorStore.removeRedrawListener(it) },
@@ -158,7 +165,7 @@ internal class MapLibreAaGlHost(
         centerLon = lon
         zoom = coercedZoom
         maybeRequestCorridors()
-        scheduleVehicleCameraFlush()
+        scheduleCameraRequest(MapLibreAaCameraFlushPolicy.Request.VehicleFix)
     }
 
     fun updateUserLocation(lat: Double, lon: Double, bearing: Float, speedMps: Float? = null) {
@@ -168,13 +175,22 @@ internal class MapLibreAaGlHost(
         headingDegrees = bearing
         lastSpeedMps = speedMps
         uiHandler.post { syncUser() }
-        scheduleVehicleCameraFlush()
+        // User-arrow only — must not restart the vehicle ease / GPS interval clock.
+        // Camera pose updates go through [applyVehicleFix] or [updateLocation].
     }
 
     fun setMapOrientation(mode: MapOrientationMode, bearing: Float) {
+        val modeChanged = orientationMode != mode
         orientationMode = mode
         headingDegrees = bearing
-        scheduleVehicleCameraFlush()
+        scheduleCameraRequest(
+            if (modeChanged) {
+                MapLibreAaCameraFlushPolicy.Request.OrientationToggle
+            } else {
+                // Same mode (typical GPS path after applyVehicleFix) — do not touch the ease.
+                MapLibreAaCameraFlushPolicy.Request.OrientationFieldsOnly
+            },
+        )
     }
 
     /**
@@ -199,13 +215,14 @@ internal class MapLibreAaGlHost(
         lastSpeedMps = speedMps
         maybeRequestCorridors()
         uiHandler.post { syncUser() }
-        scheduleVehicleCameraFlush()
+        scheduleCameraRequest(MapLibreAaCameraFlushPolicy.Request.VehicleFix)
     }
 
     fun updateVisibleArea(area: Rect) {
         visibleArea = area
         presenceBadge?.setVisibleArea(area)
-        scheduleVehicleCameraFlush()
+        // Never feed visible-area into the GPS scheduler — that restarts/distorts motion.
+        scheduleCameraRequest(MapLibreAaCameraFlushPolicy.Request.VisibleArea)
     }
 
     fun updatePois(
@@ -279,7 +296,7 @@ internal class MapLibreAaGlHost(
                 when (action) {
                     MapLibreAaAttachPolicy.Action.Reuse -> {
                         Log.i(logTag, "VirtualDisplay reused ${container.width}x${container.height}")
-                        flushVehicleCamera(styleJustLoaded = false)
+                        mapLibreMap?.let { applyNonVehicleCameraNow(it) }
                     }
                     MapLibreAaAttachPolicy.Action.Resize -> {
                         resizeVirtualDisplay(container, surface, surfaceId)
@@ -321,17 +338,35 @@ internal class MapLibreAaGlHost(
     /** Idempotent: corridor listener + surface + scope. Safe across repeated open/close. */
     fun release() {
         uiHandler.removeCallbacks(styleRetryRunnable)
-        uiHandler.removeCallbacks(cameraFlushRunnable)
+        uiHandler.removeCallbacks(vehicleCameraFlushRunnable)
         resourceGuard.release()
         detachSurfaceInternal(keepWarm = false)
         MapLibreAaDebugMetrics.reset()
         cameraScheduler.reset()
         styleFailAttempt = 0
+        vehicleEaseEndsAtElapsedMs = 0L
+        vehicleFlushPosted = false
+        pendingDeferredNonVehicleApply = false
     }
 
-    private fun scheduleVehicleCameraFlush() {
-        uiHandler.removeCallbacks(cameraFlushRunnable)
-        uiHandler.post(cameraFlushRunnable)
+    private fun isVehicleCameraBusy(): Boolean =
+        vehicleFlushPosted || SystemClock.elapsedRealtime() < vehicleEaseEndsAtElapsedMs
+
+    private fun scheduleCameraRequest(request: MapLibreAaCameraFlushPolicy.Request) {
+        when (MapLibreAaCameraFlushPolicy.decide(request, isVehicleCameraBusy())) {
+            MapLibreAaCameraFlushPolicy.Action.RunVehicleCamera -> {
+                uiHandler.removeCallbacks(vehicleCameraFlushRunnable)
+                vehicleFlushPosted = true
+                uiHandler.post(vehicleCameraFlushRunnable)
+            }
+            MapLibreAaCameraFlushPolicy.Action.ApplyNonVehicleNow -> {
+                uiHandler.post { mapLibreMap?.let { applyNonVehicleCameraNow(it) } }
+            }
+            MapLibreAaCameraFlushPolicy.Action.DeferUntilVehicleEaseEnds -> {
+                pendingDeferredNonVehicleApply = true
+            }
+            MapLibreAaCameraFlushPolicy.Action.Noop -> Unit
+        }
     }
 
     private fun flushVehicleCamera(styleJustLoaded: Boolean) {
@@ -352,48 +387,36 @@ internal class MapLibreAaGlHost(
             )
         }
         if (!output.apply && !styleJustLoaded) {
-            // Padding-only refresh when visible area changes without a vehicle move.
-            applyPaddingOnlyIfNeeded(map)
             return
         }
-        applyCameraOutput(map, output)
+        applyVehicleCameraOutput(map, output)
     }
 
-    private fun applyPaddingOnlyIfNeeded(map: MapLibreMap) {
-        val padding = AutoMapFollowFocalPoint.mapLibrePadding(
-            visibleArea = visibleArea,
-            surfaceWidth = surfaceContainer?.width ?: attachedWidth.coerceAtLeast(1),
-            surfaceHeight = surfaceContainer?.height ?: attachedHeight.coerceAtLeast(1),
-            headingUp = orientationMode == MapOrientationMode.HeadingUp,
-        )
-        val padChanged = map.cameraPosition.padding?.let { existing ->
-            existing.size < 4 ||
-                existing[0].toInt() != padding.left ||
-                existing[1].toInt() != padding.top ||
-                existing[2].toInt() != padding.right ||
-                existing[3].toInt() != padding.bottom
-        } ?: true
-        if (!padChanged) return
+    /**
+     * Instant padding / orientation apply that must not go through [MapLibreAaCameraScheduler.onFix]
+     * (that would advance the GPS interval clock and cancel a linear vehicle ease).
+     */
+    private fun applyNonVehicleCameraNow(map: MapLibreMap) {
+        val padding = currentFollowPadding()
+        val bearing = AutoMapHeading.effectiveBearing(orientationMode, headingDegrees)
         val current = map.cameraPosition
         val cameraPosition = CameraPosition.Builder(current)
+            .bearing(bearing.toDouble())
+            .tilt(0.0)
             .padding(
                 padding.left.toDouble(),
                 padding.top.toDouble(),
                 padding.right.toDouble(),
                 padding.bottom.toDouble(),
             )
-            .tilt(0.0)
             .build()
+        // Instant — any easeCamera here would cancel an in-flight vehicle ease.
         map.moveCamera(CameraUpdateFactory.newCameraPosition(cameraPosition))
+        pendingDeferredNonVehicleApply = false
     }
 
-    private fun applyCameraOutput(map: MapLibreMap, output: MapLibreAaCameraScheduler.Output) {
-        val padding = AutoMapFollowFocalPoint.mapLibrePadding(
-            visibleArea = visibleArea,
-            surfaceWidth = surfaceContainer?.width ?: attachedWidth.coerceAtLeast(1),
-            surfaceHeight = surfaceContainer?.height ?: attachedHeight.coerceAtLeast(1),
-            headingUp = orientationMode == MapOrientationMode.HeadingUp,
-        )
+    private fun applyVehicleCameraOutput(map: MapLibreMap, output: MapLibreAaCameraScheduler.Output) {
+        val padding = currentFollowPadding()
         val cameraPosition = CameraPosition.Builder()
             .target(LatLng(output.lat, output.lon))
             .zoom(output.zoom.toDouble())
@@ -408,12 +431,42 @@ internal class MapLibreAaGlHost(
             .build()
         val update = CameraUpdateFactory.newCameraPosition(cameraPosition)
         if (output.animate) {
-            // Linear interpolation: MapLibre easeCamera uses interpolator; duration matched to fix gap.
-            map.easeCamera(update, output.durationMs)
+            val duration = output.durationMs.coerceAtLeast(1)
+            vehicleEaseEndsAtElapsedMs = SystemClock.elapsedRealtime() + duration
+            // false = linear (constant speed). Default easeCamera(update, duration) uses true
+            // (easing interpolator) which speeds up then brakes between GPS points.
+            map.easeCamera(
+                update,
+                duration,
+                MapLibreAaCameraFlushPolicy.LINEAR_EASING_INTERPOLATOR,
+                object : MapLibreMap.CancelableCallback {
+                    override fun onFinish() {
+                        vehicleEaseEndsAtElapsedMs = 0L
+                        if (pendingDeferredNonVehicleApply) {
+                            pendingDeferredNonVehicleApply = false
+                            mapLibreMap?.let { applyNonVehicleCameraNow(it) }
+                        }
+                    }
+
+                    override fun onCancel() {
+                        vehicleEaseEndsAtElapsedMs = 0L
+                        // Next vehicle fix already includes current padding; drop deferred apply.
+                        pendingDeferredNonVehicleApply = false
+                    }
+                },
+            )
         } else {
+            vehicleEaseEndsAtElapsedMs = 0L
             map.moveCamera(update)
         }
     }
+
+    private fun currentFollowPadding() = AutoMapFollowFocalPoint.mapLibrePadding(
+        visibleArea = visibleArea,
+        surfaceWidth = surfaceContainer?.width ?: attachedWidth.coerceAtLeast(1),
+        surfaceHeight = surfaceContainer?.height ?: attachedHeight.coerceAtLeast(1),
+        headingUp = orientationMode == MapOrientationMode.HeadingUp,
+    )
 
     private fun resizeVirtualDisplay(
         container: SurfaceContainer,
@@ -435,7 +488,7 @@ internal class MapLibreAaGlHost(
             attachedSurfaceIdentity = surfaceId
             surfacePaused = false
             Log.i(logTag, "VirtualDisplay resized ${w}x${h} dpi=$dpi")
-            flushVehicleCamera(styleJustLoaded = false)
+            mapLibreMap?.let { applyNonVehicleCameraNow(it) }
         } catch (e: Exception) {
             Log.w(logTag, "resize failed; recreating", e)
             detachSurfaceInternal(keepWarm = false)
@@ -465,7 +518,7 @@ internal class MapLibreAaGlHost(
             mapView?.onStart()
             mapView?.onResume()
             Log.i(logTag, "VirtualDisplay rebound ${w}x${h} dpi=$dpi")
-            flushVehicleCamera(styleJustLoaded = false)
+            mapLibreMap?.let { applyNonVehicleCameraNow(it) }
             true
         } catch (e: Exception) {
             Log.w(logTag, "setSurface/resize rebind failed; will recreate", e)

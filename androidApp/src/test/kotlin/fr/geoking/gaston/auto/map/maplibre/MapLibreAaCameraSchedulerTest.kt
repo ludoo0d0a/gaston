@@ -121,6 +121,24 @@ class MapLibreAaCameraSchedulerTest {
         assertEquals(MapLibreAaCameraPolicy.DEFAULT_FIX_INTERVAL_MS.toInt(), next.durationMs)
     }
 
+    @Test
+    fun steadyOneHertzFixes_keepConstantDuration_forLinearMotion() {
+        var now = 0L
+        val scheduler = MapLibreAaCameraScheduler { now }
+        scheduler.onFix(fix(48.8500, 2.3500, 0f, speed = 12f))
+        val durations = mutableListOf<Int>()
+        repeat(5) { i ->
+            now = (i + 1) * 1_000L
+            val lat = 48.8500 + (i + 1) * 0.0003
+            val lon = 2.3500 + (i + 1) * 0.0003
+            val out = scheduler.onFix(fix(lat, lon, 5f * (i + 1), speed = 12f))
+            assertTrue(out.animate)
+            durations.add(out.durationMs)
+        }
+        // Constant-speed linear ease between evenly spaced fixes → identical durations.
+        assertTrue(durations.all { it == 1_000 })
+    }
+
     private fun fix(
         lat: Double,
         lon: Double,
