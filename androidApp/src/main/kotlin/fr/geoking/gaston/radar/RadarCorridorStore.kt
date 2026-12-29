@@ -6,10 +6,12 @@ import android.util.Log
 import fr.geoking.gaston.aac.DangerZoneRepository
 import fr.geoking.gaston.aac.RadarCorridorOverlay
 import fr.geoking.gaston.di.MapModuleLoader
+import fr.geoking.gaston.road.RoadGeometryUnavailableException
 import fr.geoking.gaston.shared.location.haversineKm
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +37,22 @@ object RadarCorridorStyle {
         if (synthetic) SYNTHETIC_STROKE_ARGB else STROKE_ARGB
 }
 
+/** Why corridor rings are missing — machine-readable for debug; UI maps to a short FR string. */
+enum class CorridorUnavailableReason {
+    None,
+    Unconfigured,
+    Unauthorized,
+    Network,
+    Unknown,
+}
+
+data class RadarCorridorAvailability(
+    val unavailable: Boolean = false,
+    val reason: CorridorUnavailableReason = CorridorUnavailableReason.None,
+    /** Debug detail (status / exception message) — not shown on the map. */
+    val detail: String? = null,
+)
+
 /**
  * Process-wide source of backend approach corridor polygons for map overlays
  * (phone MapLibre / Google Maps / Android Auto) when Zone de danger is shown.
@@ -48,6 +66,7 @@ object RadarCorridorStore {
     private const val MIN_MOVE_KM = 0.5
     private const val MIN_INTERVAL_MS = 20_000L
     private const val RADIUS_KM = 8.0
+    private const val RETRY_AFTER_FAILURE_MS = 8_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -55,10 +74,16 @@ object RadarCorridorStore {
     private val _rings = MutableStateFlow<List<RadarCorridorOverlay>>(emptyList())
     val rings: StateFlow<List<RadarCorridorOverlay>> = _rings.asStateFlow()
 
+    private val _availability = MutableStateFlow(RadarCorridorAvailability())
+    val availability: StateFlow<RadarCorridorAvailability> = _availability.asStateFlow()
+
     private var lastLat = Double.NaN
     private var lastLon = Double.NaN
     private var lastAtMs = 0L
     private var inFlight = false
+    private var pendingLat = Double.NaN
+    private var pendingLon = Double.NaN
+    private var retryGeneration = 0
 
     /** AA canvas renderers: register so a completed fetch triggers a redraw. */
     fun addRedrawListener(listener: () -> Unit) {
@@ -78,6 +103,10 @@ object RadarCorridorStore {
         lastLat = Double.NaN
         lastLon = Double.NaN
         lastAtMs = 0L
+        pendingLat = Double.NaN
+        pendingLon = Double.NaN
+        retryGeneration++
+        _availability.value = RadarCorridorAvailability()
         if (_rings.value.isNotEmpty()) {
             Log.i(TAG, "clear rings=${_rings.value.size} reason=$reason")
             publishRings(emptyList())
@@ -93,7 +122,10 @@ object RadarCorridorStore {
             return
         }
         if (inFlight) {
-            Log.d(TAG, "skip request inFlight at ($lat,$lon)")
+            // Keep the latest camera center — a skipped idle request used to never retry.
+            pendingLat = lat
+            pendingLon = lon
+            Log.d(TAG, "defer request inFlight at ($lat,$lon)")
             return
         }
         val now = System.currentTimeMillis()
@@ -113,13 +145,51 @@ object RadarCorridorStore {
                 MapModuleLoader.ensureLoaded()
                 val repo = GlobalContext.get().get<DangerZoneRepository>()
                 val rings = repo.roadCorridorRingsNear(lat, lon, RADIUS_KM)
-                Log.i(TAG, "published ${rings.size} corridor rings at ($lat,$lon)")
+                val fetchError = repo.lastCorridorFetchError
+                Log.i(
+                    TAG,
+                    "published ${rings.size} corridor rings at ($lat,$lon)" +
+                        (fetchError?.let { " error=$it" } ?: ""),
+                )
                 publishRings(rings)
+                if (rings.isEmpty() && !fetchError.isNullOrBlank()) {
+                    _availability.value = RadarCorridorAvailability(
+                        unavailable = true,
+                        reason = classifyFailure(null, fetchError),
+                        detail = fetchError,
+                    )
+                    scheduleIdleRetry()
+                } else {
+                    _availability.value = RadarCorridorAvailability()
+                }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "Corridor refresh failed", e)
+                val detail = e.message ?: e.javaClass.simpleName
+                _availability.value = RadarCorridorAvailability(
+                    unavailable = true,
+                    reason = classifyFailure(e, detail),
+                    detail = detail,
+                )
+                // Allow a follow-up while the camera stays idle (no gesture).
+                scheduleIdleRetry()
             } finally {
-                synchronized(this@RadarCorridorStore) { inFlight = false }
+                val replay: Pair<Double, Double>?
+                synchronized(this@RadarCorridorStore) {
+                    inFlight = false
+                    if (!pendingLat.isNaN() && !pendingLon.isNaN()) {
+                        val pLat = pendingLat
+                        val pLon = pendingLon
+                        pendingLat = Double.NaN
+                        pendingLon = Double.NaN
+                        // Bypass throttle for the deferred camera center.
+                        lastAtMs = 0L
+                        replay = pLat to pLon
+                    } else {
+                        replay = null
+                    }
+                }
+                replay?.let { (rLat, rLon) -> request(rLat, rLon) }
             }
         }
     }
@@ -146,6 +216,7 @@ object RadarCorridorStore {
                         "synthetic=${result.synthetic}; published ${rings.size}",
                 )
                 publishRings(rings)
+                _availability.value = RadarCorridorAvailability()
                 lastLat = lat
                 lastLon = lon
                 lastAtMs = System.currentTimeMillis()
@@ -155,10 +226,49 @@ object RadarCorridorStore {
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "Corridor recalculate failed", e)
+                val detail = e.message ?: e.javaClass.simpleName
+                _availability.value = RadarCorridorAvailability(
+                    unavailable = true,
+                    reason = classifyFailure(e, detail),
+                    detail = detail,
+                )
                 mainHandler.post { onDone?.invoke(false, 0, false, true) }
             } finally {
                 synchronized(this@RadarCorridorStore) { inFlight = false }
             }
+        }
+    }
+
+    private fun scheduleIdleRetry() {
+        val gen = synchronized(this) { ++retryGeneration }
+        scope.launch {
+            delay(RETRY_AFTER_FAILURE_MS)
+            val coords = synchronized(this@RadarCorridorStore) {
+                if (gen != retryGeneration) return@synchronized null
+                if (inFlight || _rings.value.isNotEmpty()) return@synchronized null
+                if (!_availability.value.unavailable) return@synchronized null
+                if (lastLat.isNaN() || lastLon.isNaN()) return@synchronized null
+                lastAtMs = 0L
+                lastLat to lastLon
+            } ?: return@launch
+            val (lat, lon) = coords
+            Log.i(TAG, "idle retry after failure at ($lat,$lon)")
+            request(lat, lon)
+        }
+    }
+
+    private fun classifyFailure(e: Exception?, detail: String): CorridorUnavailableReason {
+        val d = detail.lowercase()
+        return when {
+            d.contains("unconfigured") || d.contains("tiles_api_unconfigured") ||
+                d.contains("road_geometry_source_missing") ->
+                CorridorUnavailableReason.Unconfigured
+            d.contains("http 401") || d.contains("unauthorized") || d.contains("http 403") ->
+                CorridorUnavailableReason.Unauthorized
+            d.contains("network") || d.contains("unable to resolve") || d.contains("timeout") ->
+                CorridorUnavailableReason.Network
+            e is RoadGeometryUnavailableException -> CorridorUnavailableReason.Unauthorized
+            else -> CorridorUnavailableReason.Unknown
         }
     }
 

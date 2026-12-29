@@ -262,6 +262,12 @@ fun MapScreen(
         }
     }
     val corridorRings by fr.geoking.gaston.radar.RadarCorridorStore.rings.collectAsState()
+    val corridorAvailability by fr.geoking.gaston.radar.RadarCorridorStore.availability.collectAsState()
+    val showCorridorsUnavailable = fr.geoking.gaston.radar.RadarCorridorUnavailableUi.shouldShowHint(
+        drawCorridors = drawCorridors,
+        availability = corridorAvailability,
+        ringCount = corridorRings.size,
+    )
     val effectiveProviders = remember(settings, cameraTarget.latitude, cameraTarget.longitude) {
         settings.effectiveProvidersAt(cameraTarget.latitude, cameraTarget.longitude)
     }
@@ -900,6 +906,15 @@ fun MapScreen(
                             .padding(top = 16.dp, end = 16.dp)
                             .zIndex(1f)
                     )
+
+                    if (showCorridorsUnavailable) {
+                        fr.geoking.gaston.ui.map.RadarCorridorsUnavailableHint(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = mapPaddingBottom + 56.dp)
+                                .zIndex(2f),
+                        )
+                    }
 
                     // Map overlay scale widget (placed at the bottom-left, shifts up if bottom sheet is shown)
                     MapOverlayWidgets(

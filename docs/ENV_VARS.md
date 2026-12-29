@@ -28,7 +28,7 @@ Use these names in `local.properties` or set the same name as an env var (e.g. f
 | `NOBIL_API_KEY` | NOBIL datadump (Norway/Sweden EV availability). Free CC-BY key from nobil.no. |
 | `NREL_AFDC_KEY` | NREL/AFDC Alternative Fuel Stations (US + Canada EV inventory/status). Free key from developer.nrel.gov. |
 | `GASTON_API_KEY` | Bearer token for Gaston Cloudflare Worker (`APP_API_KEY`). Required for Zone de danger road corridors (R2 tiles + `/v1/radar-roads`), French fuel R2 tiles (`/v1/stations/fuel-fr/*` when Feature Flag `CLOUDFLARE_FUEL_FR_API` is on), and backend toll estimate. Blank → tiles API reports unconfigured and corridors stay empty. Wired in `release-play.yml` / `android-ci.yml` from the same GitHub secret. See [`radar-approaches.md`](radar-approaches.md). |
-| `GASTON_API_BASE_URL` | Worker base URL (default `https://gaston-api.ludovic-valente.workers.dev`). |
+| `GASTON_API_BASE_URL` | Worker base URL (default `https://gaston-api.ludovic-valente.workers.dev`). Blank / unset GitHub secret falls through to that default (`prop()` ignores empty strings). |
 | `ECONTROL_EV_API_KEY` | Austria E-Control Ladestellenverzeichnis (charge) API key. |
 | `ECONTROL_EV_REFERER_DOMAIN` | Registered hostname for E-Control EV API `Referer` (e.g. `geoking.fr`). |
 | `EIPA_EXPORT_KEY` | Optional Poland EIPA export key (defaults to public map-reader key). |

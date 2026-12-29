@@ -64,6 +64,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Fail before signing / upload when Worker key is missing. PR CI must still build without it.
+      - name: Require GASTON_API_KEY for Play release
+        run: bash scripts/require-gaston-api-key.sh
+
       - name: Release to Play
         uses: ludoo0d0a/geoking-ci/actions/gk-release-play@main
         with:

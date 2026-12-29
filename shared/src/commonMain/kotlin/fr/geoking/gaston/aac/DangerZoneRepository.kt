@@ -35,6 +35,13 @@ class DangerZoneRepository(
     private val corridorAttemptedIds = mutableSetOf<String>()
     /** Guards [cachedZones] / [corridorAttemptedIds] updates (alert loop + map UIs share this repo). */
     private val stateLock = Mutex()
+    /**
+     * Last hard failure from approach enrichment (unconfigured / 401 / network).
+     * Cleared on the next enrich attempt. Map UI uses this when rings stay empty.
+     */
+    @Volatile
+    var lastCorridorFetchError: String? = null
+        private set
 
     /**
      * Returns danger zones near the vehicle, refreshing when the vehicle leaves the cached area.
@@ -152,6 +159,7 @@ class DangerZoneRepository(
      * if the API has no approach for a radar, that zone stays without a corridor.
      */
     private suspend fun enrichNearbyWithRoadGeometry(latitude: Double, longitude: Double, limit: Int) {
+        lastCorridorFetchError = null
         val pending = stateLock.withLock {
             cachedZones
                 .filter {
@@ -175,6 +183,8 @@ class DangerZoneRepository(
             zone.distanceMetersFrom(latitude, longitude) + zone.radiusMeters
         }
         val polylines = if (roads == null) {
+            lastCorridorFetchError = "road_geometry_source_missing"
+            fetchFailed = true
             emptyList()
         } else {
             try {
@@ -188,6 +198,7 @@ class DangerZoneRepository(
                 throw e
             } catch (e: Exception) {
                 corridorLog.w(e) { "Approach fetch skipped: ${e.message}" }
+                lastCorridorFetchError = e.message ?: e::class.simpleName ?: "approach_fetch_failed"
                 fetchFailed = true
                 emptyList()
             }
