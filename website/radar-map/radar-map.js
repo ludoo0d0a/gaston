@@ -4,7 +4,7 @@
  * Selecting a radar isolates its corridor; Esc / map click / popup close restores.
  * Dev controls (API / clé / Charger) only on localhost or ?dev=1.
  */
-import { mountAppNav } from "./lib/appNav.js";
+import { closeAppNav, mountAppNav } from "./lib/appNav.js";
 import { classifyLoadError, fetchJson } from "./lib/fetchJson.js";
 import { readResponseJson } from "./lib/httpJson.js";
 import {
@@ -19,13 +19,6 @@ import {
 } from "./lib/theme.js";
 
 registerAppServiceWorker();
-
-const LIST = document.getElementById("radarList");
-const LIST_PANEL = document.getElementById("listPanel");
-const ATTR = document.getElementById("attribution");
-const LIMITED = document.getElementById("limitedNotice");
-const SHEET = document.getElementById("radarSheet");
-const SHEET_HANDLE = document.getElementById("sheetHandle");
 
 const params = new URLSearchParams(location.search);
 const hasDeepLink = params.has("lat") || params.has("lon");
@@ -47,15 +40,36 @@ mountAppNav({
   active: "map",
   title: "Carte",
   trailingHtml: trailingWrap.outerHTML,
+  // Mobile: full Radars panel at top of ☰ menu (desktop keeps the side sheet).
   drawerTopHtml: `
-    <div class="nav-map-summary" aria-live="polite">
-      <p class="nav-map-summary-title">Cadre carte</p>
+    <div class="nav-map-panel" aria-label="Liste des radars du cadre">
+      <p class="nav-map-summary-title">Radars</p>
       <p class="sheet-status" id="status">Prêt — déplacez la carte.</p>
+      <p class="limited" id="limitedNotice" hidden></p>
       <div class="sheet-legend" id="categoryLegend" hidden></div>
+      <ul class="radar-list" id="radarList"></ul>
+      <div class="radar-list-panel" id="listPanel"></div>
+      <p class="sheet-attr" id="attribution"></p>
     </div>
   `,
 });
 
+const LIST_NODES = [
+  document.getElementById("radarList"),
+  document.getElementById("radarListDesktop"),
+].filter(Boolean);
+const LIST_PANEL_NODES = [
+  document.getElementById("listPanel"),
+  document.getElementById("listPanelDesktop"),
+].filter(Boolean);
+const ATTR_NODES = [
+  document.getElementById("attribution"),
+  document.getElementById("attributionDesktop"),
+].filter(Boolean);
+const LIMITED_NODES = [
+  document.getElementById("limitedNotice"),
+  document.getElementById("limitedNoticeDesktop"),
+].filter(Boolean);
 const STATUS_NODES = [
   document.getElementById("status"),
   document.getElementById("statusDesktop"),
@@ -64,6 +78,29 @@ const LEGEND_NODES = [
   document.getElementById("categoryLegend"),
   document.getElementById("categoryLegendDesktop"),
 ].filter(Boolean);
+
+function clearRadarLists() {
+  for (const list of LIST_NODES) list.innerHTML = "";
+}
+
+function clearListPanels() {
+  for (const panel of LIST_PANEL_NODES) clearPanel(panel);
+}
+
+function setListPanelMessage(opts) {
+  for (const panel of LIST_PANEL_NODES) renderPanelMessage(panel, opts);
+}
+
+function setAttribution(text) {
+  for (const el of ATTR_NODES) el.textContent = text;
+}
+
+function setLimitedNotice(limited, text) {
+  for (const el of LIMITED_NODES) {
+    el.hidden = !limited;
+    el.textContent = limited ? text : "";
+  }
+}
 
 const FORM = document.getElementById("controls");
 const DEV_BOX = document.getElementById("devSettings");
@@ -347,7 +384,7 @@ async function fetchRadars(query, { fly = false } = {}) {
   abortCtrl = new AbortController();
   const timeout = setTimeout(() => abortCtrl.abort(), 12_000);
   setStatus("Chargement…");
-  clearPanel(LIST_PANEL);
+  clearListPanels();
   const url = radarMapUrl(query.apiBase, query);
   const headers = { Accept: "application/json" };
   if (query.webKey) headers.Authorization = `Bearer ${query.webKey}`;
@@ -398,9 +435,9 @@ async function fetchRadars(query, { fly = false } = {}) {
         setStatus(`données en cache — ${info.message}`, true);
         return;
       }
-      LIST.innerHTML = "";
+      clearRadarLists();
       setStatus(info.title, true);
-      renderPanelMessage(LIST_PANEL, {
+      setListPanelMessage({
         ...info,
         retryId: "map",
       });
@@ -418,10 +455,10 @@ async function fetchRadars(query, { fly = false } = {}) {
         setStatus("données en cache — délai dépassé", true);
         return;
       }
-      LIST.innerHTML = "";
+      clearRadarLists();
       const info = classifyLoadError({ code: "AbortError" }, 0);
       setStatus(info.title, true);
-      renderPanelMessage(LIST_PANEL, { ...info, retryId: "map" });
+      setListPanelMessage({ ...info, retryId: "map" });
       return;
     }
     const stale =
@@ -433,16 +470,16 @@ async function fetchRadars(query, { fly = false } = {}) {
       setStatus(`données en cache — ${e.message}`, true);
       return;
     }
-    LIST.innerHTML = "";
+    clearRadarLists();
     const info = classifyLoadError({ message: e.message }, 0);
     setStatus(info.title, true);
-    renderPanelMessage(LIST_PANEL, { ...info, retryId: "map" });
+    setListPanelMessage({ ...info, retryId: "map" });
     return;
   } finally {
     clearTimeout(timeout);
   }
 
-  clearPanel(LIST_PANEL);
+  clearListPanels();
   lastData = data;
   const version = data.meta?.dataset_version || versionHint || "1";
   if (data.meta?.dataset_version) {
@@ -484,14 +521,14 @@ async function fetchRadars(query, { fly = false } = {}) {
       : " — base vide (Radars seed France / Luxembourg + radar-approaches-*)";
   }
   setStatus(msg);
-  if (LIMITED) {
-    LIMITED.hidden = !data.meta?.limited;
-    LIMITED.textContent = data.meta?.limited
+  setLimitedNotice(
+    !!data.meta?.limited,
+    data.meta?.limited
       ? data.meta.note ||
         "Résultats limités à 200 radars — zoomez pour tout voir."
-      : "";
-  }
-  ATTR.textContent = (data.meta?.attribution || []).join(" · ");
+      : "",
+  );
+  setAttribution((data.meta?.attribution || []).join(" · "));
 }
 
 /** Dev « Charger » : centre sur lat/lon du formulaire puis recharge le cadre. */
@@ -617,14 +654,9 @@ function renderData(data) {
       haversineKm(center.lat, center.lng, b.lat, b.lon),
   );
   renderLegend(data.meta?.category_legend, sorted);
-  LIST.innerHTML = "";
+  clearRadarLists();
   for (const r of sorted) {
     const approaches = byRadar.get(r.id) || [];
-    const li = document.createElement("li");
-    li.dataset.id = r.id;
-    li.dataset.lat = String(r.lat);
-    li.dataset.lon = String(r.lon);
-    if (selectedId === r.id) li.classList.add("active");
     const props = r.props || {};
     const cat = r.category || {};
     const road =
@@ -651,7 +683,7 @@ function renderData(data) {
     const editLink = window.__gastonIsAdmin
       ? `<a class="row-edit" href="${escapeHtml(editHref)}" title="modifier">✎</a>`
       : "";
-    li.innerHTML = `
+    const html = `
       <span class="vma-badge" title="VMA" style="--cat-color:${escapeHtml(color)}">${escapeHtml(String(vma))}</span>
       <div class="row-main">
         <div class="row-title"><i class="cat-dot" style="background:${escapeHtml(color)}"></i>${escapeHtml(typeLabel)}${road ? ` · ${escapeHtml(String(road))}` : ""}</div>
@@ -661,14 +693,21 @@ function renderData(data) {
       ${editLink}
       <span class="row-dist">${escapeHtml(distLabel)}</span>
     `;
-    li.addEventListener("click", (ev) => {
-      if (ev.target.closest("a.row-edit, a.row-detail")) return;
-      if (SHEET && window.matchMedia("(max-width: 899px)").matches) {
-        setSheetState("half");
-      }
-      focusRadar(r.id);
-    });
-    LIST.appendChild(li);
+    for (const list of LIST_NODES) {
+      const li = document.createElement("li");
+      li.dataset.id = r.id;
+      li.dataset.lat = String(r.lat);
+      li.dataset.lon = String(r.lon);
+      if (selectedId === r.id) li.classList.add("active");
+      li.innerHTML = html;
+      li.addEventListener("click", (ev) => {
+        if (ev.target.closest("a.row-edit, a.row-detail")) return;
+        // Map popup shows details; close the mobile menu so the map is visible.
+        closeAppNav();
+        focusRadar(r.id);
+      });
+      list.appendChild(li);
+    }
   }
 }
 
@@ -755,46 +794,6 @@ function haversineKm(lat1, lon1, lat2, lon2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-const SHEET_STATES = ["peek", "half", "expanded"];
-function setSheetState(state) {
-  if (!SHEET || !SHEET_STATES.includes(state)) return;
-  SHEET.dataset.state = state;
-}
-
-function initSheetDrag() {
-  if (!SHEET || !SHEET_HANDLE) return;
-  let startY = 0;
-  let startState = "peek";
-  const onDown = (ev) => {
-    if (window.matchMedia("(min-width: 900px)").matches) return;
-    startY = ev.clientY ?? ev.touches?.[0]?.clientY ?? 0;
-    startState = SHEET.dataset.state || "peek";
-    SHEET_HANDLE.setPointerCapture?.(ev.pointerId);
-  };
-  const onUp = (ev) => {
-    if (window.matchMedia("(min-width: 900px)").matches) return;
-    const y = ev.clientY ?? ev.changedTouches?.[0]?.clientY ?? startY;
-    const dy = y - startY;
-    const idx = SHEET_STATES.indexOf(startState);
-    if (dy < -40) setSheetState(SHEET_STATES[Math.min(idx + 1, 2)]);
-    else if (dy > 40) setSheetState(SHEET_STATES[Math.max(idx - 1, 0)]);
-  };
-  SHEET_HANDLE.addEventListener("pointerdown", onDown);
-  SHEET_HANDLE.addEventListener("pointerup", onUp);
-  SHEET_HANDLE.addEventListener("keydown", (ev) => {
-    if (ev.key === "ArrowUp") {
-      ev.preventDefault();
-      const i = SHEET_STATES.indexOf(SHEET.dataset.state || "peek");
-      setSheetState(SHEET_STATES[Math.min(i + 1, 2)]);
-    } else if (ev.key === "ArrowDown") {
-      ev.preventDefault();
-      const i = SHEET_STATES.indexOf(SHEET.dataset.state || "peek");
-      setSheetState(SHEET_STATES[Math.max(i - 1, 0)]);
-    }
-  });
-}
-initSheetDrag();
-
 /** Isolate selected radar via layer filters (reliable on all MapLibre builds). */
 function applySelectionState() {
   if (!map.getLayer("radar-circle")) return;
@@ -832,9 +831,11 @@ function applySelectionState() {
       "#c62828",
     ]);
   }
-  [...LIST.children].forEach((li) => {
-    li.classList.toggle("active", li.dataset.id === selectedId);
-  });
+  for (const list of LIST_NODES) {
+    [...list.children].forEach((li) => {
+      li.classList.toggle("active", li.dataset.id === selectedId);
+    });
+  }
 }
 
 function clearSelection({ keepPopup = false } = {}) {
@@ -925,24 +926,26 @@ document.body.addEventListener("click", (ev) => {
 
 window.__gastonIsAdmin = false;
 function injectAdminEditLinks() {
-  if (!window.__gastonIsAdmin || !LIST) return;
-  for (const li of LIST.querySelectorAll("li[data-id]")) {
-    if (li.querySelector("a.row-edit")) continue;
-    const id = li.dataset.id;
-    const lat = li.dataset.lat;
-    const lon = li.dataset.lon;
-    if (!id || lat == null || lon == null) continue;
-    const a = document.createElement("a");
-    a.className = "row-edit";
-    a.title = "Modifier";
-    a.textContent = "✎";
-    a.href =
-      `/radar-edit.html?id=${encodeURIComponent(id)}` +
-      `&lat=${encodeURIComponent(lat)}` +
-      `&lon=${encodeURIComponent(lon)}`;
-    const dist = li.querySelector(".row-dist");
-    if (dist) li.insertBefore(a, dist);
-    else li.appendChild(a);
+  if (!window.__gastonIsAdmin || !LIST_NODES.length) return;
+  for (const list of LIST_NODES) {
+    for (const li of list.querySelectorAll("li[data-id]")) {
+      if (li.querySelector("a.row-edit")) continue;
+      const id = li.dataset.id;
+      const lat = li.dataset.lat;
+      const lon = li.dataset.lon;
+      if (!id || lat == null || lon == null) continue;
+      const a = document.createElement("a");
+      a.className = "row-edit";
+      a.title = "modifier";
+      a.textContent = "✎";
+      a.href =
+        `/radar-edit.html?id=${encodeURIComponent(id)}` +
+        `&lat=${encodeURIComponent(lat)}` +
+        `&lon=${encodeURIComponent(lon)}`;
+      const dist = li.querySelector(".row-dist");
+      if (dist) li.insertBefore(a, dist);
+      else li.appendChild(a);
+    }
   }
 }
 void fetchJson("/api/admin", { credentials: "same-origin", timeoutMs: 8_000 })

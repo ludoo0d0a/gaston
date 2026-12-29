@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
-  <link rel="stylesheet" href="/radar-map.css?v=20251228-m3-tooltip">
+  <link rel="stylesheet" href="/radar-map.css?v=20260329-gas22-menu">
 </head>
 <body class="map-page" data-nav-active="map">
   <!-- Static shell so the bar paints before JS; mountAppNav replaces contents. -->
@@ -31,26 +31,24 @@
 
   <main class="layout app-main">
     <div id="map" role="application" aria-label="Carte des radars"></div>
+    <!-- Desktop side panel only; on mobile the same content lives in the ☰ drawer. -->
     <aside
       class="radar-sheet"
       id="radarSheet"
-      data-state="peek"
       aria-label="Liste des radars du cadre"
     >
-      <div class="sheet-handle" id="sheetHandle" role="separator" aria-orientation="horizontal" tabindex="0" title="Glisser"></div>
       <div class="sheet-head">
         <h1>Radars</h1>
-        <!-- Desktop fallback: counters/legend also live in the side nav drawer on mobile. -->
         <div class="sheet-summary desktop-map-summary" aria-hidden="false">
           <p class="sheet-status" id="statusDesktop">Prêt — déplacez la carte.</p>
-          <p class="limited" id="limitedNotice" hidden></p>
+          <p class="limited" id="limitedNoticeDesktop" hidden></p>
           <div class="sheet-legend" id="categoryLegendDesktop" hidden></div>
         </div>
       </div>
       <div class="sheet-body">
-        <ul id="radarList"></ul>
-        <div id="listPanel"></div>
-        <p class="sheet-attr" id="attribution"></p>
+        <ul class="radar-list" id="radarListDesktop"></ul>
+        <div class="radar-list-panel" id="listPanelDesktop"></div>
+        <p class="sheet-attr" id="attributionDesktop"></p>
       </div>
     </aside>
   </main>
@@ -87,6 +85,6 @@
   </template>
 
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-  <script src="/radar-map.js?v=20251228-m3-tooltip" type="module"></script>
+  <script src="/radar-map.js?v=20260329-gas22-menu" type="module"></script>
 </body>
 </html>

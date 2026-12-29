@@ -20,6 +20,16 @@ const ICONS = {
   close: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41z"/></svg>`,
 };
 
+/** @type {((open: boolean) => void) | null} */
+let setDrawerOpen = null;
+/** @type {HTMLElement | null} */
+let lastFocusBeforeOpen = null;
+
+/** Close the mobile nav drawer (no-op on desktop / before mount). */
+export function closeAppNav() {
+  setDrawerOpen?.(false);
+}
+
 /**
  * @param {{
  *   active: string,
@@ -89,11 +99,28 @@ export function mountAppNav(opts) {
   const scrim = root.querySelector(".app-nav-scrim");
 
   function setOpen(open) {
+    const wasOpen = document.body.classList.contains("app-nav-open");
     drawer.hidden = !open;
     scrim.hidden = !open;
     openBtn.setAttribute("aria-expanded", open ? "true" : "false");
     document.body.classList.toggle("app-nav-open", open);
+    if (open && !wasOpen) {
+      lastFocusBeforeOpen =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : openBtn;
+      queueMicrotask(() => closeBtn?.focus());
+    } else if (!open && wasOpen) {
+      const restore =
+        lastFocusBeforeOpen && document.contains(lastFocusBeforeOpen)
+          ? lastFocusBeforeOpen
+          : openBtn;
+      queueMicrotask(() => restore?.focus());
+      lastFocusBeforeOpen = null;
+    }
   }
+
+  setDrawerOpen = setOpen;
 
   openBtn?.addEventListener("click", () => setOpen(true));
   closeBtn?.addEventListener("click", () => setOpen(false));
