@@ -2,18 +2,19 @@
 
 Ce document analyse la situation de **MapLibre sur Android Auto** dans Gaston et la roadmap vers un rendu vectoriel fluide (OpenFreeMap PBF).
 
-**Mise à jour (état code actuel)** — l’Option 1 (`WindowManager` + `TextureView.bitmap`) a été **retirée**. En production AA aujourd’hui :
+**Mise à jour GAS-28 (état code actuel)** — l’Option 1 (`WindowManager` + `TextureView.bitmap`) a été **retirée**. En production AA aujourd’hui :
 
 | Chemin | Mode(s) | Implémentation |
 |--------|---------|----------------|
 | **Option 3** (snapshot) | `MapLibreMapSnapshotter` | `CarMapLibreRenderer` + `MapSnapshotter` → Canvas |
-| **GL via VirtualDisplay** (proche Option 2) | `MapLibreVirtualDisplay` | `MapLibreAaGlHost` : `MapView` sur `SurfaceContainer.surface` + couches GeoJSON (`MapLibreSharedHelper`) |
-| **EGL helper** | utilisé par `CarMapLibreEglRenderer` (fallback / futur NativeMap) | `CarEglSurfaceRenderer` |
+| **GL via VirtualDisplay** (proche Option 2 / draw-maps officiel) | `MapLibreVirtualDisplay` | `MapLibreAaGlHost` : `VirtualDisplay` + `Presentation` + `MapView` + couches GeoJSON (`MapLibreSharedHelper`), corridors `RadarCorridorStore`, padding focal, labels patchés |
+| **EGL helper** | Utilisé par `CarMapLibreEglRenderer` (fallback / futur NativeMap) | `CarEglSurfaceRenderer` |
 | **Custom** | `Custom` | Raster Canvas — **ne pas modifier** |
 
-La suite Option 2 « NativeMapView + `eglSwapBuffers` pur » reste un objectif ; le mode `MapLibreEgl` est le véhicule d’expérimentation fluide OpenFreeMap en attendant.
-
+Référence officielle VirtualDisplay + MapView : [Draw maps](https://developer.android.com/training/cars/apps/library/draw-maps).  
 Voir aussi [`aa-map-modes-summary.md`](aa-map-modes-summary.md).
+
+**Défaut produit inchangé** : Mapsforge + `AA_MAP_MAPLIBRE_VIRTUAL_DISPLAY=false` jusqu’à validation voiture.
 
 ---
 
@@ -26,22 +27,45 @@ L’Option 1 (**Vue Hors-Écran via `WindowManager`**) n’est plus dans le code
 
 ---
 
-## 2. Comparatif des 3 Implémentations MapLibre
+## 2. Comparatif des chemins MapLibre AA (actuel)
 
-| Critère / Fonctionnalité | **Option 1 : Vue Hors-Écran (`MapView` + `WindowManager`)** *(Actuel)* | **Option 2 : Rendu Natif EGL Direct (`EGLContext` + C++ `NativeMapView`)** *(Recommandé)* | **Option 3 : Pipeline Vectoriel-vers-Raster (`MapSnapshotter`)** |
+| Critère | **VirtualDisplay + MapView** (GAS-28) | **MapSnapshotter → Canvas** | **EGL NativeMap pur** (futur) |
 | :--- | :--- | :--- | :--- |
-| **Principe** | Ajoute un `MapView` hors-écran via `carWindowManager.addView()`, capture `TextureView.bitmap` et copie sur AA | Lie un `EGLContext` / `EGLSurface` directement sur `SurfaceContainer.surface` via le moteur C++ MapLibre | Rend les styles vectoriels MapLibre en tuiles/snapshots d'arrière-plan puis affichage Canvas |
-| **Compatibilité Android Auto** | **Incompatible / Crash (`BadTokenException`)** | **100% Conforme & In-Process (`CarContext`)** | **100% Conforme & Sans crash `WindowManager`** |
-| **Résultat d'Affichage** | Plante au lancement sur Android 10+ (ou écran noir) | **Carte Vectorielle Temps Réel 60 FPS** | Carte basée sur le style vectoriel MapLibre, rafraîchie par tuiles |
-| **Consommation Mémoire** | **Lourde / Catastrophique** (~100–200 Mo/s d'allocations `Bitmap`) | **Optimale / Zero Copy** (Permutation GPU `eglSwapBuffers`) | **Faible / Contrôlée** (Cache `LruCache` des tuiles) |
-| **Fluidité Pan & Zoom** | Saccadée (si non planté) | **Fluide à 60 FPS (Accélération GPU directe)** | Fluide au pan (tuiles en cache), rendu lors de l'arrêt caméra |
-| **Complexité de Code** | Faible (API Android haut niveau MapLibre) | **Élevée** (Nécessite du code JNI / EGL natif bas niveau) | **Moyenne** (Gestion d'un pool `MapSnapshotter`) |
+| **Principe** | `VirtualDisplay` + `Presentation` + `MapView` sur `SurfaceContainer.surface` (pattern officiel draw-maps) | Snapshots vectoriels blités Canvas | `NativeMapView` + `eglSwapBuffers` sans `MapView` |
+| **Compatibilité AA** | Conforme Surface / `ACCESS_SURFACE` ; POI + `MapWithContentTemplate` | Conforme Canvas | Objectif long terme |
+| **Texte en rotation** | Styles patchés (viewport / keep-upright) | Bitmap : texte peut tourner avec le snapshot | À définir |
+| **Corridors radar** | `syncRadarRoadCorridorLayer` + `RadarCorridorStore` | Dessin Canvas corridors | — |
+| **Mémoire** | Pas de copie bitmap/frame | Snapshot bitmap périodique | Zero-copy GPU |
+| **Risque** | Fragilité host / attach-detach | Moins fluide | Complexité JNI |
 
 ---
 
-## 3. Roadmap Technique : Migration vers l'Option 2 (Rendu Natif EGL Direct)
+## 3. Correctifs GAS-28 (VirtualDisplay)
 
-Pour offrir un véritable rendu vectoriel MapLibre fluide et sans crash sur Android Auto, voici la feuille de route de développement :
+Hypothèses vérifiées dans le code avant correctifs :
+
+| Hypothèse | Verdict |
+|-----------|---------|
+| `moveCamera` / easings qui se cancelent | **Confirmé** → un `easeCamera` coordonné position+bearing+zoom, durée = intervalle GPS borné |
+| `attachSurface` détruit VD/Presentation/MapView à chaque fois | **Confirmé** → reuse / resize / **rebind** `setSurface` / pause keep-alive ; recreate si le host refuse |
+| `onDidFailLoadingMap` → persist Raster | **Confirmé** → retry backoff + fallback session only (ne persiste plus) |
+| `release()` sans appelant (leak listener) | **Confirmé** → `release()` sur destroy lifecycle, idempotent |
+| Padding focal non appliqué alors que le hit-test l’assume | **Confirmé** → `CameraPosition.padding` = `AutoMapFollowFocalPoint` |
+| Host ne dessine pas les corridors | **Confirmé** → sync + request store |
+| Zoom entier seulement | **Confirmé** (interface AA Int) — acceptable pour boutons +/- ; MapLibre reçoit `zoom.toDouble()` |
+
+Surface AA (qualité voiture) :
+
+- Contenu surface = carte uniquement (+ badge VMA zone de danger, annotation conduite).
+- Contrôles = ActionStrip / mapActionStrip.
+- Métriques debug = logcat `BuildConfig.DEBUG` uniquement.
+- Thème clair/sombre host = `CarContext.isDarkMode` si `mapThemeMode=System` (MR-1).
+
+---
+
+## 4. Roadmap restante (Option 2 EGL pur)
+
+Pour un rendu sans `Presentation` :
 
 ```
 [ Style JSON OpenFreeMap (PBF) ]
@@ -55,31 +79,15 @@ Pour offrir un véritable rendu vectoriel MapLibre fluide et sans crash sur Andr
     [ EGLDisplay / EGLSurface ]  <-- eglCreateWindowSurface(surface)
                │
                ▼
-   [ SurfaceContainer.surface ]  <-- Surface Distante Android Auto
+   [ SurfaceContainer.surface ]
 ```
 
-### Phase 1 : Gestionnaire de Surface EGL Natif (`CarEglSurfaceRenderer.kt`)
-* Créer un composant `CarEglSurfaceRenderer` gérant le cycle de vie EGL OpenGL ES 2.0/3.0.
-* Lors de `SurfaceCallback.onSurfaceAvailable(surfaceContainer)`, récupérer l'objet `android.view.Surface`.
-* Initialiser `eglGetDisplay()`, `eglCreateContext()` et créer la surface d'affichage avec `eglCreateWindowSurface()`.
-* Gérer le redimensionnement (`onVisibleAreaChanged`) et la libération propre (`eglDestroySurface`, `eglDestroyContext`).
+Phases (inchangées conceptuellement) : `CarEglSurfaceRenderer` → NativeMapView → swap buffers → GeoJSON / hit-test → DHU.
 
-### Phase 2 : Découplage du Moteur C++ MapLibre (`NativeMapView`)
-* Instancier directement le cœur natif C++ de MapLibre (`org.maplibre.android.maps.NativeMapView` ou `MapRenderer`) sans utiliser la vue Android `MapView` / `TextureView`.
-* Associer les handles `EGLContext` et `EGLSurface` directement à la boucle de rendu C++.
-* Charger le style JSON OpenFreeMap directement dans l'engine natif (`nativeMapView.setStyleUrl()`).
+---
 
-### Phase 3 : Boucle de Rendu & Permutation de Buffers GPU (Zero Copy)
-* Associer le rappel de frame C++ de MapLibre (`onFrameRendered` / `requestRender`) à l'appel `eglSwapBuffers(eglDisplay, eglSurface)`.
-* Éliminer toute allocation de `Bitmap` et tout appel `Canvas.drawBitmap()`.
-* Obtenir un rendu vectoriel matériellement accéléré à 60 FPS.
+## 5. Validation
 
-### Phase 4 : Couches GeoJSON, Caméra & Hit-Testing des Marqueurs
-* Adapter `MapLibreSharedHelper.kt` pour piloter `NativeMapView` (sources GeoJSON, couches de marqueurs bornes/carburant, cercles de recherche et couleurs de disponibilité).
-* Synchroniser la position caméra (`centerLat`, `centerLon`, `zoom`, `bearing`, `pitch`).
-* Mapper les coordonnées de clics de `SurfaceCallback.onClick(x, y)` vers `nativeMapView.queryRenderedFeatures()` en tenant compte des marges hôte.
-
-### Phase 5 : Validation & Banc d'Essai Android Auto (DHU)
-* Valider l'absence totale de crash `BadTokenException` sur l'émulateur Android Auto DHU et véhicules physiques.
-* Mesurer la consommation mémoire (vérifier < 30 Mo de RAM et 0 Mo/s d'allocations poubelle).
-* Valider la fluidité du suivi de position et de la rotation Heading-Up.
+- Unit tests : labels, camera short-way, attach policy, focal↔hit-test, style dark mode, AA `MapWithContentTemplate` / ActionStrip.
+- Build debug `:androidApp:assembleFullDebug`.
+- **Rendu on-screen** : à valider sur DHU / voiture (parked) — pas toujours disponible en CI.

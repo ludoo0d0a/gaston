@@ -22,10 +22,35 @@ interface AaMapSurfaceRenderer {
         set(_) {}
 
     fun attachSurface(container: SurfaceContainer)
+    /**
+     * Surface lost temporarily — keep the map warm when the implementation supports it
+     * (MapLibre VirtualDisplay). Default: [detachSurface].
+     */
+    fun onSurfaceDestroyed() {
+        detachSurface()
+    }
     fun detachSurface()
+    /** Full teardown (listeners, scopes). Idempotent. Default: [detachSurface]. */
+    fun release() {
+        detachSurface()
+    }
     fun setStyleUrl(url: String)
     fun updateLocation(lat: Double, lon: Double, zoomLevel: Int)
     fun updateUserLocation(lat: Double, lon: Double, bearing: Float)
+    /**
+     * One coordinated vehicle pose update (position + zoom + bearing). Default fans out to
+     * [updateLocation] + [updateUserLocation] for canvas renderers.
+     */
+    fun applyVehicleFix(
+        lat: Double,
+        lon: Double,
+        zoomLevel: Int,
+        bearing: Float,
+        speedMps: Float? = null,
+    ) {
+        updateLocation(lat, lon, zoomLevel)
+        updateUserLocation(lat, lon, bearing)
+    }
     fun setMapOrientation(mode: MapOrientationMode, bearing: Float = 0f)
     fun updateVisibleArea(area: Rect)
     fun updatePois(

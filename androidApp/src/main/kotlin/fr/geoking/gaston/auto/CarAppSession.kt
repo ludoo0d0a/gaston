@@ -1,8 +1,10 @@
 package fr.geoking.gaston.auto
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.util.Log
 import androidx.car.app.Screen
+import androidx.car.app.ScreenManager
 import androidx.car.app.Session
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -106,6 +108,20 @@ class CarAppSession : Session(), KoinComponent {
             }
         }
         return cachedMapDeps
+    }
+
+    /**
+     * Car app quality MR-1 / draw-maps: when the host toggles light/dark, refresh the top
+     * screen so MapLibre AA re-resolves OpenFreeMap styles via [CarContext.isDarkMode].
+     * Template type stays the same → counted as a refresh, not a new quota step.
+     */
+    override fun onCarConfigurationChanged(newConfiguration: Configuration) {
+        super.onCarConfigurationChanged(newConfiguration)
+        runCatching {
+            carContext.getCarService(ScreenManager::class.java).top.invalidate()
+        }.onFailure { e ->
+            Log.w(TAG, "onCarConfigurationChanged invalidate failed", e)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
