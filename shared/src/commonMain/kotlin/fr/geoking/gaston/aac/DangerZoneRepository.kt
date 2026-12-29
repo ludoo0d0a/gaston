@@ -66,12 +66,25 @@ class DangerZoneRepository(
             val records = collectRecords(latitude, longitude, radiusKm)
             val fromRadars = records.map { it.toDangerZone() }
             val nonRadar = StaticNonRadarDangerZones.near(latitude, longitude, radiusKm)
+            val incoming = fromRadars + nonRadar
             stateLock.withLock {
-                cachedZones = fromRadars + nonRadar
-                cacheCenterLat = latitude
-                cacheCenterLon = longitude
-                cacheRadiusKm = radiusKm
-                corridorAttemptedIds.clear()
+                // GAS-24: merge by id — keep corridors / approaches; empty fetch must not wipe.
+                val previous = cachedZones
+                cachedZones = DangerZoneCacheMerge.merge(
+                    previous = previous,
+                    incoming = incoming,
+                    latitude = latitude,
+                    longitude = longitude,
+                    radiusKm = radiusKm,
+                )
+                if (incoming.isNotEmpty() || previous.isEmpty()) {
+                    cacheCenterLat = latitude
+                    cacheCenterLon = longitude
+                    cacheRadiusKm = radiusKm
+                }
+                // Drop attempt marks only for zones that left the cache — never re-clear
+                // enrichments we just preserved (that caused corridor blink on pan).
+                corridorAttemptedIds.retainAll { id -> cachedZones.any { it.id == id } }
             }
         }
 

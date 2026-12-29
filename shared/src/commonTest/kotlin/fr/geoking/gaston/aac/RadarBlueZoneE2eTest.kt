@@ -212,6 +212,27 @@ class RadarBlueZoneE2eTest {
     }
 
     @Test
+    fun panBeyondCacheHysteresis_keepsExistingCorridorWithoutBlink() = runBlocking {
+        // GAS-24: moving > 0.4 * radiusKm used to replace cachedZones and clear corridorAttemptedIds,
+        // wiping blue corridors until a slow re-enrich. Merge must keep rings for the same radar.
+        val net = FakeNetwork()
+        val first = net.repository.roadCorridorRingsNear(48.8500, 2.3500, radiusKm = 8.0)
+        assertTrue(first.isNotEmpty())
+        assertEquals(1, net.roadSource.fetchCalls)
+
+        // ~4 km north → exceeds 8km * 0.4 = 3.2 km hysteresis → needRefresh.
+        val afterPan = net.repository.roadCorridorRingsNear(48.8860, 2.3500, radiusKm = 8.0)
+        assertTrue(afterPan.isNotEmpty(), "corridor must survive pan refresh for in-range radar")
+        assertTrue(blue(afterPan, 48.8473, 2.3500), "preserved corridor geometry must still cover the road")
+        assertEquals(
+            1,
+            net.roadSource.fetchCalls,
+            "preserved enrichment must not re-fetch approaches on pan refresh",
+        )
+    }
+
+
+    @Test
     fun recalculateCorridorNear_clearsAndRebuildsBlueZone() = runBlocking {
         val net = FakeNetwork()
         val first = net.repository.roadCorridorRingsNear(48.8500, 2.3500)
