@@ -294,51 +294,20 @@ body {
   z-index: 1;
 }
 
+/* Desktop side panel (hidden on mobile — list lives in the ☰ drawer). */
 .radar-sheet {
-  --sheet-peek: 3.6rem;
-  --sheet-half: min(48vh, 22rem);
-  --sheet-full: min(88vh, 40rem);
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 3;
-  display: flex;
+  display: none;
   flex-direction: column;
-  max-height: var(--sheet-full);
-  height: var(--sheet-peek);
   background: var(--md-sys-color-surface-container-lowest);
-  border-radius: var(--md-sys-shape-xl) var(--md-sys-shape-xl) 0 0;
-  box-shadow: var(--md-sys-elev-2);
-  transition: height 0.22s ease;
   overflow: hidden;
-}
-.radar-sheet[data-state="half"] { height: var(--sheet-half); }
-.radar-sheet[data-state="expanded"] { height: var(--sheet-full); }
-
-.sheet-handle {
-  flex: 0 0 auto;
-  display: flex;
-  justify-content: center;
-  padding: 0.45rem 0 0.2rem;
-  cursor: grab;
-  touch-action: none;
-}
-.sheet-handle::before {
-  content: "";
-  width: 2.25rem;
-  height: 0.25rem;
-  border-radius: 999px;
-  background: var(--md-sys-color-outline);
-  opacity: 0.55;
 }
 .sheet-head {
   flex: 0 0 auto;
-  padding: 0 1rem 0.45rem;
+  padding: 1rem 1rem 0.45rem;
 }
 .sheet-head h1 {
   margin: 0;
-  font-size: 1.1rem;
+  font-size: 1.25rem;
   font-weight: 600;
 }
 .sheet-status {
@@ -360,15 +329,21 @@ body {
   color: var(--muted);
 }
 
-#radarList {
+.radar-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
+  /* Cap height so a long list scrolls inside and nav items stay reachable. */
+  max-height: min(42vh, 18rem);
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
-#radarList li {
+.radar-list li {
   display: grid;
   grid-template-columns: auto 1fr auto auto auto;
   gap: 0.35rem 0.5rem;
@@ -379,8 +354,8 @@ body {
   cursor: pointer;
   border: 1px solid transparent;
 }
-#radarList li:hover,
-#radarList li.active {
+.radar-list li:hover,
+.radar-list li.active {
   border-color: var(--md-sys-color-primary);
   background: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-primary-container);
@@ -413,7 +388,7 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#radarList li.active .row-meta {
+.radar-list li.active .row-meta {
   color: var(--md-sys-color-on-primary-container);
   opacity: 0.85;
 }
@@ -460,28 +435,27 @@ body {
   color: var(--ink);
 }
 .maplibregl-popup-content strong { display: block; margin-bottom: 0.2rem; }
-/* Desktop: side sheet */
+/* Desktop: side sheet (mobile uses ☰ drawer instead). */
 @media (min-width: 900px) {
   .layout {
     grid-template-columns: 1fr min(360px, 34vw);
   }
   #map { grid-area: 1 / 1; }
   .radar-sheet {
+    display: flex;
     position: relative;
     grid-area: 1 / 2;
-    left: auto;
-    right: auto;
-    bottom: auto;
-    height: 100% !important;
+    height: 100%;
     max-height: none;
-    border-radius: 0;
-    box-shadow: none;
     border-left: 1px solid var(--md-sys-color-outline-variant);
-    transition: none;
   }
-  .sheet-handle { display: none; }
-  .sheet-head { padding-top: 1rem; }
-  .sheet-head h1 { font-size: 1.25rem; }
+  /* Avoid duplicating the list if the hamburger is still visible (900–959px). */
+  .nav-map-panel { display: none; }
+  /* Desktop panel body already scrolls; list can grow with the panel. */
+  .radar-sheet .radar-list {
+    max-height: none;
+    overflow: visible;
+  }
 }
 
 @media (max-width: 840px) {
@@ -883,9 +857,28 @@ body {
 }
 .app-nav-rail-spacer { flex: 1 1 auto; min-height: 0.5rem; }
 .app-nav-drawer-top {
+  flex: 0 1 auto;
   padding: 0 0.35rem 0.65rem;
   margin-bottom: 0.35rem;
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  min-width: 0;
+}
+.nav-map-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.nav-map-panel .radar-list {
+  margin-top: 0.25rem;
+}
+.nav-map-panel .sheet-attr {
+  margin-top: 0.35rem;
+}
+.nav-map-panel .limited:not([hidden]) {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--md-sys-color-error);
 }
 .nav-map-summary-title {
   margin: 0 0 0.2rem;
@@ -895,18 +888,20 @@ body {
   letter-spacing: 0.04em;
   color: var(--muted);
 }
-.nav-map-summary .sheet-status {
-  margin: 0 0 0.4rem;
+.nav-map-panel .sheet-status {
+  margin: 0 0 0.15rem;
   font-size: 0.84rem;
   color: var(--md-sys-color-on-surface);
   font-weight: 500;
 }
-.nav-map-summary .sheet-legend {
-  margin-top: 0.15rem;
+.nav-map-panel .sheet-legend {
+  margin-top: 0.05rem;
 }
 .app-nav-drawer-footer {
+  flex: 0 0 auto;
   margin-top: auto;
   padding-top: 0.5rem;
+  padding-bottom: max(0.35rem, env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--md-sys-color-outline-variant);
 }
 .desktop-map-summary { display: none; }
@@ -1272,23 +1267,31 @@ body {
   left: 0;
   bottom: 0;
   width: min(20rem, 86vw);
+  max-width: 100%;
   background: var(--md-sys-color-surface-container-lowest);
   box-shadow: var(--md-sys-elev-2);
   display: flex;
   flex-direction: column;
   padding: 0.5rem;
   padding-top: max(0.5rem, env(safe-area-inset-top, 0px));
+  padding-left: max(0.5rem, env(safe-area-inset-left, 0px));
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   transform: translateX(0);
 }
 .app-nav-drawer[hidden],
 .app-nav-scrim[hidden] { display: none !important; }
 .app-nav-drawer-head {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0.5rem 0.35rem 0.75rem;
 }
 .app-nav-drawer-list {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
@@ -1422,6 +1425,14 @@ body.has-app-nav.map-page .layout {
 
 @media (max-width: 959px) {
   .desktop-map-summary { display: none; }
+}
+
+/* Full-height map on mobile — no bottom sheet overlay. */
+@media (max-width: 899px) {
+  .map-page .maplibregl-ctrl-bottom-left,
+  .map-page .maplibregl-ctrl-bottom-right {
+    bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+  }
 }
 
 /* —— Async panel empty / error —— */
