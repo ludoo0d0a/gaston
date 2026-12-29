@@ -225,18 +225,24 @@ object RadarCorridorStore {
                     "corridor fetch rings=${rings.size} at ($lat,$lon)" +
                         (fetchError?.let { " error=$it kind=$fetchKind" } ?: ""),
                 )
-                if (rings.isNotEmpty()) {
-                    // Fresh or still-cached corridors from DangerZoneRepository / Room.
-                    publishRings(rings)
-                    retryPolicy.onSuccess()
-                    _availability.value = RadarCorridorAvailability()
-                } else if (!fetchError.isNullOrBlank()) {
-                    // Keep previously published rings usable; hint only shows when ringCount==0.
-                    handleFailure(detail = fetchError, kind = fetchKind, lat = lat, lon = lon)
-                } else {
-                    publishRings(emptyList())
-                    retryPolicy.onSuccess()
-                    _availability.value = RadarCorridorAvailability()
+                when (RadarCorridorLoadDecision.decide(rings.size, fetchError)) {
+                    RadarCorridorLoadDecision.Action.SuccessWithRings -> {
+                        publishRings(rings)
+                        retryPolicy.onSuccess()
+                        _availability.value = RadarCorridorAvailability()
+                    }
+                    RadarCorridorLoadDecision.Action.SuccessEmpty -> {
+                        publishRings(emptyList())
+                        retryPolicy.onSuccess()
+                        _availability.value = RadarCorridorAvailability()
+                    }
+                    RadarCorridorLoadDecision.Action.FailureKeepRingsAndRetry -> {
+                        publishRings(rings)
+                        handleFailure(detail = fetchError!!, kind = fetchKind, lat = lat, lon = lon)
+                    }
+                    RadarCorridorLoadDecision.Action.FailureEmptyAndRetry -> {
+                        handleFailure(detail = fetchError!!, kind = fetchKind, lat = lat, lon = lon)
+                    }
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -345,7 +351,8 @@ object RadarCorridorStore {
                 if (retryPolicy.isPermanentStop()) return@synchronized null
                 if (!retryPolicy.isAppInForeground()) return@synchronized null
                 if (!RadarMapOverlayPolicy.shouldDrawCorridorsOnMap()) return@synchronized null
-                if (_rings.value.isNotEmpty()) return@synchronized null
+                // Allow retry even when some rings are already on screen (cached corridors for
+                // other radars). Skipping here left failed nearby loads stuck until the user moved.
                 if (!_availability.value.unavailable) return@synchronized null
                 val lat = if (!pendingLat.isNaN()) pendingLat else lastLat
                 val lon = if (!pendingLon.isNaN()) pendingLon else lastLon
