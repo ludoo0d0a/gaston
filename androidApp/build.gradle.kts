@@ -35,9 +35,14 @@ configure<ApplicationExtension> {
         val localProps = rootProject.file("local.properties").takeIf { it.exists() }?.let { file ->
             Properties().apply { file.inputStream().use { load(it) } }
         } ?: Properties()
-        // Keys: local.properties first, then env (CI must set env on the step that runs Gradle, e.g. GOOGLE_MAPS_KEY)
-        fun prop(key: String, default: String = "") =
-            localProps.getProperty(key) ?: System.getenv(key) ?: default
+        // Keys: local.properties first, then env (CI must set env on the step that runs Gradle, e.g. GOOGLE_MAPS_KEY).
+        // Blank env (unset GitHub secret → "") must not bypass [default] — keep in sync with
+        // [fr.geoking.gaston.config.BuildConfigPropResolver].
+        fun prop(key: String, default: String = ""): String {
+            val fromLocal = localProps.getProperty(key)?.takeIf { it.isNotBlank() }
+            val fromEnv = System.getenv(key)?.takeIf { it.isNotBlank() }
+            return fromLocal ?: fromEnv ?: default
+        }
 
         // Sanitize for Java string literal: trim, strip newlines, escape backslash and double-quote
         fun sanitizeBuildConfigString(s: String): String =

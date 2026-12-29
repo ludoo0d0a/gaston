@@ -15,6 +15,7 @@ import android.util.Log
 import com.google.android.gms.location.Priority
 import fr.geoking.gaston.SettingsManager
 import fr.geoking.gaston.feature.location.LocationHelper
+import fr.geoking.gaston.radar.RadarCorridorStore
 import fr.geoking.gaston.shared.network.CountrySource
 import fr.geoking.gaston.shared.network.NetworkService
 import fr.geoking.gaston.shared.network.NetworkStatus
@@ -44,6 +45,8 @@ class AndroidNetworkService(
     private var lastLocationCountryUpdateMs = 0L
     private var cachedLocationCountryCode: String? = null
     private var cachedLocationCountryName: String? = null
+    /** null until first status sample; used to detect reconnect for corridor retry reset. */
+    private var lastKnownConnected: Boolean? = null
 
     private val _status = MutableStateFlow(NetworkStatus())
     override val status: StateFlow<NetworkStatus> = _status.asStateFlow()
@@ -86,7 +89,12 @@ class AndroidNetworkService(
                 delay(5000) // Debounce network state changes
             }
             val newStatus = fetchCurrentStatus()
+            val previouslyConnected = lastKnownConnected
+            lastKnownConnected = newStatus.isConnected
             _status.value = newStatus
+            if (previouslyConnected == false && newStatus.isConnected) {
+                RadarCorridorStore.onNetworkAvailable()
+            }
         }
     }
 

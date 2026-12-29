@@ -1,10 +1,13 @@
 /**
  * Buffer an approach LineString into a closed corridor polygon (lon/lat rings).
- * Mirrors shared RadarRoadCorridorCalculator.bufferPath (± halfWidth meters).
+ * Mirrors website/radar-map/lib/dangerCorridor.js and shared
+ * RadarRoadCorridorCalculator (± halfWidth meters) with mitered joins.
  */
 
 const EARTH_M = 6_371_000;
 const HALF_WIDTH_M = 35;
+/** Cap miter length as a multiple of half-width (bevel beyond this). */
+const MITER_LIMIT = 2.5;
 
 function toRad(d: number): number {
   return (d * Math.PI) / 180;
@@ -51,27 +54,96 @@ function offsetMeters(
   return [toDeg(λ2), toDeg(φ2)]; // lon, lat
 }
 
+function leftBearing(segBearing: number): number {
+  return (segBearing - 90 + 360) % 360;
+}
+
+function rightBearing(segBearing: number): number {
+  return (segBearing + 90) % 360;
+}
+
+function bearingToEn(bearing: number): [number, number] {
+  const θ = toRad(bearing);
+  return [Math.sin(θ), Math.cos(θ)];
+}
+
+function cleanPath(pathLonLat: number[][]): number[][] {
+  const out: number[][] = [];
+  for (const p of pathLonLat) {
+    if (!Array.isArray(p) || p.length < 2) continue;
+    const [lon, lat] = p;
+    if (![lon, lat].every((n) => Number.isFinite(n))) continue;
+    const prev = out[out.length - 1];
+    if (prev && prev[0] === lon && prev[1] === lat) continue;
+    out.push([lon, lat]);
+  }
+  return out;
+}
+
+function offsetVertex(
+  lon: number,
+  lat: number,
+  inBearing: number,
+  outBearing: number,
+  side: "left" | "right",
+  halfWidthM: number,
+): [number, number] {
+  const inN = side === "left" ? leftBearing(inBearing) : rightBearing(inBearing);
+  const outN =
+    side === "left" ? leftBearing(outBearing) : rightBearing(outBearing);
+  const [ex1, ny1] = bearingToEn(inN);
+  const [ex2, ny2] = bearingToEn(outN);
+  let sx = ex1 + ex2;
+  let sy = ny1 + ny2;
+  const len = Math.hypot(sx, sy);
+  if (len < 1e-9) {
+    return offsetMeters(lat, lon, outN, halfWidthM);
+  }
+  sx /= len;
+  sy /= len;
+  const cosHalf = Math.max(1e-6, Math.min(1, sx * ex1 + sy * ny1));
+  const miterLen = halfWidthM / cosHalf;
+  if (miterLen > halfWidthM * MITER_LIMIT) {
+    return offsetMeters(lat, lon, outN, halfWidthM);
+  }
+  const miterBearing = (toDeg(Math.atan2(sx, sy)) + 360) % 360;
+  return offsetMeters(lat, lon, miterBearing, miterLen);
+}
+
 /** Path as [lon, lat][] ordered toward the radar → closed ring [lon, lat][]. */
 export function bufferApproachPath(
   pathLonLat: number[][],
   halfWidthM: number = HALF_WIDTH_M,
 ): number[][] {
-  if (pathLonLat.length < 2) return [];
+  const path = cleanPath(pathLonLat);
+  if (path.length < 2) return [];
+
+  const segs: number[] = [];
+  for (let i = 0; i < path.length - 1; i++) {
+    const [lon1, lat1] = path[i];
+    const [lon2, lat2] = path[i + 1];
+    segs.push(bearingDeg(lat1, lon1, lat2, lon2));
+  }
+
   const left: number[][] = [];
   const right: number[][] = [];
-  for (let i = 0; i < pathLonLat.length - 1; i++) {
-    const [lon1, lat1] = pathLonLat[i];
-    const [lon2, lat2] = pathLonLat[i + 1];
-    const seg = bearingDeg(lat1, lon1, lat2, lon2);
-    const lb = (seg - 90 + 360) % 360;
-    const rb = (seg + 90) % 360;
-    if (left.length === 0) {
-      left.push(offsetMeters(lat1, lon1, lb, halfWidthM));
-      right.push(offsetMeters(lat1, lon1, rb, halfWidthM));
+  for (let i = 0; i < path.length; i++) {
+    const [lon, lat] = path[i];
+    const inB = i === 0 ? null : segs[i - 1];
+    const outB = i === path.length - 1 ? null : segs[i];
+    if (inB == null) {
+      left.push(offsetMeters(lat, lon, leftBearing(outB!), halfWidthM));
+      right.push(offsetMeters(lat, lon, rightBearing(outB!), halfWidthM));
+    } else if (outB == null) {
+      left.push(offsetMeters(lat, lon, leftBearing(inB), halfWidthM));
+      right.push(offsetMeters(lat, lon, rightBearing(inB), halfWidthM));
+    } else {
+      left.push(offsetVertex(lon, lat, inB, outB, "left", halfWidthM));
+      right.push(offsetVertex(lon, lat, inB, outB, "right", halfWidthM));
     }
-    left.push(offsetMeters(lat2, lon2, lb, halfWidthM));
-    right.push(offsetMeters(lat2, lon2, rb, halfWidthM));
   }
+
+  if (left.length < 2) return [];
   const ring = [...left, ...right.reverse()];
   const first = ring[0];
   const last = ring[ring.length - 1];

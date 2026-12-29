@@ -127,6 +127,7 @@ fun RadarDebugScreen(
     val context = LocalContext.current
     val settings by settingsManager.settings.collectAsState()
     val tileStatus by tileRepository.status.collectAsState()
+    val corridorAvailability by fr.geoking.gaston.radar.RadarCorridorStore.availability.collectAsState()
     var snapshot by remember { mutableStateOf<RadarDebugSnapshot?>(null) }
     var queryLabel by remember { mutableStateOf("—") }
     var gpsLabel by remember { mutableStateOf<String?>(null) }
@@ -259,6 +260,16 @@ fun RadarDebugScreen(
             item {
                 SectionTitle(stringResource(R.string.dev_radar_debug_data_status))
                 DataStatusBlock(snap?.dataStatus ?: tileStatus)
+                val corridorUnavailable =
+                    fr.geoking.gaston.radar.RadarCorridorUnavailableUi.debugReasonFr(corridorAvailability)
+                if (corridorUnavailable.isNotBlank()) {
+                    Text(
+                        corridorUnavailable,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
                 val corridorNote = snap?.corridorNote
                 if (!corridorNote.isNullOrBlank()) {
                     Text(

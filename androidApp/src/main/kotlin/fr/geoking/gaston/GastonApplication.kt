@@ -1,11 +1,14 @@
 package fr.geoking.gaston
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import com.google.android.gms.ads.MobileAds
 import fr.geoking.gaston.diagnostics.DiagnosticsPersistence
 import fr.geoking.gaston.di.appModule
 import fr.geoking.gaston.feature.location.LocationHelper
 import fr.geoking.gaston.premium.RevenueCatInitializer
+import fr.geoking.gaston.radar.RadarCorridorProcessForeground
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
 
@@ -14,6 +17,7 @@ class GastonApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         setupUncaughtExceptionHandler()
+        setupCorridorForegroundTracking()
         android.util.Log.d("GastonApplication", "onCreate start")
         try {
             // Dev overrides must load before any FeatureFlag reads (settings, map backends).
@@ -48,6 +52,29 @@ class GastonApplication : Application() {
                 android.util.Log.e("GastonApplication", "AdMob init failed", e)
             }
         }
+    }
+
+    /**
+     * Feeds the phone source of [RadarCorridorProcessForeground] so corridor loads stay
+     * allowed while a phone Activity **or** the Android Auto session is started.
+     * Blocked only when both are background (car session is wired in [fr.geoking.gaston.auto.CarAppSession]).
+     */
+    private fun setupCorridorForegroundTracking() {
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) {
+                RadarCorridorProcessForeground.onPhoneStarted()
+            }
+
+            override fun onActivityStopped(activity: Activity) {
+                RadarCorridorProcessForeground.onPhoneStopped()
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
     }
 
     private fun setupUncaughtExceptionHandler() {

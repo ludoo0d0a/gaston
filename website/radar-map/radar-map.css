@@ -219,15 +219,14 @@ body {
 }
 .pop-actions {
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 0.4rem;
-  align-items: center;
+  grid-template-columns: 1fr;
   margin-top: 0.15rem;
 }
 .pop-cta {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 100%;
   min-height: 2.35rem;
   padding: 0.4rem 0.85rem;
   border-radius: 999px;
@@ -337,6 +336,12 @@ body {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
+  /* Cap height so a long list scrolls inside and nav items stay reachable. */
+  max-height: min(42vh, 18rem);
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 .radar-list li {
   display: grid;
@@ -430,19 +435,6 @@ body {
   color: var(--ink);
 }
 .maplibregl-popup-content strong { display: block; margin-bottom: 0.2rem; }
-.maplibregl-popup-content .pop-clear {
-  margin: 0;
-  font: 600 0.78rem var(--font);
-  padding: 0.4rem 0.65rem;
-  border: 0;
-  border-radius: 999px;
-  background: var(--md-sys-color-secondary-container);
-  color: var(--md-sys-color-on-secondary-container);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.maplibregl-popup-content .pop-m3 .pop-clear { width: auto; }
-
 /* Desktop: side sheet (mobile uses ☰ drawer instead). */
 @media (min-width: 900px) {
   .layout {
@@ -459,6 +451,11 @@ body {
   }
   /* Avoid duplicating the list if the hamburger is still visible (900–959px). */
   .nav-map-panel { display: none; }
+  /* Desktop panel body already scrolls; list can grow with the panel. */
+  .radar-sheet .radar-list {
+    max-height: none;
+    overflow: visible;
+  }
 }
 
 @media (max-width: 840px) {
@@ -1426,16 +1423,16 @@ body.has-app-nav.map-page .layout {
   }
 }
 
+@media (max-width: 959px) {
+  .desktop-map-summary { display: none; }
+}
+
 /* Full-height map on mobile — no bottom sheet overlay. */
 @media (max-width: 899px) {
   .map-page .maplibregl-ctrl-bottom-left,
   .map-page .maplibregl-ctrl-bottom-right {
     bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
   }
-}
-
-@media (max-width: 959px) {
-  .desktop-map-summary { display: none; }
 }
 
 /* —— Async panel empty / error —— */

@@ -34,4 +34,6 @@ data class RadarTileDataStatus(
     val approachCount: Int = 0,
     val offline: Boolean = false,
     val lastError: String? = null,
+    /** Typed cause when [lastError] is set — preserved for corridor unavailable UX. */
+    val lastFailureKind: RoadGeometryFailureKind? = null,
 )
