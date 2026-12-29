@@ -127,6 +127,21 @@ class RequireGastonApiKeyScriptTest {
         assertTrue(!out.contains(secret))
     }
 
+    @Test
+    fun syncScriptRefusesBlankWithoutEchoing() {
+        val sync = File("scripts/sync-gaston-api-key-to-worker.sh").takeIf { it.isFile }
+            ?: File("../scripts/sync-gaston-api-key-to-worker.sh")
+        assertTrue(sync.isFile)
+        val builder = ProcessBuilder("bash", sync.absolutePath)
+        builder.environment()["GASTON_API_KEY"] = ""
+        builder.redirectErrorStream(true)
+        val p = builder.start()
+        val out = p.inputStream.bufferedReader().readText()
+        assertEquals(1, p.waitFor())
+        assertTrue(out.contains("GASTON_API_KEY missing"))
+        assertFalseContainsSecretLikeValue(out)
+    }
+
     private fun assertFalseContainsSecretLikeValue(out: String) {
         // Script must never print a plausible key value; only the variable name.
         assertTrue(!out.contains("APP_API_KEY="))

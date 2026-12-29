@@ -66,11 +66,19 @@ while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
   code="$(probe_manifest)"
   case "$code" in
     401|403)
+      echo "Worker rejected GASTON_API_KEY (HTTP ${code}) on /v1/tiles/manifest."
+      if [ "${GASTON_SYNC_WORKER_APP_API_KEY:-}" = "1" ]; then
+        echo "GASTON_SYNC_WORKER_APP_API_KEY=1 — syncing GitHub secret → Worker APP_API_KEY, then rechecking."
+        SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+        # shellcheck disable=SC1091
+        bash "$SCRIPT_DIR/sync-gaston-api-key-to-worker.sh"
+        exit $?
+      fi
       echo "::error::Worker rejected GASTON_API_KEY (HTTP ${code}) on /v1/tiles/manifest."
       echo "The GitHub secret is non-empty but does not match the Worker secret APP_API_KEY"
       echo "(or the Worker is misconfigured). Fix the key before releasing — corridors would stay empty."
-      echo "Do not paste the key into logs. Sync options: wrangler secret put APP_API_KEY, or the"
-      echo "release workflow step that copies GASTON_API_KEY → Worker APP_API_KEY when enabled."
+      echo "Do not paste the key into logs. Enable sync via GASTON_SYNC_WORKER_APP_API_KEY=1"
+      echo "(release-play.yml) to copy GASTON_API_KEY → Worker APP_API_KEY with existing CF secrets."
       exit 1
       ;;
     200|204|304)
