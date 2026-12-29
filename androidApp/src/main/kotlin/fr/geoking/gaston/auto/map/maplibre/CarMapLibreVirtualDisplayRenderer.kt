@@ -3,7 +3,9 @@ package fr.geoking.gaston.auto.map.maplibre
 import android.graphics.Rect
 import androidx.car.app.CarContext
 import androidx.car.app.SurfaceContainer
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import fr.geoking.gaston.SettingsManager
 import fr.geoking.gaston.api.belib.StationAvailabilitySummary
 import fr.geoking.gaston.api.traffic.TrafficEvent
@@ -15,10 +17,12 @@ import org.koin.core.context.GlobalContext
 /**
  * High-performance MapLibre renderer for Android Auto using VirtualDisplay + Presentation.
  * Shares [MapLibreAaGlHost] with the other GL wrappers (OpenFreeMap + GeoJSON POIs / bearing).
+ *
+ * [Lifecycle] destroy calls [release] so corridor listeners / host scope do not leak.
  */
 class CarMapLibreVirtualDisplayRenderer(
     private val carContext: CarContext,
-    @Suppress("UNUSED_PARAMETER") lifecycle: Lifecycle,
+    lifecycle: Lifecycle,
 ) : AaMapSurfaceRenderer {
     override var hudModeLabel: String = "MapLibre (VirtualDisplay)"
     override var offlineUnavailable: Boolean = false
@@ -32,6 +36,11 @@ class CarMapLibreVirtualDisplayRenderer(
 
     init {
         host.setStyleUrl(resolveAutoMapStyleUrl(settingsManager.settings.value, carContext))
+        lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                host.release()
+            }
+        })
     }
 
     override fun currentZoom(): Int = host.zoom
@@ -49,7 +58,17 @@ class CarMapLibreVirtualDisplayRenderer(
     }
 
     override fun updateUserLocation(lat: Double, lon: Double, bearing: Float) {
-        host.updateUserLocation(lat, lon, bearing)
+        host.updateUserLocation(lat, lon, bearing, speedMps = null)
+    }
+
+    override fun applyVehicleFix(
+        lat: Double,
+        lon: Double,
+        zoomLevel: Int,
+        bearing: Float,
+        speedMps: Float?,
+    ) {
+        host.applyVehicleFix(lat, lon, zoomLevel, bearing, speedMps)
     }
 
     override fun setMapOrientation(mode: MapOrientationMode, bearing: Float) {
@@ -95,8 +114,16 @@ class CarMapLibreVirtualDisplayRenderer(
         host.attachSurface(container)
     }
 
+    override fun onSurfaceDestroyed() {
+        host.onSurfaceDestroyed()
+    }
+
     override fun detachSurface() {
         host.detachSurface()
+    }
+
+    override fun release() {
+        host.release()
     }
 
     companion object {

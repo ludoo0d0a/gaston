@@ -84,8 +84,18 @@ object MapLibreLabelReadability {
         return b > 90f && b < 270f
     }
 
-    /** Viewport-aligned place names stay upright at every bearing. */
-    fun placeNameStaysUprightAtBearing(@Suppress("UNUSED_PARAMETER") bearingDegrees: Float): Boolean = true
+    /**
+     * Minimum place-name text size (style units) for car displays. Applied only when the
+     * layer's text-size is a constant below this floor — expressions are left alone.
+     */
+    const val MIN_PLACE_TEXT_SIZE = 12.0f
+
+    fun shouldBoostPlaceTextSize(layerId: String, currentSize: Float?): Boolean {
+        if (currentSize == null || currentSize >= MIN_PLACE_TEXT_SIZE) return false
+        val id = layerId.lowercase()
+        return id.contains("place") || id.contains("label_city") || id.contains("label_town") ||
+            id.contains("label_village") || id.contains("settlement")
+    }
 
     private fun normalizePlacement(symbolPlacement: String?): String? =
         when (val p = symbolPlacement?.lowercase()) {

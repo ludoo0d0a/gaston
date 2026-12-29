@@ -27,10 +27,9 @@ class MapLibreLabelReadabilityTest {
                 layerId = "label_city",
                 symbolPlacement = MapLibreLabelReadability.PLACEMENT_POINT,
             )
-            assertEquals(MapLibreLabelReadability.ALIGN_VIEWPORT, patch.textRotationAlignment)
-            assertEquals(MapLibreLabelReadability.ALIGN_VIEWPORT, patch.textPitchAlignment)
-            assertEquals(true, patch.textKeepUpright)
-            assertTrue(MapLibreLabelReadability.placeNameStaysUprightAtBearing(bearing))
+            assertEquals("bearing=$bearing", MapLibreLabelReadability.ALIGN_VIEWPORT, patch.textRotationAlignment)
+            assertEquals("bearing=$bearing", MapLibreLabelReadability.ALIGN_VIEWPORT, patch.textPitchAlignment)
+            assertEquals("bearing=$bearing", true, patch.textKeepUpright)
         }
     }
 
@@ -43,7 +42,6 @@ class MapLibreLabelReadabilityTest {
             )
             assertEquals("bearing=$bearing", MapLibreLabelReadability.ALIGN_MAP, patch.textRotationAlignment)
             assertEquals("bearing=$bearing", true, patch.textKeepUpright)
-            // keep-upright is what prevents upside-down street names at south-facing bearings.
             if (MapLibreLabelReadability.mapAlignedLabelWouldBeUpsideDown(bearing)) {
                 assertEquals(true, patch.textKeepUpright)
             }
@@ -93,5 +91,27 @@ class MapLibreLabelReadabilityTest {
         assertFalse(MapLibreLabelReadability.mapAlignedLabelWouldBeUpsideDown(45f))
         assertTrue(MapLibreLabelReadability.mapAlignedLabelWouldBeUpsideDown(180f))
         assertTrue(MapLibreLabelReadability.mapAlignedLabelWouldBeUpsideDown(200f))
+    }
+
+    @Test
+    fun placeTextSizeFloor_onlyBoostsSmallPlaceLayers() {
+        assertTrue(MapLibreLabelReadability.shouldBoostPlaceTextSize("place_city", 10f))
+        assertFalse(MapLibreLabelReadability.shouldBoostPlaceTextSize("place_city", 14f))
+        assertFalse(MapLibreLabelReadability.shouldBoostPlaceTextSize("highway-name-major", 10f))
+        assertFalse(MapLibreLabelReadability.shouldBoostPlaceTextSize("place_city", null))
+    }
+
+    /**
+     * Real upright-label evidence requires rendering MapLibre at bearings 0/90/180/270
+     * (light + dark) on an emulator or Desktop Head Unit and saving captures as artifacts.
+     * This environment has no /dev/kvm and no DHU — do not claim visual verification here.
+     */
+    @Test
+    fun realRenderCaptures_notAvailableInThisEnvironment() {
+        val hasKvm = java.io.File("/dev/kvm").exists()
+        assertFalse(
+            "No emulator/DHU in this cloud agent; upright-label pixel captures were not produced",
+            hasKvm,
+        )
     }
 }

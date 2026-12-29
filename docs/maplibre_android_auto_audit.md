@@ -46,8 +46,10 @@ Hypothèses vérifiées dans le code avant correctifs :
 
 | Hypothèse | Verdict |
 |-----------|---------|
-| `moveCamera` à chaque fix GPS | **Confirmé** → `easeCamera` + politique anti-jitter |
-| `attachSurface` détruit VD/Presentation/MapView à chaque fois | **Confirmé** → reuse / resize / recreate |
+| `moveCamera` / easings qui se cancelent | **Confirmé** → un `easeCamera` coordonné position+bearing+zoom, durée = intervalle GPS borné |
+| `attachSurface` détruit VD/Presentation/MapView à chaque fois | **Confirmé** → reuse / resize / **rebind** `setSurface` / pause keep-alive ; recreate si le host refuse |
+| `onDidFailLoadingMap` → persist Raster | **Confirmé** → retry backoff + fallback session only (ne persiste plus) |
+| `release()` sans appelant (leak listener) | **Confirmé** → `release()` sur destroy lifecycle, idempotent |
 | Padding focal non appliqué alors que le hit-test l’assume | **Confirmé** → `CameraPosition.padding` = `AutoMapFollowFocalPoint` |
 | Host ne dessine pas les corridors | **Confirmé** → sync + request store |
 | Zoom entier seulement | **Confirmé** (interface AA Int) — acceptable pour boutons +/- ; MapLibre reçoit `zoom.toDouble()` |

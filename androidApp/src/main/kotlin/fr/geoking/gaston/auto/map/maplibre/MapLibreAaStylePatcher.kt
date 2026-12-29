@@ -20,19 +20,24 @@ object MapLibreAaStylePatcher {
             val symbol = layer as? SymbolLayer ?: continue
             val placement = readPlacement(symbol)
             val patch = MapLibreLabelReadability.patchForSymbolLayer(symbol.id, placement)
-            val props = buildList {
-                patch.textRotationAlignment?.let {
-                    add(PropertyFactory.textRotationAlignment(it))
-                }
-                patch.textPitchAlignment?.let {
-                    add(PropertyFactory.textPitchAlignment(it))
-                }
-                patch.textKeepUpright?.let {
-                    add(PropertyFactory.textKeepUpright(it))
-                }
-                patch.iconRotationAlignment?.let {
-                    add(PropertyFactory.iconRotationAlignment(it))
-                }
+            val props = mutableListOf<PropertyValue<*>>()
+            patch.textRotationAlignment?.let {
+                props.add(PropertyFactory.textRotationAlignment(it))
+            }
+            patch.textPitchAlignment?.let {
+                props.add(PropertyFactory.textPitchAlignment(it))
+            }
+            patch.textKeepUpright?.let {
+                props.add(PropertyFactory.textKeepUpright(it))
+            }
+            patch.iconRotationAlignment?.let {
+                props.add(PropertyFactory.iconRotationAlignment(it))
+            }
+            // Modest place-name size floor for car viewing distance (constants only).
+            val sizePv: PropertyValue<*>? = symbol.textSize
+            val constantSize = sizePv?.takeIf { it.isValue }?.value as? Number
+            if (MapLibreLabelReadability.shouldBoostPlaceTextSize(symbol.id, constantSize?.toFloat())) {
+                props.add(PropertyFactory.textSize(MapLibreLabelReadability.MIN_PLACE_TEXT_SIZE))
             }
             if (props.isNotEmpty()) {
                 symbol.setProperties(*props.toTypedArray())

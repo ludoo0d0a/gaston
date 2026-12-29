@@ -69,7 +69,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import fr.geoking.gaston.auto.poi.AutoPoiUiHelper
-import fr.geoking.gaston.auto.pushMapScreen
 import fr.geoking.gaston.auto.safeCarTemplate
 import fr.geoking.gaston.auto.actionCompassIcon
 import fr.geoking.gaston.auto.actionSettingsIcon
@@ -794,16 +793,32 @@ open class MapLibrePoiScreen(
             renderer.onFatalError = { fallbackToCustomMap() }
         }
 
-    /** The renderer cannot show a map any more: switch to the Custom raster mode so a map is always visible. */
+    /**
+     * Session-only fallback to Custom after MapLibre attach / style retries are exhausted.
+     * Must **not** persist [fr.geoking.gaston.CarMapMode.Raster] — a transient network failure
+     * must leave the user's MapLibre VirtualDisplay setting intact so the next map open retries.
+     */
     private fun fallbackToCustomMap() {
         val deps = mapDeps ?: return
         if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return
         if (settingsManager.settings.value.carMapMode == fr.geoking.gaston.CarMapMode.Raster) return
-        Log.e("MapLibrePoiScreen", "Renderer failed; falling back to Custom map mode")
-        releaseSurface()
-        settingsManager.setCarMapMode(fr.geoking.gaston.CarMapMode.Raster)
+        Log.e(
+            "MapLibrePoiScreen",
+            "Renderer failed; session-only Custom fallback (not persisting carMapMode)",
+        )
+        mapRenderer?.release()
+        mapRenderer = null
+        surfaceAttached = false
         screenManager.pop()
-        pushMapScreen(settingsManager, deps, title)
+        screenManager.push(
+            AutoMapScreenFactory.createMapPoiScreen(
+                carContext = carContext,
+                mapDeps = deps,
+                settingsManager = settingsManager,
+                title = title,
+                modeOverride = fr.geoking.gaston.CarMapMode.Raster,
+            ),
+        )
     }
 
     private fun toggleMapOrientation() {
@@ -885,18 +900,21 @@ open class MapLibrePoiScreen(
         val lon = location.longitude
         val newPos = lat to lon
         lastKnownBearingDegrees = AutoMapHeading.resolveBearing(location, lastKnownBearingDegrees)
+        val speedMps = if (location.hasSpeed()) location.speed else null
 
         searchLat = lat
         searchLon = lon
         searchCenterFlow.value = newPos
-        // Keep following the vehicle after zoom; only freeze the camera while a station is selected.
+        // One coordinated camera update (position + bearing + zoom) so easings do not cancel.
         if (mapSelectedPoi == null) {
-            mapRenderer?.updateLocation(lat, lon, zoom)
+            mapRenderer?.applyVehicleFix(lat, lon, zoom, lastKnownBearingDegrees, speedMps)
             lastAppliedSearchLat = lat
             lastAppliedSearchLon = lon
             lastAppliedZoom = zoom
+        } else {
+            mapRenderer?.updateUserLocation(lat, lon, lastKnownBearingDegrees)
         }
-        mapRenderer?.updateUserLocation(lat, lon, lastKnownBearingDegrees)
+        mapRenderer?.setMapOrientation(orientationMode, lastKnownBearingDegrees)
 
         if (shouldAddTrailPoint(historyPoints.lastOrNull(), newPos)) {
             historyPoints.add(newPos)
@@ -910,13 +928,9 @@ open class MapLibrePoiScreen(
         } else if (shouldRedrawFromMovement(lastRedrawPosition, newPos)) {
             lastRedrawPosition = newPos
             syncRendererWithMapState()
-            if (orientationMode == MapOrientationMode.HeadingUp) {
-                applyMapOrientationToRenderer()
-            } else {
+            if (orientationMode != MapOrientationMode.HeadingUp) {
                 invalidate()
             }
-        } else if (orientationMode == MapOrientationMode.HeadingUp) {
-            applyMapOrientationToRenderer()
         }
         invalidateIfCompassSectorChanged()
     }
@@ -963,12 +977,17 @@ open class MapLibrePoiScreen(
 
     override fun releaseSurface() {
         visibleAreaCameraJob?.cancel()
+        // Mode swap / leaving the map: tear down the VirtualDisplay producer so another
+        // renderer can attach. Prefer [onSurfaceDestroyed] when only the Surface is gone.
         mapRenderer?.detachSurface()
         surfaceAttached = false
     }
 
     override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) {
-        releaseSurface()
+        visibleAreaCameraJob?.cancel()
+        mapRenderer?.release()
+        mapRenderer = null
+        surfaceAttached = false
     }
 
     override fun onVisibleAreaChanged(visibleArea: Rect) {
@@ -988,7 +1007,10 @@ open class MapLibrePoiScreen(
         if (AaSurfaceSession.container === surfaceContainer) {
             AaSurfaceSession.container = null
         }
-        releaseSurface()
+        // Keep MapLibre MapView warm; rebind via VirtualDisplay.setSurface when a new surface arrives.
+        // Full release is [onDestroy] / mode swap ([releaseSurface]).
+        mapRenderer?.onSurfaceDestroyed()
+        surfaceAttached = false
     }
 
     override fun onClick(x: Float, y: Float) {

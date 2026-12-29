@@ -50,7 +50,7 @@ Central dispatch: [`AutoMapScreenFactory.kt`](../androidApp/src/main/kotlin/fr/g
 
 ### Surface ownership and mode swap
 
-A `Surface` accepts one producer (Canvas **or** EGL). `AaSurfaceSession` caches the last Surface/visible area; `swapMapMode` makes the current `MapSurfaceOwner` release it before the next screen re-attaches from the cache, so no zoom is needed to force the first frame. `MapLibrePoiScreen` releases on `onDestroy`. If a MapLibre renderer fails for good (5 snapshot errors, or VirtualDisplay attach / style failure) the screen falls back to **Custom**.
+A `Surface` accepts one producer (Canvas **or** EGL). `AaSurfaceSession` caches the last Surface/visible area; `swapMapMode` makes the current `MapSurfaceOwner` release it before the next screen re-attaches from the cache, so no zoom is needed to force the first frame. `MapLibrePoiScreen` releases on `onDestroy`. If MapLibre VirtualDisplay style load fails after bounded retries, the screen falls back to **Custom for this session only** (does **not** persist `CarMapMode.Raster`).
 
 ### MapLibre VirtualDisplay (GAS-28)
 
@@ -59,9 +59,10 @@ A `Surface` accepts one producer (Canvas **or** EGL). `AaSurfaceSession` caches 
 | Template | `MapWithContentTemplate` + nested `ListTemplate`; POI category only (`MAP_TEMPLATES` + `ACCESS_SURFACE`, `minCarApiLevel` 7) |
 | Surface content | Map tiles, POIs, radar **road corridors** (shared `RadarCorridorStore`), user arrow, OSM/OpenFreeMap attribution. Danger-zone **speed-limit badge** only (driving-relevant annotation). No buttons/lists/debug HUD on the surface |
 | Controls | ActionStrip + mapActionStrip (`MapController`) only; mobile MapLibre UI chrome disabled |
-| Labels | Style patched at load (`MapLibreAaStylePatcher`): place names viewport-aligned; street names map-aligned + `text-keep-upright` |
-| Camera | Focal padding matches hit-test; `easeCamera` between fixes; flat 2D; short-way bearing; stationary heading held |
-| Attach | Reuse / resize VirtualDisplay when the same Surface returns; recreate on new Surface (draw-maps) |
+| Labels | Style patched at load (`MapLibreAaStylePatcher`): place names viewport-aligned; street names map-aligned + `text-keep-upright`; place text-size floor 12 when constant |
+| Camera | One coordinated ease per GPS fix (position+bearing+zoom); duration = measured fix interval (250–1200 ms); shortest-path bearing; standstill holds heading |
+| Attach | Reuse / resize same Surface; **rebind** via `VirtualDisplay.setSurface` after surface loss; pause MapView without destroying it; full release on screen/session destroy. If setSurface/resize fails on a host, recreate |
+| Style failure | Keep cached style when already loaded; bounded backoff retry; session-only Custom fallback — never persists Raster |
 | Theme | MR-1: `CarContext.isDarkMode` when `mapThemeMode=System`; user light/dark override otherwise |
 | Cache | MapLibre ambient tile cache (~100 MiB) + prefetch zoom delta 2; no offline pack file |
 | Debug metrics | `BuildConfig.DEBUG` logcat only (`MapLibreAaMetrics`) — never drawn on the car screen |

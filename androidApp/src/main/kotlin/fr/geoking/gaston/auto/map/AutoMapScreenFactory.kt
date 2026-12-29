@@ -16,7 +16,9 @@ object AutoMapScreenFactory {
         mapDeps: MapDeps,
         settingsManager: SettingsManager,
         title: String = carContext.getString(R.string.dashboard_nearby_stations),
-    ): Screen = when (settingsManager.settings.value.carMapMode) {
+        /** Session-only override (e.g. temporary Custom after MapLibre style failure). Does not persist. */
+        modeOverride: CarMapMode? = null,
+    ): Screen = when (modeOverride ?: settingsManager.settings.value.carMapMode) {
         CarMapMode.Native -> NativeMapPoiScreen(
             carContext = carContext,
             poiProvider = mapDeps.poiProvider,
