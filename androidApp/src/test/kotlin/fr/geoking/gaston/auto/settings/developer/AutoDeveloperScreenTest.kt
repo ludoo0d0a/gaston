@@ -119,6 +119,15 @@ class AutoDeveloperScreenTest {
             radarRow,
         )
     }
+
+    @Test
+    fun developerScreenIncludesFeatureFlagsEntry() {
+        val carContext = CarScreenTestHarness.newTestCarContext()
+        val screen = AutoDeveloperScreen(carContext, settingsManager)
+        val template = screen.onGetTemplate() as ListTemplate
+        val titles = template.singleList!!.items.map { (it as Row).title.toString() }
+        assertTrue(titles.contains(carContext.getString(R.string.screen_feature_flags)))
+    }
 }
 
 class FakeNetworkService : NetworkService {

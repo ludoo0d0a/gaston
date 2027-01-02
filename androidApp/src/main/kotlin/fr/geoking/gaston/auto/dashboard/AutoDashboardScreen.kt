@@ -278,7 +278,7 @@ class AutoDashboardScreen(
                                 .setImage(carContext.dashboardSettingsIcon())
                                 .setBrowsable(true)
                                 .setOnClickListener {
-                                    screenManager.push(AutoMapSettingsScreen(carContext, settingsManager))
+                                    screenManager.push(AutoMapSettingsScreen(carContext, settingsManager, getMapDeps))
                                 }
                                 .build()
                         )

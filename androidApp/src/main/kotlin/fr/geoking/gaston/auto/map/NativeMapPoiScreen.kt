@@ -282,7 +282,13 @@ class NativeMapPoiScreen(
             Action.Builder()
                 .setIcon(carContext.actionSettingsIcon())
                 .setOnClickListener {
-                    screenManager.push(AutoMapSettingsScreen(carContext, settingsManager))
+                    screenManager.push(
+                        AutoMapSettingsScreen(
+                            carContext,
+                            settingsManager,
+                            getMapDeps = { mapDeps },
+                        ),
+                    )
                 }
                 .build()
         )

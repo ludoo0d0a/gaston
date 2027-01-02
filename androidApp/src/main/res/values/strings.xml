@@ -991,6 +991,9 @@
     <string name="dev_feature_flags_group_features">Features (parking / accident / maintenance / price estimation / network / IRVE FR Cloudflare)</string>
     <string name="dev_feature_flags_group_phone_map">Phone map engines</string>
     <string name="dev_feature_flags_group_aa_map">Android Auto map modes</string>
+    <string name="dev_feature_flags_next_group">Next group</string>
+    <string name="dev_feature_flags_page_format">Group %1$d/%2$d · page %3$d/%4$d</string>
+    <string name="dev_feature_flags_reopen_map">Reopen map to apply</string>
     <string name="dev_developer_settings">Developer Settings</string>
     <string name="dev_premium_mode">premium mode</string>
     <string name="dev_raw_detail">raw detail</string>

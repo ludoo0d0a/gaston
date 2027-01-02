@@ -1046,6 +1046,7 @@ open class MapLibrePoiScreen(
     }
 
     override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
+        AaSurfaceSession.surfaceOwner = this
         registerSurfaceCallback()
         // Mode swap: the host may not re-deliver the Surface, so attach from the cached one right away.
         if (!surfaceAttached) {
@@ -1068,6 +1069,9 @@ open class MapLibrePoiScreen(
     }
 
     override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
+        if (AaSurfaceSession.surfaceOwner === this) {
+            AaSurfaceSession.surfaceOwner = null
+        }
         stopHeadingUpdates()
     }
 
@@ -1143,7 +1147,15 @@ open class MapLibrePoiScreen(
         actionStripBuilder.addAction(
             Action.Builder()
                 .setIcon(carContext.actionSettingsIcon())
-                .setOnClickListener { screenManager.push(AutoMapSettingsScreen(carContext, settingsManager)) }
+                .setOnClickListener {
+                        screenManager.push(
+                            AutoMapSettingsScreen(
+                                carContext,
+                                settingsManager,
+                                getMapDeps = { mapDeps },
+                            ),
+                        )
+                    }
                 .build()
         )
 

@@ -15,12 +15,14 @@ import org.koin.core.component.inject
 import fr.geoking.gaston.auto.settings.vehicle.AutoVehicleSettingsScreen
 import fr.geoking.gaston.auto.map.maplibre.CarMapLibreRenderer
 import fr.geoking.gaston.auto.safeCarTemplate
+import fr.geoking.gaston.di.MapDeps
 import fr.geoking.gaston.ui.map.components.AutoSurfaceRenderer
 import fr.geoking.gaston.auto.map.displayLabel
 
 class AutoMapSettingsScreen(
     carContext: CarContext,
-    private val settingsManager: SettingsManager
+    private val settingsManager: SettingsManager,
+    private val getMapDeps: (() -> MapDeps?)? = null,
 ) : Screen(carContext), KoinComponent {
 
     private val networkService: NetworkService by inject()
@@ -29,16 +31,20 @@ class AutoMapSettingsScreen(
         val settings = settingsManager.settings.value
         val listBuilder = ItemList.Builder()
 
-        val selectableModes = CarMapMode.entries.count { it.isSelectable }
-        if (selectableModes > 1) {
+        // Re-read FeatureFlag each template build so AA map-mode flags toggled in Developer
+        // appear here immediately when the user returns / this screen refreshes.
+        val selectableModes = CarMapMode.entries.filter { it.isSelectable }
+        if (selectableModes.size > 1) {
             val mapModeLabel = settings.carMapMode.displayLabel(carContext)
             listBuilder.addItem(
                 Row.Builder()
                     .setTitle(carContext.getString(R.string.settings_map_mode))
                     .addText(mapModeLabel)
+                    .setBrowsable(true)
                     .setOnClickListener {
-                        settingsManager.setCarMapMode(settings.carMapMode.next())
-                        invalidate()
+                        screenManager.push(
+                            AutoMapModeSelectionScreen(carContext, settingsManager, getMapDeps),
+                        )
                     }
                     .build()
             )

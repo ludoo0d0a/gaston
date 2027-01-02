@@ -974,7 +974,15 @@ class MapsforgePoiScreen(
         actionStripBuilder.addAction(
             Action.Builder()
                 .setIcon(carContext.actionSettingsIcon())
-                .setOnClickListener { screenManager.push(AutoMapSettingsScreen(carContext, settingsManager)) }
+                .setOnClickListener {
+                        screenManager.push(
+                            AutoMapSettingsScreen(
+                                carContext,
+                                settingsManager,
+                                getMapDeps = { mapDeps },
+                            ),
+                        )
+                    }
                 .build()
         )
 
