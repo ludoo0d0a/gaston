@@ -11,8 +11,13 @@ import fr.geoking.gaston.shared.location.haversineKm
  * to tip proximity when feeds disagree on ids.
  */
 object RadarApproachMatching {
-    /** Tip of an approach polyline must land this close to the zone center. */
-    const val TIP_NEAR_ZONE_METERS = 250.0
+    /**
+     * Tip of an approach polyline must land this close to the zone center.
+     * Tile approaches use `fr_radar_*` positions; on-device zones often come from Lufop
+     * (`osc_radar_*`) with a different id space — tip proximity is the join. 500 m covers
+     * typical Lufop ↔ data.gouv coordinate drift without stealing a neighbouring radar.
+     */
+    const val TIP_NEAR_ZONE_METERS = 500.0
 
     private val ID_PREFIXES = listOf(
         "fr_dz_",

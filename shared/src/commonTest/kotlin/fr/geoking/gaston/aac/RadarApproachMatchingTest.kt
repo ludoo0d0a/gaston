@@ -70,4 +70,29 @@ class RadarApproachMatchingTest {
         assertTrue(RadarApproachMatching.matchesZone(near, zone))
         assertFalse(RadarApproachMatching.matchesZone(far, zone))
     }
+
+    @Test
+    fun tipProximity_allowsLufopDriftUpTo500m() {
+        // ~400 m east of zone — outside the old 250 m tip window, inside GAS-39 500 m.
+        val zone = DangerZoneFactory.fromSpeedControlPoint(
+            id = "osc_radar_203301",
+            latitude = 49.212,
+            longitude = 6.160,
+            speedLimitKmH = 50,
+            source = "Lufop",
+        )
+        val tipLon = 6.160 + (400.0 / (111_000.0 * kotlin.math.cos(49.212 * kotlin.math.PI / 180.0)))
+        val drifted = RoadPolyline(
+            id = 4L,
+            highwayType = "primary",
+            name = null,
+            points = listOf(49.210 to tipLon, 49.212 to tipLon),
+            direction = "toward_radar",
+            radarId = "fr_radar_51555",
+        )
+        assertTrue(
+            RadarApproachMatching.tipNearZone(drifted, zone.centerLatitude, zone.centerLongitude),
+        )
+        assertTrue(RadarApproachMatching.matchesZone(drifted, zone))
+    }
 }
