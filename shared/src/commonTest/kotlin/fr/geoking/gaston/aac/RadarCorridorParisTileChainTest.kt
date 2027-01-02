@@ -97,6 +97,9 @@ class RadarCorridorParisTileChainTest {
             franceRadarsClient = FranceRadarsClient(http, csvUrl = "https://radars.test/radars.csv"),
             roadGeometryRepository = source,
         )
+        // #448 paces failed enrich retries; advance the clock instead of waiting wall time.
+        var clock = 1_000_000L
+        repo.nowMs = { clock }
 
         val first = repo.roadCorridorRingsNear(cameraLat, cameraLon, radiusKm = 8.0)
         assertTrue(first.isEmpty(), "401 must yield no corridors")
@@ -107,6 +110,15 @@ class RadarCorridorParisTileChainTest {
         )
 
         authOk = true
+        val blocked = repo.roadCorridorRingsNear(cameraLat, cameraLon, radiusKm = 8.0)
+        assertTrue(blocked.isEmpty(), "retry before FAILURE_RETRY_MS must stay empty")
+        assertTrue(
+            repo.lastCorridorFetchError?.contains("401") == true ||
+                repo.lastCorridorFetchError?.contains("unauthorized", ignoreCase = true) == true,
+            "401 detail must remain while nearby radar is still in the failure window",
+        )
+
+        clock += CorridorEnrichAttemptPolicy.FAILURE_RETRY_MS
         val second = repo.roadCorridorRingsNear(cameraLat, cameraLon, radiusKm = 8.0)
         assertTrue(second.isNotEmpty(), "after auth recovers, corridors must appear (attempt not sticky)")
         assertTrue(second.none { it.synthetic })

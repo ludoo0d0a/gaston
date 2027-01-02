@@ -156,11 +156,88 @@ class CorridorEnrichRetryAndEmptyTest {
         repo.roadCorridorRingsNear(48.8500, 2.3500, radiusKm = 8.0)
         assertEquals(RoadGeometryFailureKind.Network, repo.lastCorridorFetchKind)
 
-        // Still inside failure spacing → pending empty → must NOT wipe GAS-32 cause.
+        // Still inside failure spacing → pending empty → must NOT wipe GAS-32 cause
+        // while the nearby radar is still affected.
         repo.roadCorridorRingsNear(48.8500, 2.3500, radiusKm = 8.0)
         assertEquals(1, roads.fetchCalls)
         assertEquals(RoadGeometryFailureKind.Network, repo.lastCorridorFetchKind)
         assertTrue(repo.lastCorridorFetchError!!.contains("timeout"))
+    }
+
+    @Test
+    fun failedLoad_errorClearsWhenNoNearbyRadarAffected() = runBlocking {
+        val roads = ControllableRoads().apply { mode = ControllableRoads.Mode.NetworkFail }
+        val repo = repo(roads)
+        var clock = 13_000_000L
+        repo.nowMs = { clock }
+
+        repo.roadCorridorRingsNear(48.8500, 2.3500, radiusKm = 8.0)
+        assertEquals(RoadGeometryFailureKind.Network, repo.lastCorridorFetchKind)
+        assertNotNull(repo.lastCorridorFetchError)
+
+        // Far from the failed radar — no nearby zone still waiting on that failure.
+        repo.roadCorridorRingsNear(45.7500, 4.8500, radiusKm = 8.0)
+        assertNull(repo.lastCorridorFetchError, "stale failure must clear when nothing nearby is affected")
+        assertNull(repo.lastCorridorFetchKind)
+    }
+
+    @Test
+    fun permanentUnconfigured_staysVisibleWhileNearbyRadarAffected() = runBlocking {
+        val unconfigured = object : RoadGeometrySource {
+            var calls = 0
+            override suspend fun fetchRoadsNear(
+                latitude: Double,
+                longitude: Double,
+                radiusKm: Double,
+            ): List<RoadPolyline> = fetch()
+
+            override suspend fun fetchRoadsAround(
+                latitude: Double,
+                longitude: Double,
+                radiusMeters: Double,
+                roadClass: RoadNetworkClass,
+            ): List<RoadPolyline> = fetch()
+
+            override suspend fun clearCache() = Unit
+
+            private fun fetch(): List<RoadPolyline> {
+                calls++
+                throw RoadGeometryUnavailableException(
+                    RoadGeometryFailureKind.Unconfigured,
+                    "tiles_api_unconfigured",
+                )
+            }
+        }
+        val engine = MockEngine {
+            respond(
+                radarCsv,
+                HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, "text/csv"),
+            )
+        }
+        val permanentRepo = DangerZoneRepository(
+            franceRadarsClient = FranceRadarsClient(
+                HttpClient(engine),
+                csvUrl = "https://radars.test/radars.csv",
+            ),
+            roadGeometryRepository = unconfigured,
+        )
+        var clock = 15_000_000L
+        permanentRepo.nowMs = { clock }
+
+        permanentRepo.roadCorridorRingsNear(48.8500, 2.3500, radiusKm = 8.0)
+        assertEquals(RoadGeometryFailureKind.Unconfigured, permanentRepo.lastCorridorFetchKind)
+        assertTrue(permanentRepo.lastCorridorFetchError!!.contains("unconfigured"))
+
+        // Idle pending while still nearby — permanent cause must remain visible.
+        permanentRepo.roadCorridorRingsNear(48.8500, 2.3500, radiusKm = 8.0)
+        assertEquals(1, unconfigured.calls)
+        assertEquals(RoadGeometryFailureKind.Unconfigured, permanentRepo.lastCorridorFetchKind)
+
+        // Leave the area — even permanent causes clear when no radar is affected.
+        permanentRepo.roadCorridorRingsNear(45.7500, 4.8500, radiusKm = 8.0)
+        assertNull(permanentRepo.lastCorridorFetchError)
+        assertNull(permanentRepo.lastCorridorFetchKind)
     }
 
     @Test

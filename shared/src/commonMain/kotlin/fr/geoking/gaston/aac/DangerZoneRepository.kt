@@ -43,9 +43,11 @@ class DangerZoneRepository(
     private val stateLock = Mutex()
     /**
      * Last hard failure from approach enrichment (unconfigured / 401 / network).
-     * Cleared only when a new enrich fetch starts (not when pending is empty), so the map /
-     * debug UI keep the typed cause from [#457](GAS-32) while cached rings still show.
-     * Message is sanitized (never contains the API key).
+     * Kept while a nearby radar is still affected (failed enrich within
+     * [CorridorEnrichAttemptPolicy.FAILURE_RETRY_MS], including the paced wait), so the map /
+     * debug UI keep the typed cause from [#457](GAS-32). Cleared when no nearby radar is
+     * affected — otherwise a stale "Corridors indisponibles" / store retry would linger in
+     * empty areas (GAS-34). Message is sanitized (never contains the API key).
      */
     @Volatile
     var lastCorridorFetchError: String? = null
@@ -203,8 +205,15 @@ class DangerZoneRepository(
                 .take(limit)
         }
         corridorLog.i { "enrich at ($latitude,$longitude): pending=${pending.size} cachedZones=${cachedZones.size}" }
-        // Do not clear lastCorridorFetchError here when idle — keep #457 typed cause visible.
-        if (pending.isEmpty()) return
+        if (pending.isEmpty()) {
+            // Keep #457 typed cause only while a nearby radar is still in the failure window;
+            // clear once nothing nearby is affected (empty area / all corridors resolved).
+            if (!nearbyRadarAffectedByFailedEnrich(latitude, longitude, clock)) {
+                lastCorridorFetchError = null
+                lastCorridorFetchKind = null
+            }
+            return
+        }
 
         lastCorridorFetchError = null
         lastCorridorFetchKind = null
@@ -306,6 +315,30 @@ class DangerZoneRepository(
                 "zone ${zone.id}: rings=${rings.size} approaches=${approachPaths.size} " +
                     "class=${zone.roadClass} (backend tiles only)"
             }
+        }
+    }
+
+    /**
+     * True when a nearby speed-control zone still lacks a corridor and is blocked by a
+     * recent [CorridorEnrichAttemptPolicy.Outcome.Failed] attempt (paced retry window).
+     * Permanent auth/config failures are recorded as Failed too, so they stay visible
+     * while such a radar remains nearby.
+     */
+    private suspend fun nearbyRadarAffectedByFailedEnrich(
+        latitude: Double,
+        longitude: Double,
+        clock: Long,
+    ): Boolean = stateLock.withLock {
+        cachedZones.any { zone ->
+            zone.kind == DangerZoneKind.SpeedControlArea &&
+                zone.approachPaths.isEmpty() &&
+                zone.corridorRings.isEmpty() &&
+                zone.distanceMetersFrom(latitude, longitude) <=
+                    zone.radiusMeters + CORRIDOR_PREFETCH_METERS &&
+                corridorAttempts[zone.id]?.let { attempt ->
+                    attempt.outcome == CorridorEnrichAttemptPolicy.Outcome.Failed &&
+                        CorridorEnrichAttemptPolicy.isBlocked(attempt, clock)
+                } == true
         }
     }
 
