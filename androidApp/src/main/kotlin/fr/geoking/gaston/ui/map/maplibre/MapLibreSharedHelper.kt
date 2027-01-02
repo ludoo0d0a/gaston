@@ -273,19 +273,19 @@ object MapLibreSharedHelper {
             }
             if (style.getLayer(RADAR_CORRIDOR_FILL_LAYER_ID) == null) {
                 // Opaque RGB + separate opacity — do not pass ARGB fill constants into
-                // Expression.color (alpha would fight fillOpacity).
-                val osmFill = 0xFF2563EB.toInt()
-                val syntheticFill = 0xFF7C3AED.toInt()
+                // Expression.color (alpha would fight fillOpacity). Danger red like web map.
+                val dangerFill = RadarCorridorStyle.FILL_RGB
+                val syntheticFill = RadarCorridorStyle.SYNTHETIC_FILL_RGB
                 val fill = FillLayer(RADAR_CORRIDOR_FILL_LAYER_ID, RADAR_CORRIDOR_SOURCE_ID).withProperties(
                     PropertyFactory.fillColor(
                         Expression.match(
                             Expression.get(RADAR_CORRIDOR_SYNTHETIC_PROPERTY),
                             Expression.literal(true),
                             Expression.color(syntheticFill),
-                            Expression.color(osmFill),
+                            Expression.color(dangerFill),
                         ),
                     ),
-                    PropertyFactory.fillOpacity(0.45f),
+                    PropertyFactory.fillOpacity(RadarCorridorStyle.FILL_OPACITY),
                 )
                 if (style.getLayer(POI_LAYER_ID) != null) {
                     style.addLayerBelow(fill, POI_LAYER_ID)
@@ -294,17 +294,18 @@ object MapLibreSharedHelper {
                 }
             }
             if (style.getLayer(RADAR_CORRIDOR_LINE_LAYER_ID) == null) {
+                // Red outline only (web #c62828) — never black casing; keep stroke thin.
                 val line = LineLayer(RADAR_CORRIDOR_LINE_LAYER_ID, RADAR_CORRIDOR_SOURCE_ID).withProperties(
                     PropertyFactory.lineColor(
                         Expression.match(
                             Expression.get(RADAR_CORRIDOR_SYNTHETIC_PROPERTY),
                             Expression.literal(true),
-                            Expression.color(RadarCorridorStyle.SYNTHETIC_STROKE_ARGB),
-                            Expression.color(RadarCorridorStyle.STROKE_ARGB),
+                            Expression.color(RadarCorridorStyle.SYNTHETIC_STROKE_RGB),
+                            Expression.color(RadarCorridorStyle.STROKE_RGB),
                         ),
                     ),
-                    PropertyFactory.lineWidth(4.5f),
-                    PropertyFactory.lineOpacity(0.95f),
+                    PropertyFactory.lineWidth(RadarCorridorStyle.LINE_WIDTH),
+                    PropertyFactory.lineOpacity(RadarCorridorStyle.STROKE_OPACITY),
                 )
                 if (style.getLayer(POI_LAYER_ID) != null) {
                     style.addLayerBelow(line, POI_LAYER_ID)

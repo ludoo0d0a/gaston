@@ -126,8 +126,8 @@ object RadarRoadCorridorCalculator {
         return RadarRoadCorridorPolygon(
             poiId = poi.id,
             zoneRadiusMeters = zoneRadiusM,
-            fillArgb = 0x442563EB.toInt(), // translucent vivid blue (AA/Tel concept validation)
-            strokeArgb = 0xFF1D4ED8.toInt(), // strong border blue
+            fillArgb = 0x47E53935, // danger red (web #e53935 @ ~28%)
+            strokeArgb = 0xE6C62828.toInt(), // web outline #c62828 — not black
             points = polygonPoints,
         )
     }
@@ -258,8 +258,8 @@ object RadarRoadCorridorCalculator {
             RadarRoadCorridorPolygon(
                 poiId = poi.id,
                 zoneRadiusMeters = zoneRadiusM,
-                fillArgb = 0x442563EB.toInt(),
-                strokeArgb = 0xFF1D4ED8.toInt(),
+                fillArgb = 0x47E53935,
+                strokeArgb = 0xE6C62828.toInt(),
                 points = it,
             )
         }
@@ -279,7 +279,7 @@ object RadarRoadCorridorCalculator {
         roads: List<RoadPolyline>,
         /**
          * When true (default), falls back to a straight approach ribbon if OSM roads are missing
-         * or cannot be snapped — so phone / AA still show a blue corridor near the radar.
+         * or cannot be snapped — so phone / AA still show a danger corridor near the radar.
          */
         allowSynthetic: Boolean = true,
     ): List<List<Pair<Double, Double>>> {
@@ -322,7 +322,7 @@ object RadarRoadCorridorCalculator {
 
     /**
      * Straight ±[BUFFER_HALF_WIDTH_METERS] ribbon along the approach bearing(s). Used when OSM
-     * road geometry is unavailable so phone / AA still show a blue corridor near the radar.
+     * road geometry is unavailable so phone / AA still show a danger corridor near the radar.
      */
     fun syntheticCorridorRings(
         tipLat: Double,

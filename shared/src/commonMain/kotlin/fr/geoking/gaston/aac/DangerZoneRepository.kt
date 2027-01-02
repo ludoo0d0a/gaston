@@ -79,7 +79,12 @@ class DangerZoneRepository(
         latitude: Double,
         longitude: Double,
         radiusKm: Double = 100.0,
-        corridorEnrichLimit: Int = CORRIDOR_ENRICH_PER_CALL,
+        corridorEnrichLimit: Int = CorridorEnrichEligibility.AAC_ENRICH_PER_CALL,
+        /**
+         * When set (map overlay path), enrich every speed-control zone inside this radius
+         * (meters). Null keeps the AAC per-zone prefetch ([CorridorEnrichEligibility]).
+         */
+        mapQueryRadiusMeters: Double? = null,
     ): List<DangerZone> {
         if (!FeatureFlag.RADAR) {
             stateLock.withLock {
@@ -123,7 +128,12 @@ class DangerZoneRepository(
             }
         }
 
-        enrichNearbyWithRoadGeometry(latitude, longitude, corridorEnrichLimit)
+        enrichNearbyWithRoadGeometry(
+            latitude,
+            longitude,
+            corridorEnrichLimit,
+            mapQueryRadiusMeters,
+        )
 
         return cachedZones.filter { zone ->
             zone.distanceMetersFrom(latitude, longitude) <= radiusKm * 1000.0 + zone.radiusMeters
@@ -132,8 +142,11 @@ class DangerZoneRepository(
 
     /**
      * Road-following polygons (the exact alert hit-test geometry) of the zones within
-     * [radiusKm] of the point, for drawing on phone / Android Auto maps. Enriches up to
-     * [CORRIDOR_ENRICH_PER_MAP_CALL] more zones per call, so repeated calls fill the map.
+     * [radiusKm] of the point, for drawing on phone / Android Auto maps.
+     *
+     * Enrich uses the **same** [radiusKm] circle (GAS-39) and up to
+     * [CorridorEnrichEligibility.MAP_ENRICH_PER_CALL] zones per call so a zoomed-out
+     * viewport does not keep urban radars without corridors.
      * [RadarCorridorOverlay.synthetic] is true when the ribbon is a bearing fallback (no OSM).
      */
     suspend fun roadCorridorRingsNear(
@@ -147,7 +160,8 @@ class DangerZoneRepository(
             latitude,
             longitude,
             radiusKm = radiusKm,
-            corridorEnrichLimit = CORRIDOR_ENRICH_PER_MAP_CALL,
+            corridorEnrichLimit = CorridorEnrichEligibility.MAP_ENRICH_PER_CALL,
+            mapQueryRadiusMeters = radiusKm * 1000.0,
         )
             .filter { it.distanceMetersFrom(latitude, longitude) <= radiusKm * 1000.0 }
             .flatMap { zone ->
@@ -208,7 +222,12 @@ class DangerZoneRepository(
      * to nearby speed-control zones. No client Overpass walk and no synthetic ribbon —
      * if the API has no approach for a radar, that zone stays without a corridor.
      */
-    private suspend fun enrichNearbyWithRoadGeometry(latitude: Double, longitude: Double, limit: Int) {
+    private suspend fun enrichNearbyWithRoadGeometry(
+        latitude: Double,
+        longitude: Double,
+        limit: Int,
+        mapQueryRadiusMeters: Double? = null,
+    ) {
         val clock = nowMs()
         val pending = stateLock.withLock {
             cachedZones
@@ -217,16 +236,23 @@ class DangerZoneRepository(
                         it.approachPaths.isEmpty() &&
                         it.corridorRings.isEmpty() &&
                         !CorridorEnrichAttemptPolicy.isBlocked(corridorAttempts[it.id], clock) &&
-                        it.distanceMetersFrom(latitude, longitude) <= it.radiusMeters + CORRIDOR_PREFETCH_METERS
+                        CorridorEnrichEligibility.isInRange(
+                            distanceMeters = it.distanceMetersFrom(latitude, longitude),
+                            zoneRadiusMeters = it.radiusMeters,
+                            mapQueryRadiusMeters = mapQueryRadiusMeters,
+                        )
                 }
                 .sortedBy { it.distanceMetersFrom(latitude, longitude) }
                 .take(limit)
         }
-        corridorLog.i { "enrich at ($latitude,$longitude): pending=${pending.size} cachedZones=${cachedZones.size}" }
+        corridorLog.i {
+            "enrich at ($latitude,$longitude): pending=${pending.size} cachedZones=${cachedZones.size}" +
+                " mapR=${mapQueryRadiusMeters?.toInt() ?: -1}"
+        }
         if (pending.isEmpty()) {
             // Keep #457 typed cause only while a nearby radar is still in the failure window;
             // clear once nothing nearby is affected (empty area / all corridors resolved).
-            if (!nearbyRadarAffectedByFailedEnrich(latitude, longitude, clock)) {
+            if (!nearbyRadarAffectedByFailedEnrich(latitude, longitude, clock, mapQueryRadiusMeters)) {
                 lastCorridorFetchError = null
                 lastCorridorFetchKind = null
             }
@@ -238,11 +264,15 @@ class DangerZoneRepository(
 
         val roads = roadGeometryRepository
         var fetchFailed = false
-        // One fetch covering all pending zones. Do not filter by zone roadClass —
-        // tile approaches already name the road; class mismatch was dropping corridors.
-        val coverRadiusM = pending.maxOf { zone ->
-            zone.distanceMetersFrom(latitude, longitude) + zone.radiusMeters
-        }
+        // One fetch covering all pending zones (and the map query circle when set).
+        // Do not filter by zone roadClass — tile approaches already name the road;
+        // class mismatch was dropping corridors.
+        val coverRadiusM = maxOf(
+            mapQueryRadiusMeters ?: 0.0,
+            pending.maxOf { zone ->
+                zone.distanceMetersFrom(latitude, longitude) + zone.radiusMeters
+            },
+        )
         val polylines = if (roads == null) {
             lastCorridorFetchError = "road_geometry_source_missing"
             lastCorridorFetchKind = RoadGeometryFailureKind.Unconfigured
@@ -346,13 +376,17 @@ class DangerZoneRepository(
         latitude: Double,
         longitude: Double,
         clock: Long,
+        mapQueryRadiusMeters: Double? = null,
     ): Boolean = stateLock.withLock {
         cachedZones.any { zone ->
             zone.kind == DangerZoneKind.SpeedControlArea &&
                 zone.approachPaths.isEmpty() &&
                 zone.corridorRings.isEmpty() &&
-                zone.distanceMetersFrom(latitude, longitude) <=
-                    zone.radiusMeters + CORRIDOR_PREFETCH_METERS &&
+                CorridorEnrichEligibility.isInRange(
+                    distanceMeters = zone.distanceMetersFrom(latitude, longitude),
+                    zoneRadiusMeters = zone.radiusMeters,
+                    mapQueryRadiusMeters = mapQueryRadiusMeters,
+                ) &&
                 corridorAttempts[zone.id]?.let { attempt ->
                     attempt.outcome == CorridorEnrichAttemptPolicy.Outcome.Failed &&
                         CorridorEnrichAttemptPolicy.isBlocked(attempt, clock)
@@ -447,9 +481,6 @@ class DangerZoneRepository(
         zones.any { it.kind != DangerZoneKind.SpeedControlArea || it.source == StaticNonRadarDangerZones.SOURCE }
 
     companion object {
-        private const val CORRIDOR_PREFETCH_METERS = 3_000.0
-        private const val CORRIDOR_ENRICH_PER_CALL = 3
-        private const val CORRIDOR_ENRICH_PER_MAP_CALL = 6
         private const val CORRIDOR_RECALCULATE_MATCH_METERS = 75.0
     }
 }

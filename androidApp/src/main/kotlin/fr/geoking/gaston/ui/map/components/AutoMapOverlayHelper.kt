@@ -17,7 +17,7 @@ object AutoMapOverlayHelper {
 
     /**
      * Draws upstream road corridor polygons along the road geometry in front of radar POIs.
-     * OSM corridors are blue; synthetic bearing ribbons are violet.
+     * Danger red/orange (web map colours) — no black borders (GAS-39).
      */
     fun drawRadarRoadCorridors(
         canvas: Canvas,
@@ -31,7 +31,7 @@ object AutoMapOverlayHelper {
         }
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 4.5f * density
+            strokeWidth = RadarCorridorStyle.LINE_WIDTH * density
             strokeJoin = Paint.Join.ROUND
         }
 

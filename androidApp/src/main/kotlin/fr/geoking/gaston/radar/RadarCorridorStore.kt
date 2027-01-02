@@ -23,14 +23,30 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Corridor polygon colours shared by phone and Android Auto maps.
- * OSM road-following = blue; synthetic bearing ribbon (no OSM) = violet.
+ *
+ * Aligned with the web radar map (`danger-fill` / `danger-outline`: #e53935 / #c62828) —
+ * semi-transparent danger red/orange, **never black** casing (GAS-39).
  */
 object RadarCorridorStyle {
-    /** ~40% blue fill — readable on light and dark basemaps without hiding the road. */
-    const val FILL_ARGB = 0x662563EB
-    val STROKE_ARGB = 0xFF1D4ED8.toInt()
-    const val SYNTHETIC_FILL_ARGB = 0x667C3AED
-    val SYNTHETIC_STROKE_ARGB = 0xFF6D28D9.toInt()
+    /** Web `danger-fill` #e53935 — opaque RGB for MapLibre [fillColor] + [FILL_OPACITY]. */
+    val FILL_RGB = 0xFFE53935.toInt()
+    /** Slightly above web 0.22 so phone/AA stay readable on light and dark basemaps. */
+    const val FILL_OPACITY = 0.28f
+    /** Canvas / Google Maps ARGB ≈ [FILL_OPACITY] of #e53935. */
+    val FILL_ARGB = 0x47E53935
+
+    /** Web `danger-outline` #c62828 — red outline, not black. */
+    val STROKE_ARGB = 0xE6C62828.toInt()
+    val STROKE_RGB = 0xFFC62828.toInt()
+    const val STROKE_OPACITY = 0.85f
+    /** Thin outline — thick dark strokes read as “black borders” on road casings. */
+    const val LINE_WIDTH = 2.5f
+
+    /** Synthetic ribbon (rare): amber danger tint, still not black/blue. */
+    val SYNTHETIC_FILL_RGB = 0xFFFB8C00.toInt()
+    val SYNTHETIC_FILL_ARGB = 0x47FB8C00
+    val SYNTHETIC_STROKE_ARGB = 0xE6EF6C00.toInt()
+    val SYNTHETIC_STROKE_RGB = 0xFFEF6C00.toInt()
 
     fun fillArgb(synthetic: Boolean): Int =
         if (synthetic) SYNTHETIC_FILL_ARGB else FILL_ARGB
@@ -72,7 +88,11 @@ object RadarCorridorStore {
     private const val TAG = "RadarCorridorStore"
     private const val MIN_MOVE_KM = 0.5
     private const val MIN_INTERVAL_MS = 20_000L
-    private const val RADIUS_KM = 8.0
+    /**
+     * Map corridor query radius (GAS-39). Must cover a typical zoomed-out phone viewport
+     * (~Thionville↔Maizières overview); enrich uses the same circle.
+     */
+    internal const val RADIUS_KM = 12.0
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
