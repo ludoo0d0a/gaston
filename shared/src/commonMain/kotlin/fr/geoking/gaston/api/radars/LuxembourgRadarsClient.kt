@@ -5,12 +5,13 @@ import fr.geoking.gaston.aac.TextFileCache
 import fr.geoking.gaston.poi.Poi
 import fr.geoking.gaston.poi.PoiCategory
 import fr.geoking.gaston.shared.location.haversineKm
-import fr.geoking.gaston.shared.network.NetworkException
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
@@ -24,21 +25,39 @@ import kotlinx.serialization.json.jsonPrimitive
  *
  * Dataset: [PCH : Emplacement des radars fixes](https://data.public.lu/fr/datasets/pch-emplacement-des-radars-fixes/)
  * Resource: [https://data.geoportail.lu/radar](https://data.geoportail.lu/radar)
+ *
+ * Failures are soft: a slow/dead geoportail host must never throw into
+ * [fr.geoking.gaston.aac.DangerZoneRepository] (GAS-36). Bounded timeout +
+ * exponential backoff avoid retry storms; stale memory/disk cache is preferred.
+ * Luxembourg radars are also published in Worker R2 tiles (seed workflow).
  */
 class LuxembourgRadarsClient(
     private val client: HttpClient,
     private val geoJsonUrl: String = DEFAULT_GEOJSON_URL,
     private val diskCache: TextFileCache? = null,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val requestTimeoutMs: Long = REQUEST_TIMEOUT_MS,
 ) {
     companion object {
         const val DEFAULT_GEOJSON_URL = "https://data.geoportail.lu/radar"
         const val DISK_CACHE_KEY = "luxembourg_radars_geojson"
         private const val CACHE_TTL_MS = 24 * 60 * 60 * 1000L // 24 hours
+        /** Hard cap so a hung geoportail host cannot block corridor tile loads. */
+        const val REQUEST_TIMEOUT_MS = 8_000L
+        private const val BACKOFF_BASE_MS = 60_000L
+        private const val BACKOFF_MAX_MS = 30 * 60_000L
     }
 
     private val mutex = Mutex()
     private var cachedRadars: List<LuxembourgRadarRecord>? = null
     private var cacheTimestamp: Long = 0L
+    private var lastFailureMs: Long = 0L
+    private var consecutiveFailures: Int = 0
+
+    /** Last soft-failure detail (timeout / network). Never thrown to callers. */
+    @Volatile
+    var lastFetchError: String? = null
+        private set
 
     suspend fun getRadarsNear(
         latitude: Double,
@@ -64,12 +83,15 @@ class LuxembourgRadarsClient(
         mutex.withLock {
             cachedRadars = null
             cacheTimestamp = 0L
+            lastFailureMs = 0L
+            consecutiveFailures = 0
+            lastFetchError = null
         }
         diskCache?.clear(DISK_CACHE_KEY)
     }
 
     private suspend fun ensureCachedRadars(): List<LuxembourgRadarRecord> {
-        val now = System.currentTimeMillis()
+        val now = clockMs()
         mutex.withLock {
             val existing = cachedRadars
             if (existing != null && (now - cacheTimestamp) < CACHE_TTL_MS) {
@@ -88,22 +110,70 @@ class LuxembourgRadarsClient(
             }
         }
 
-        val downloaded = fetchAndParseRadars()
-        mutex.withLock {
-            cachedRadars = downloaded
-            cacheTimestamp = now
+        val backoffMs = currentBackoffMs()
+        if (lastFailureMs > 0L && (now - lastFailureMs) < backoffMs) {
+            // Stay quiet during backoff — prefer any stale in-memory blob.
+            return mutex.withLock { cachedRadars.orEmpty() }
         }
-        return downloaded
+
+        val downloaded = fetchAndParseRadarsSoft()
+        if (downloaded != null) {
+            mutex.withLock {
+                cachedRadars = downloaded
+                cacheTimestamp = now
+                consecutiveFailures = 0
+                lastFailureMs = 0L
+                lastFetchError = null
+            }
+            return downloaded
+        }
+
+        // Soft failure: keep serving expired memory if we have it.
+        return mutex.withLock { cachedRadars.orEmpty() }
     }
 
-    private suspend fun fetchAndParseRadars(): List<LuxembourgRadarRecord> {
-        val response = client.get(geoJsonUrl)
-        val body = response.bodyAsText()
-        if (response.status.value !in 200..299) {
-            throw NetworkException(response.status.value, "LuxembourgRadars GeoJSON fetch error: ${body.take(200)}")
+    private fun currentBackoffMs(): Long {
+        if (consecutiveFailures <= 0) return 0L
+        val shift = (consecutiveFailures - 1).coerceAtMost(5)
+        return (BACKOFF_BASE_MS shl shift).coerceAtMost(BACKOFF_MAX_MS)
+    }
+
+    /**
+     * Network + parse. Returns null on any failure (timeout, HTTP, I/O) after
+     * recording [lastFetchError] and advancing backoff — never throws.
+     */
+    private suspend fun fetchAndParseRadarsSoft(): List<LuxembourgRadarRecord>? {
+        return try {
+            withTimeout(requestTimeoutMs) {
+                val response = client.get(geoJsonUrl)
+                val body = response.bodyAsText()
+                if (response.status.value !in 200..299) {
+                    recordFailure(
+                        "LuxembourgRadars HTTP ${response.status.value}: ${body.take(120)}",
+                    )
+                    return@withTimeout null
+                }
+                diskCache?.write(DISK_CACHE_KEY, body, null)
+                parseGeoJson(body)
+            }
+        } catch (e: TimeoutCancellationException) {
+            recordFailure(
+                "LuxembourgRadars timeout after ${requestTimeoutMs}ms [$geoJsonUrl]",
+            )
+            null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val detail = e.message?.take(200) ?: e::class.simpleName ?: "network_error"
+            recordFailure("LuxembourgRadars $detail [$geoJsonUrl]")
+            null
         }
-        diskCache?.write(DISK_CACHE_KEY, body, null)
-        return parseGeoJson(body)
+    }
+
+    private fun recordFailure(detail: String) {
+        lastFetchError = detail
+        lastFailureMs = clockMs()
+        consecutiveFailures = (consecutiveFailures + 1).coerceAtMost(8)
     }
 
     fun parseGeoJson(text: String): List<LuxembourgRadarRecord> {

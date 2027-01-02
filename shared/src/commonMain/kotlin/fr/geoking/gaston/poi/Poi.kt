@@ -785,6 +785,11 @@ data class PoiProviderRules(
     val circleCenter: Pair<Double, Double>? = null,
     val circleRadiusKm: Double? = null
 ) {
+    companion object {
+        /** Default reach when no viewport — matches typical national radar search radius. */
+        const val COUNTRY_QUERY_RADIUS_KM = 25.0
+    }
+
     fun isSatisfiedBy(latitude: Double, longitude: Double, viewport: MapViewport? = null): Boolean {
         if (circleCenter != null && circleRadiusKm != null) {
             val effectiveRadiusKm = viewport?.let { v ->
@@ -804,14 +809,13 @@ data class PoiProviderRules(
                 val maxLng = viewport.maxLng ?: (longitude + 0.2)
                 ParkingRegion.allInViewport(minLat, maxLat, minLng, maxLng).map { it.countryCode }
             } else {
-                val containing = ParkingRegion.allContaining(latitude, longitude).map { it.countryCode }
-                containing.ifEmpty {
-                    ParkingRegion.entries.filter { region ->
-                        region.subBoxes.any { box ->
-                            box.distanceToKm(latitude, longitude) <= 10.0
-                        }
-                    }.map { it.countryCode }
-                }
+                // Circular reach (not a coarse 10 km guess): national sources only when
+                // the search area intersects that country's boxes (GAS-36 / Metz vs LU).
+                ParkingRegion.countryCodesIntersectingQueryCircle(
+                    latitude,
+                    longitude,
+                    radiusKm = COUNTRY_QUERY_RADIUS_KM,
+                )
             }
 
             val upperAllowed = countries.map { it.uppercase() }.toSet()

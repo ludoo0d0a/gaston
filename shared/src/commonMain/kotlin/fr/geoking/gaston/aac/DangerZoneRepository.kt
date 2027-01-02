@@ -7,6 +7,7 @@ import fr.geoking.gaston.api.radars.LufopOpenSpeedCamClient
 import fr.geoking.gaston.api.radars.LuxembourgRadarsClient
 import fr.geoking.gaston.api.radars.toDangerZone
 import fr.geoking.gaston.api.GastonApiCredentials
+import fr.geoking.gaston.parking.ParkingRegion
 import fr.geoking.gaston.road.RoadGeometryFailureKind
 import fr.geoking.gaston.road.RoadGeometrySource
 import fr.geoking.gaston.road.RoadGeometryUnavailableException
@@ -56,6 +57,14 @@ class DangerZoneRepository(
     /** Typed cause matching [lastCorridorFetchError], when known. */
     @Volatile
     var lastCorridorFetchKind: RoadGeometryFailureKind? = null
+        private set
+
+    /**
+     * Soft failure from a country radar feed (Lufop / Luxembourg / FranceRadars).
+     * Must never be treated as a Worker tiles / corridor outage (GAS-36).
+     */
+    @Volatile
+    var lastRadarSourceError: String? = null
         private set
 
     /** Test / clock hook for attempt TTLs. */
@@ -132,7 +141,14 @@ class DangerZoneRepository(
         longitude: Double,
         radiusKm: Double = 8.0,
     ): List<RadarCorridorOverlay> =
-        zonesNear(latitude, longitude, corridorEnrichLimit = CORRIDOR_ENRICH_PER_MAP_CALL)
+        // Pass the map query radius into collect so national feeds (LU) are only
+        // contacted when that area intersects the country — not the 100 km AAC default.
+        zonesNear(
+            latitude,
+            longitude,
+            radiusKm = radiusKm,
+            corridorEnrichLimit = CORRIDOR_ENRICH_PER_MAP_CALL,
+        )
             .filter { it.distanceMetersFrom(latitude, longitude) <= radiusKm * 1000.0 }
             .flatMap { zone ->
                 zone.corridorRings.map { ring ->
@@ -149,7 +165,9 @@ class DangerZoneRepository(
         longitude: Double,
         matchRadiusMeters: Double = CORRIDOR_RECALCULATE_MATCH_METERS,
     ): CorridorRecalculateResult {
-        zonesNear(latitude, longitude, corridorEnrichLimit = 0)
+        // Local collect only — do not expand to the 100 km AAC default (would pull LU from Metz).
+        val collectRadiusKm = (matchRadiusMeters / 1000.0 + 5.0).coerceAtLeast(8.0)
+        zonesNear(latitude, longitude, radiusKm = collectRadiusKm, corridorEnrichLimit = 0)
         val zoneId = stateLock.withLock {
             val target = cachedZones
                 .filter {
@@ -342,31 +360,74 @@ class DangerZoneRepository(
         }
     }
 
+    /**
+     * Collects radar anchors from each country feed independently.
+     * National feeds are only contacted when the query circle intersects that
+     * country's territory ([ParkingRegion.intersectsQueryCircle]) — Metz must
+     * never hit geoportail.lu. A hanging / failing source must not abort the
+     * others or prevent Worker tile corridor enrichment (GAS-36).
+     */
     private suspend fun collectRecords(
         latitude: Double,
         longitude: Double,
         radiusKm: Double,
     ): List<FranceRadarRecord> {
         val records = mutableListOf<FranceRadarRecord>()
-        lufopOpenSpeedCamClient?.getRecordsNear(latitude, longitude, radiusKm)?.forEach { osc ->
-            records.add(
-                FranceRadarRecord(
-                    id = osc.id,
-                    type = osc.type,
-                    vma = osc.vma,
-                    latitude = osc.latitude,
-                    longitude = osc.longitude,
-                    monitoredBearingDegrees = osc.azimut,
-                    bidirectional = osc.flash?.contains("double", ignoreCase = true) == true,
+        val sourceErrors = mutableListOf<String>()
+        val countries = ParkingRegion.countryCodesIntersectingQueryCircle(
+            latitude,
+            longitude,
+            radiusKm,
+        )
+
+        runCatching {
+            lufopOpenSpeedCamClient?.getRecordsNear(latitude, longitude, radiusKm)?.forEach { osc ->
+                records.add(
+                    FranceRadarRecord(
+                        id = osc.id,
+                        type = osc.type,
+                        vma = osc.vma,
+                        latitude = osc.latitude,
+                        longitude = osc.longitude,
+                        monitoredBearingDegrees = osc.azimut,
+                        bidirectional = osc.flash?.contains("double", ignoreCase = true) == true,
+                    )
                 )
-            )
+            }
+        }.onFailure { e ->
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            sourceErrors += "Lufop: ${GastonApiCredentials.sanitizeMessage(e.message ?: e::class.simpleName)}"
+            corridorLog.w(e) { "Lufop radar source failed — continuing with other feeds" }
         }
-        luxembourgRadarsClient?.getRecordsNear(latitude, longitude, radiusKm)?.forEach { lu ->
-            records.add(lu.toFranceRadarRecord())
+
+        if ("LU" in countries) {
+            runCatching {
+                val luClient = luxembourgRadarsClient
+                if (luClient != null) {
+                    luClient.getRecordsNear(latitude, longitude, radiusKm).forEach { lu ->
+                        records.add(lu.toFranceRadarRecord())
+                    }
+                    // Soft-fail detail from the client (timeout / HTTP) — not a corridor outage.
+                    luClient.lastFetchError?.let { sourceErrors += it }
+                }
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                sourceErrors += "LuxembourgRadars: ${GastonApiCredentials.sanitizeMessage(e.message ?: e::class.simpleName)}"
+                corridorLog.w(e) { "Luxembourg radar source failed — continuing with other feeds" }
+            }
         }
-        if (records.isEmpty()) {
-            franceRadarsClient?.getRecordsNear(latitude, longitude, radiusKm)?.let { records.addAll(it) }
+
+        if (records.isEmpty() && "FR" in countries) {
+            runCatching {
+                franceRadarsClient?.getRecordsNear(latitude, longitude, radiusKm)?.let { records.addAll(it) }
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                sourceErrors += "FranceRadars: ${GastonApiCredentials.sanitizeMessage(e.message ?: e::class.simpleName)}"
+                corridorLog.w(e) { "FranceRadars source failed — continuing" }
+            }
         }
+
+        lastRadarSourceError = sourceErrors.lastOrNull()
         return records
     }
 
@@ -378,6 +439,7 @@ class DangerZoneRepository(
         corridorAttempts.clear()
         lastCorridorFetchError = null
         lastCorridorFetchKind = null
+        lastRadarSourceError = null
     }
 
     /** For tests / diagnostics: is the mix not 100% radar-derived? */

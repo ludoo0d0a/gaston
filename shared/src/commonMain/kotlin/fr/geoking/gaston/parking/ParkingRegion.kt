@@ -31,7 +31,9 @@ enum class ParkingRegion(
     val countryCode: String
 ) {
     Luxembourg(
-        latMin = 49.44,
+        // South edge ~49.45°N (FR border near Schengen / Cattenom) — Maizières-lès-Metz
+        // (49.209) is ~27 km south, so r=20 km must not intersect LU.
+        latMin = 49.45,
         latMax = 50.18,
         lonMin = 5.87,
         lonMax = 6.53,
@@ -282,7 +284,31 @@ enum class ParkingRegion(
     fun contains(lat: Double, lon: Double): Boolean =
         subBoxes.any { it.contains(lat, lon) }
 
+    /** Shortest distance from (lat, lon) to this region's axis-aligned sub-boxes (0 if inside). */
+    fun distanceToKm(lat: Double, lon: Double): Double =
+        subBoxes.minOfOrNull { it.distanceToKm(lat, lon) } ?: Double.POSITIVE_INFINITY
+
+    /**
+     * True when a circular query around (lat, lon) with [radiusKm] (+ [marginKm])
+     * intersects this country's territory (sub-box PIP / distance).
+     *
+     * Used so national radar feeds (e.g. Luxembourg) are only hit when the search
+     * area actually reaches that country — Metz r=20 km must not call geoportail.lu.
+     */
+    fun intersectsQueryCircle(
+        lat: Double,
+        lon: Double,
+        radiusKm: Double,
+        marginKm: Double = QUERY_MARGIN_KM,
+    ): Boolean {
+        val reachKm = (radiusKm + marginKm).coerceAtLeast(0.0)
+        return distanceToKm(lat, lon) <= reachKm
+    }
+
     companion object {
+        /** Small slack beyond the requested search radius for border jitter / GPS noise. */
+        const val QUERY_MARGIN_KM = 1.0
+
         /** Order: smaller / more specific regions first so e.g. Luxembourg is chosen over Germany. */
         private val bySpecificity = listOf(
             Luxembourg, Montenegro, NorthMacedonia, Slovenia, Croatia,
@@ -318,5 +344,27 @@ enum class ParkingRegion(
                 }
             }
         }
+
+        /**
+         * Regions whose territory intersects a circular query (radius + [QUERY_MARGIN_KM]).
+         * Preferred over point-only checks for DangerZone / national radar source selection.
+         */
+        fun allIntersectingQueryCircle(
+            lat: Double,
+            lon: Double,
+            radiusKm: Double,
+            marginKm: Double = QUERY_MARGIN_KM,
+        ): List<ParkingRegion> =
+            allRegions.filter { it.intersectsQueryCircle(lat, lon, radiusKm, marginKm) }
+
+        fun countryCodesIntersectingQueryCircle(
+            lat: Double,
+            lon: Double,
+            radiusKm: Double,
+            marginKm: Double = QUERY_MARGIN_KM,
+        ): Set<String> =
+            allIntersectingQueryCircle(lat, lon, radiusKm, marginKm)
+                .map { it.countryCode.uppercase() }
+                .toSet()
     }
 }

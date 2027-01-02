@@ -142,4 +142,43 @@ class LuxembourgRadarsTest {
         )
         assertTrue(results.isEmpty())
     }
+
+    @Test
+    fun networkFailure_softFails_emptyWithoutThrow() = runBlocking {
+        val mockEngine = MockEngine {
+            respond(
+                content = "gateway timeout",
+                status = HttpStatusCode.GatewayTimeout,
+                headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+            )
+        }
+        val client = LuxembourgRadarsClient(
+            HttpClient(mockEngine),
+            geoJsonUrl = "https://data.geoportail.lu/radar",
+            requestTimeoutMs = 1_000L,
+        )
+        val records = client.getRecordsNear(49.6116, 6.1319)
+        assertTrue(records.isEmpty())
+        assertTrue(client.lastFetchError?.contains("geoportail") == true ||
+            client.lastFetchError?.contains("HTTP") == true)
+    }
+
+    @Test
+    fun hangingHost_timesOut_softFails() = runBlocking {
+        val mockEngine = MockEngine {
+            kotlinx.coroutines.delay(30_000)
+            respond(sampleGeoJson, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val client = LuxembourgRadarsClient(
+            HttpClient(mockEngine),
+            geoJsonUrl = "https://data.geoportail.lu/radar",
+            requestTimeoutMs = 150L,
+        )
+        val started = System.currentTimeMillis()
+        val records = client.getRecordsNear(49.6116, 6.1319)
+        val elapsed = System.currentTimeMillis() - started
+        assertTrue(records.isEmpty())
+        assertTrue(elapsed < 5_000, "bounded timeout must fail soft quickly, took ${elapsed}ms")
+        assertTrue(client.lastFetchError?.contains("timeout", ignoreCase = true) == true)
+    }
 }
