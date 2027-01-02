@@ -41,8 +41,8 @@ class DangerZoneAlertManagerTest {
         ) {
             overSpeedCount++
             lastSpokenSpeedLimit = speedLimitKmH
-            val base = DangerZoneAlertCopy.frZoneEntry(speedLimitKmH, distanceMeters)
-            spokenPhrases.add(if (isDevMode) "[Gaston] $base" else base)
+            // Mirrors AndroidRadarAudioNotifier: no "[Gaston]" prefix (GAS-38).
+            spokenPhrases.add(DangerZoneAlertCopy.frZoneEntry(speedLimitKmH, distanceMeters))
         }
 
         override fun speakDangerZone(
@@ -51,8 +51,7 @@ class DangerZoneAlertManagerTest {
             isDevMode: Boolean,
         ) {
             lastSpokenSpeedLimit = speedLimitKmH
-            val base = DangerZoneAlertCopy.frZoneEntry(speedLimitKmH, distanceMeters)
-            speakPhrase(if (isDevMode) "[Gaston] $base" else base)
+            speakPhrase(DangerZoneAlertCopy.frZoneEntry(speedLimitKmH, distanceMeters))
         }
 
         override fun speakPhrase(phrase: String) {
@@ -169,7 +168,7 @@ class DangerZoneAlertManagerTest {
     }
 
     @Test
-    fun prefixesAlertsWithGastonWhenDeveloperModeIsOn() {
+    fun spokenAlertDoesNotDuplicateGastonWhenDeveloperModeIsOn() {
         settingsManager.saveSettings(settingsManager.settings.value.copy(devModeOverride = true))
         val context = RuntimeEnvironment.getApplication()
         val mockNotification = MockNotificationHelper(context)
@@ -193,12 +192,15 @@ class DangerZoneAlertManagerTest {
         manager.evaluateAndAlert(loc, listOf(zone))
 
         assertTrue(audioNotifier.spokenPhrases.isNotEmpty())
-        assertTrue(audioNotifier.spokenPhrases.first().startsWith("[Gaston] "))
+        val spoken = audioNotifier.spokenPhrases.first()
+        assertFalse(spoken.startsWith("[Gaston] "), "dev mode must not prepend [Gaston]: $spoken")
+        assertEquals(1, Regex("""(?i)\bGaston\b""").findAll(spoken).count(), "spoken=$spoken")
+        assertTrue(spoken.startsWith("Gaston,"))
         assertEquals(true, mockNotification.lastEntryIsDevMode)
     }
 
     @Test
-    fun doesNotPrefixAlertsWithGastonWhenDeveloperModeIsOff() {
+    fun spokenAlertDoesNotDuplicateGastonWhenDeveloperModeIsOff() {
         settingsManager.saveSettings(settingsManager.settings.value.copy(devModeOverride = false))
         val context = RuntimeEnvironment.getApplication()
         val mockNotification = MockNotificationHelper(context)
@@ -222,7 +224,9 @@ class DangerZoneAlertManagerTest {
         manager.evaluateAndAlert(loc, listOf(zone))
 
         assertTrue(audioNotifier.spokenPhrases.isNotEmpty())
-        assertFalse(audioNotifier.spokenPhrases.first().startsWith("[Gaston] "))
+        val spoken = audioNotifier.spokenPhrases.first()
+        assertFalse(spoken.startsWith("[Gaston] "), "spoken=$spoken")
+        assertEquals(1, Regex("""(?i)\bGaston\b""").findAll(spoken).count(), "spoken=$spoken")
         assertEquals(false, mockNotification.lastEntryIsDevMode)
     }
 

@@ -4,6 +4,9 @@ import kotlin.math.roundToInt
 
 /**
  * FR user-facing alert copy for AAC (Level A).
+ *
+ * TTS phrases already greet with a single "Gaston," — callers must not prepend
+ * another "[Gaston]" / app-name prefix (see GAS-38).
  */
 object DangerZoneAlertCopy {
     fun frZoneEntry(speedLimitKmH: Int?, distanceMeters: Double? = null): String {

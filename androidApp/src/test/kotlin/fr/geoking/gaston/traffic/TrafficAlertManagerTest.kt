@@ -180,6 +180,22 @@ class TrafficAlertManagerTest {
     }
 
     @Test
+    fun spokenTrafficAlertDoesNotPrefixGastonInDevMode() {
+        settingsManager.saveSettings(settingsManager.settings.value.copy(devModeOverride = true))
+        val baseLat = 48.85
+        val baseLon = 2.35
+        val (evtLat, evtLon) = pointNorthOf(baseLat, baseLon, 400.0)
+        val event = eventAt(evtLat, evtLon, TrafficSeverity.Accident)
+
+        alertManager.evaluateAndAlert(loc(baseLat, baseLon), listOf(event))
+        assertEquals(1, audioNotifier.spokenPhrases.size)
+        val spoken = audioNotifier.spokenPhrases.single()
+        assertTrue(!spoken.startsWith("[Gaston] "), "spoken=$spoken")
+        assertEquals(0, Regex("""(?i)\bGaston\b""").findAll(spoken).count(), "spoken=$spoken")
+        assertTrue(spoken.endsWith("accident dans 500m"), "spoken=$spoken")
+    }
+
+    @Test
     fun distanceHelperMatchesHaversine() {
         val baseLat = 48.85
         val baseLon = 2.35

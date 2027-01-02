@@ -194,11 +194,11 @@ class AndroidRadarAudioNotifier(
     override fun speakDangerZone(
         speedLimitKmH: Int?,
         distanceMeters: Double?,
-        isDevMode: Boolean,
+        @Suppress("UNUSED_PARAMETER") isDevMode: Boolean,
     ) {
-        val basePhrase = DangerZoneAlertCopy.frZoneEntry(speedLimitKmH, distanceMeters)
-        val phrase = if (isDevMode) "[Gaston] $basePhrase" else basePhrase
-        speakPhrase(phrase)
+        // Do not prefix with "[Gaston]": frZoneEntry already greets with "Gaston,",
+        // and AA / system notification TTS may also announce the app name.
+        speakPhrase(DangerZoneAlertCopy.frZoneEntry(speedLimitKmH, distanceMeters))
     }
 
     override fun speakPhrase(phrase: String) {
