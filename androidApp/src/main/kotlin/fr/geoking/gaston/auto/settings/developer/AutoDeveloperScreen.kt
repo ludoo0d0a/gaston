@@ -113,6 +113,17 @@ class AutoDeveloperScreen(
                 .build()
         )
 
+        listBuilder.addItem(
+            Row.Builder()
+                .setTitle(carContext.getString(R.string.screen_feature_flags))
+                .addText(carContext.getString(R.string.dev_feature_flags_subtitle))
+                .setBrowsable(true)
+                .setOnClickListener {
+                    screenManager.push(AutoFeatureFlagsScreen(carContext, settingsManager))
+                }
+                .build()
+        )
+
         ListTemplate.Builder()
             .setSingleList(listBuilder.build())
             .setHeader(

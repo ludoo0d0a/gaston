@@ -17,6 +17,8 @@ interface MapSurfaceOwner {
 object AaSurfaceSession {
     @Volatile var container: SurfaceContainer? = null
     @Volatile var visibleArea: Rect? = null
+    /** Current map screen that owns the AA Surface, if any (for mode swaps from settings). */
+    @Volatile var surfaceOwner: MapSurfaceOwner? = null
 
     fun usableContainer(): SurfaceContainer? =
         container?.takeIf { it.surface?.isValid == true }
