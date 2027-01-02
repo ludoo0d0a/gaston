@@ -135,6 +135,8 @@ describe("buildRadarTiles", () => {
       assert.equal(p2.tiles_upload, 0);
       assert.equal(p2.tiles_unchanged, first.tileCount);
       assert.equal(p2.stable_key_migration, false);
+      assert.equal(p1.manifest_after_cells, true);
+      assert.equal(p2.manifest_after_cells, true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

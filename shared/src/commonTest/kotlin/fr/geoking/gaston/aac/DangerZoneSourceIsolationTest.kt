@@ -279,4 +279,31 @@ class DangerZoneSourceIsolationTest {
         )
         assertEquals(1, luHits[0], "backoff must suppress LU retries")
     }
+
+    @Test
+    fun aac100kmLuSoftFail_doesNotStickOnLaterMetzMapR20() = runBlocking {
+        // AAC alert loop uses 100 km — from Maizières that intersects LU (~27 km).
+        // Map / radar debug then re-queries r=20 without needing a refresh; soft-fail
+        // text must clear so debug does not claim LU was contacted (GAS-39).
+        val luHits = intArrayOf(0)
+        val http = HttpClient(engine(LuMode.GatewayTimeout, luHits, includeThionvilleRadar = false))
+        val lu = LuxembourgRadarsClient(
+            client = http,
+            geoJsonUrl = "https://data.geoportail.lu/radar",
+            requestTimeoutMs = 1_000L,
+        )
+        val (repository, _) = repo(http, lu = lu)
+
+        repository.zonesNear(metzLat, metzLon, radiusKm = 100.0)
+        assertTrue(luHits[0] >= 1, "AAC 100 km must attempt LU from Maizières")
+        assertNotNull(repository.lastRadarSourceError)
+
+        val before = luHits[0]
+        repository.zonesNear(metzLat, metzLon, radiusKm = 20.0)
+        assertEquals(before, luHits[0], "Metz r=20 must not re-hit geoportail when cache holds")
+        assertNull(
+            repository.lastRadarSourceError,
+            "sticky LU timeout must clear on map-radius query that does not contact LU",
+        )
+    }
 }

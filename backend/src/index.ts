@@ -36,6 +36,7 @@ import {
   putR2TileJson,
 } from "./r2Tiles";
 import { assembleFromTiles } from "./radarTileServe";
+import { manifestFallbackVersions } from "./radarTileScheme";
 import {
   cachedFuelFrResponse,
   getFuelFrCellTile,
@@ -248,7 +249,15 @@ async function handleFetch(
     if (etagMatches(request.headers.get("if-none-match"), etag)) {
       return withCors(notModifiedResponse(etag, manifest.version));
     }
-    const tile = await getRadarCellTile(env, manifest.version, cell);
+    // Same fallback chain as assembleFromTiles — without previous_version /
+    // legacy versioned keys, mobile gets 404 for Lorraine while the web map
+    // still assembles corridors (GAS-39).
+    const tile = await getRadarCellTile(
+      env,
+      manifest.version,
+      cell,
+      manifestFallbackVersions(manifest),
+    );
     if (!tile) {
       return withCors(jsonError(404, "no_tile", `No tile for cell ${cell}`));
     }

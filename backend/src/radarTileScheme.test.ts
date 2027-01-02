@@ -10,6 +10,7 @@ import {
   cellKeysForLookup,
   cellObjectKey,
   cellObjectKeyVersioned,
+  manifestFallbackVersions,
   manifestObjectKey,
 } from "./radarTileScheme.ts";
 
@@ -36,5 +37,22 @@ describe("radarTileScheme", () => {
     ]);
     assert.ok(keys.includes("radar-tiles/v2/my58rlrd-tiles/cells/u0srk.json"));
     assert.equal(keys[0], "radar-tiles/v2/cells/u0srk.json");
+  });
+
+  it("manifestFallbackVersions feeds /v1/tiles and assembleFromTiles the same list", () => {
+    assert.deepEqual(
+      manifestFallbackVersions({
+        version: "my5byrvr-tiles",
+        previous_version: "older-tiles",
+      }),
+      ["older-tiles", "my58rlrd-tiles"],
+    );
+    assert.deepEqual(
+      manifestFallbackVersions({
+        version: "my5byrvr-tiles",
+        previous_version: "my58rlrd-tiles",
+      }),
+      ["my58rlrd-tiles"],
+    );
   });
 });

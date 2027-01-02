@@ -81,6 +81,8 @@ class RadarTileRepository(
         var fromNetwork = 0
         var fromCache = 0
         var notModified = 0
+        var missingNoCache = 0
+        var missingWithStale = 0
         val radars = mutableListOf<RadarTileRadar>()
         val approaches = mutableListOf<RadarRoadsApproach>()
         val seenRadar = mutableSetOf<String>()
@@ -119,7 +121,21 @@ class RadarTileRepository(
                         }
                     }
                     is TileCellFetch.Missing -> {
-                        // empty cell — ok
+                        // 404: keep last-good Room tile (any version). Do not treat as a
+                        // confirmed empty cell when we previously had approaches — otherwise
+                        // a hash-diff orphan / missing stable key wipes corridors and the
+                        // enrich path sticky-marks Empty for 6h (GAS-39).
+                        // Do not flip [offline] mid-loop — sibling cells may still 200.
+                        val fallback = cachedForVersion ?: store.getLatest(cell)
+                        if (fallback != null) {
+                            missingWithStale++
+                            fromCache++
+                            usedVersion = fallback.version
+                            mergeJson(fallback.payloadJson, radars, approaches, seenRadar, seenApproach)
+                            oldestFetch = minOfNullable(oldestFetch, fallback.fetchedAtMs)
+                        } else {
+                            missingNoCache++
+                        }
                     }
                     is TileCellFetch.Error -> {
                         lastError = if (fetch.kind == RoadGeometryFailureKind.MalformedKey) {
@@ -154,8 +170,31 @@ class RadarTileRepository(
             }
         }
 
-        if (version != null) {
+        // Only drop older Room versions once every requested cell answered from the
+        // current manifest (network or 304). Wiping after a partial/all-404 pass
+        // deletes the only recovery path for cells still served from stale (GAS-39).
+        val gotCurrentVersionData = fromNetwork + notModified > 0
+        if (version != null && gotCurrentVersionData && missingWithStale == 0) {
             runCatching { store.deleteVersionsOtherThan(version) }
+        }
+
+        // All cells 404'd with no Room fallback — surface a typed miss so enrich
+        // records Failed (30s retry) instead of sticky Empty (6h).
+        if (
+            expanded.isNotEmpty() &&
+            fromNetwork == 0 &&
+            fromCache == 0 &&
+            notModified == 0 &&
+            missingNoCache > 0 &&
+            lastError == null
+        ) {
+            lastError = "tiles_all_missing"
+            lastFailureKind = RoadGeometryFailureKind.Network
+            offline = true
+        } else if (missingWithStale > 0 && fromNetwork == 0 && lastError == null) {
+            lastError = "tiles_404_using_stale_cache"
+            lastFailureKind = RoadGeometryFailureKind.Network
+            offline = true
         }
 
         val selected = selectClosest(radars, latitude, longitude, maxRadars)

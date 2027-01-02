@@ -101,6 +101,12 @@ class DangerZoneRepository(
             cacheCenterLat.isNaN() ||
             haversineKm(latitude, longitude, cacheCenterLat, cacheCenterLon) > cacheRadiusKm * 0.4
 
+        // Soft-fail text is only meaningful for sources contacted on this query.
+        // An AAC 100 km collect near Maizières hits LU (~27 km) and must not leave a
+        // sticky "LuxembourgRadars timeout" on a later map/debug query at r=20 km
+        // that never touches LU (GAS-39 / #461 gate).
+        lastRadarSourceError = null
+
         if (needRefresh) {
             val records = collectRecords(latitude, longitude, radiusKm)
             val fromRadars = records.map { it.toDangerZone() }
