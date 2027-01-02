@@ -1,5 +1,6 @@
 package fr.geoking.gaston.api.radars
 
+import fr.geoking.gaston.parking.ParkingRegion
 import fr.geoking.gaston.poi.AbstractPoiProvider
 import fr.geoking.gaston.poi.MapViewport
 import fr.geoking.gaston.poi.Poi
@@ -18,6 +19,17 @@ class LuxembourgRadarsProvider(
     )
 
     override fun supportedCategories(): Set<PoiCategory> = setOf(PoiCategory.Radar)
+
+    /**
+     * Only query when the search circle (viewport-derived or [defaultRadiusKm])
+     * intersects Luxembourg territory — Metz r=20/25 must not hit geoportail.lu.
+     */
+    override fun shouldQuery(latitude: Double, longitude: Double, viewport: MapViewport?): Boolean {
+        val radius = viewport?.let {
+            radiusKmFromMapViewport(latitude, longitude, it).toDouble().coerceIn(2.0, 100.0)
+        } ?: defaultRadiusKm
+        return ParkingRegion.Luxembourg.intersectsQueryCircle(latitude, longitude, radius)
+    }
 
     override suspend fun search(request: PoiSearchRequest): List<Poi> {
         if (!shouldQuery(request.latitude, request.longitude, request.viewport)) {

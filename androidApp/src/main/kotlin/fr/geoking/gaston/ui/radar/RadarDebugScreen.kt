@@ -7,17 +7,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -114,9 +106,10 @@ internal fun resolveRadarDebugQuery(
     return null
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Suppress("UNUSED_PARAMETER") // onBack: SettingsScreen TopAppBar owns navigation (GAS-37).
 @Composable
 fun RadarDebugScreen(
+    /** Parent [fr.geoking.gaston.ui.SettingsScreen] owns navigation / top bar (GAS-37). */
     onBack: () -> Unit,
     /** Explicit map camera from the screen that opened settings (overrides [LastMapCameraStore]). */
     mapCamera: MapCameraSample? = null,
@@ -131,6 +124,7 @@ fun RadarDebugScreen(
     var snapshot by remember { mutableStateOf<RadarDebugSnapshot?>(null) }
     var queryLabel by remember { mutableStateOf("—") }
     var gpsLabel by remember { mutableStateOf<String?>(null) }
+    var radarSourceError by remember { mutableStateOf<String?>(null) }
 
     // Active query camera: GPS once on open (preserving zoom), then stick unless the user moves it.
     var activeCamera by remember(mapCamera) {
@@ -193,6 +187,7 @@ fun RadarDebugScreen(
                 val zones = runCatching {
                     dangerZoneRepository.zonesNear(query.lat, query.lon, radiusKm = query.radiusKm)
                 }.getOrDefault(emptyList())
+                radarSourceError = dangerZoneRepository.lastRadarSourceError
                 // After GPS initial center we keep a MapCameraSample, so source is "map" with
                 // zoom-derived radius (PR #431). Raw GPS fallback only when no camera exists.
                 snapshot = RadarDebugSnapshotBuilder.build(
@@ -206,6 +201,7 @@ fun RadarDebugScreen(
                 )
             } else {
                 queryLabel = "—"
+                radarSourceError = dangerZoneRepository.lastRadarSourceError
                 snapshot = RadarDebugSnapshotBuilder.build(
                     vehLat = 0.0,
                     vehLon = 0.0,
@@ -220,155 +216,146 @@ fun RadarDebugScreen(
         }
     }
 
-    Scaffold(
-        modifier = Modifier.testTag("radar_debug_screen"),
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.dev_radar_debug_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
-        val snap = snapshot
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                SectionTitle(stringResource(R.string.dev_radar_debug_query))
-                Text(queryLabel, style = MaterialTheme.typography.bodyMedium)
-                gpsLabel?.let { gps ->
-                    Text(
-                        stringResource(R.string.dev_radar_debug_gps_label, gps),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-            }
-            item {
-                SectionTitle(stringResource(R.string.dev_radar_debug_data_status))
-                DataStatusBlock(snap?.dataStatus ?: tileStatus)
-                val corridorUnavailable =
-                    fr.geoking.gaston.radar.RadarCorridorUnavailableUi.debugReasonFr(corridorAvailability)
-                if (corridorUnavailable.isNotBlank()) {
-                    Text(
-                        corridorUnavailable,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-                val corridorNote = snap?.corridorNote
-                if (!corridorNote.isNullOrBlank()) {
-                    Text(
-                        corridorNote,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-            }
-            item {
-                SectionTitle(stringResource(R.string.dev_radar_debug_next))
-                val next = snap?.nextOnApproach
-                if (next == null) {
-                    Text("—", style = MaterialTheme.typography.bodyMedium)
-                } else {
-                    Text(
-                        "${next.id}: ${next.distanceAlongRoadMeters.roundToInt()} m" +
-                            (next.etaSeconds?.let { " · ETA ${it.roundToInt()} s" } ?: "") +
-                            (next.vmaKmH?.let { " · VMA $it" } ?: "") +
-                            " · ${next.currentSpeedKmH.roundToInt()} km/h" +
-                            (next.corridorTier?.let { " · $it" } ?: ""),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
-            item {
-                SectionTitle(stringResource(R.string.dev_radar_debug_nearest_out))
-                val out = snap?.nearestOutOfZone
-                if (out == null) {
-                    Text("—", style = MaterialTheme.typography.bodyMedium)
-                } else {
-                    Text(
-                        "${out.id}: ${out.detail ?: out.reason?.name}" +
-                            (out.offRoadMeters?.let { " · off-road ${it.roundToInt()} m" } ?: "") +
-                            (out.headingDeltaDeg?.let { " · Δh ${it.roundToInt()}°" } ?: ""),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
-            item {
-                SectionTitle(stringResource(R.string.dev_radar_debug_tiers))
-                val t = snap?.tiers
-                if (t == null) {
-                    Text("—", style = MaterialTheme.typography.bodyMedium)
-                } else {
-                    Text(
-                        "radius ${t.zoneRadiusMeters.roundToInt()} m · near ${t.nearMeters.roundToInt()} m" +
-                            " · km ${t.kmRemindersMeters.map { it.roundToInt() }}" +
-                            " · now ${t.currentTier}",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
-            item {
-                SectionTitle(stringResource(R.string.dev_radar_debug_notification))
+    // No nested Scaffold/TopAppBar — SettingsScreen already provides one (GAS-37).
+    val snap = snapshot
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("radar_debug_screen")
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            SectionTitle(stringResource(R.string.dev_radar_debug_query))
+            Text(queryLabel, style = MaterialTheme.typography.bodyMedium)
+            gpsLabel?.let { gps ->
                 Text(
-                    snap?.notification?.summary ?: "—",
+                    stringResource(R.string.dev_radar_debug_gps_label, gps),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+        item {
+            SectionTitle(stringResource(R.string.dev_radar_debug_data_status))
+            DataStatusBlock(snap?.dataStatus ?: tileStatus)
+            radarSourceError?.takeIf { it.isNotBlank() }?.let { srcErr ->
+                Text(
+                    "Source radar: $srcErr",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            val corridorUnavailable =
+                fr.geoking.gaston.radar.RadarCorridorUnavailableUi.debugReasonFr(corridorAvailability)
+            if (corridorUnavailable.isNotBlank()) {
+                Text(
+                    corridorUnavailable,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            val corridorNote = snap?.corridorNote
+            if (!corridorNote.isNullOrBlank()) {
+                Text(
+                    corridorNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+        item {
+            SectionTitle(stringResource(R.string.dev_radar_debug_next))
+            val next = snap?.nextOnApproach
+            if (next == null) {
+                Text("—", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                Text(
+                    "${next.id}: ${next.distanceAlongRoadMeters.roundToInt()} m" +
+                        (next.etaSeconds?.let { " · ETA ${it.roundToInt()} s" } ?: "") +
+                        (next.vmaKmH?.let { " · VMA $it" } ?: "") +
+                        " · ${next.currentSpeedKmH.roundToInt()} km/h" +
+                        (next.corridorTier?.let { " · $it" } ?: ""),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            item {
-                SectionTitle(stringResource(R.string.dev_radar_debug_around))
-                HorizontalDivider()
-                for (row in snap?.around.orEmpty()) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
+        }
+        item {
+            SectionTitle(stringResource(R.string.dev_radar_debug_nearest_out))
+            val out = snap?.nearestOutOfZone
+            if (out == null) {
+                Text("—", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                Text(
+                    "${out.id}: ${out.detail ?: out.reason?.name}" +
+                        (out.offRoadMeters?.let { " · off-road ${it.roundToInt()} m" } ?: "") +
+                        (out.headingDeltaDeg?.let { " · Δh ${it.roundToInt()}°" } ?: ""),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        item {
+            SectionTitle(stringResource(R.string.dev_radar_debug_tiers))
+            val t = snap?.tiers
+            if (t == null) {
+                Text("—", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                Text(
+                    "radius ${t.zoneRadiusMeters.roundToInt()} m · near ${t.nearMeters.roundToInt()} m" +
+                        " · km ${t.kmRemindersMeters.map { it.roundToInt() }}" +
+                        " · now ${t.currentTier}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        item {
+            SectionTitle(stringResource(R.string.dev_radar_debug_notification))
+            Text(
+                snap?.notification?.summary ?: "—",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        item {
+            SectionTitle(stringResource(R.string.dev_radar_debug_around))
+            HorizontalDivider()
+            for (row in snap?.around.orEmpty()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(row.id, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                if (row.inZone) "IN" else "OUT",
-                                color = if (row.inZone) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
+                        Text(row.id, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "${row.distanceMeters.roundToInt()} m" +
-                                (row.bearingDeg?.let { " · brg ${it.roundToInt()}°" } ?: "") +
-                                (row.vmaKmH?.let { " · VMA $it" } ?: "") +
-                                " · ${row.directionLabel}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            row.reason,
-                            style = MaterialTheme.typography.bodySmall,
+                            if (row.inZone) "IN" else "OUT",
+                            color = if (row.inZone) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                         )
                     }
-                    HorizontalDivider()
+                    Text(
+                        "${row.distanceMeters.roundToInt()} m" +
+                            (row.bearingDeg?.let { " · brg ${it.roundToInt()}°" } ?: "") +
+                            (row.vmaKmH?.let { " · VMA $it" } ?: "") +
+                            " · ${row.directionLabel}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        row.reason,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
+                HorizontalDivider()
             }
         }
     }

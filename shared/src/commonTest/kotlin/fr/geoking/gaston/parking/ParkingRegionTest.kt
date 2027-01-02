@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ParkingRegionTest {
 
@@ -99,5 +100,15 @@ class ParkingRegionTest {
         )
         val codes = regions.map { it.countryCode }.toSet()
         assertEquals(setOf("FR", "DE", "LU"), codes)
+    }
+
+    @Test
+    fun intersectsQueryCircle_metzR20_excludesLuxembourg_thionvilleIncludes() {
+        assertFalse(
+            ParkingRegion.Luxembourg.intersectsQueryCircle(49.20944, 6.14553, 20.0),
+        )
+        assertTrue(
+            ParkingRegion.Luxembourg.intersectsQueryCircle(49.36, 6.17, 20.0),
+        )
     }
 }
