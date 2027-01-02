@@ -10,7 +10,7 @@ import fr.geoking.gaston.shared.location.haversineKm
 import kotlin.math.roundToInt
 
 /**
- * Pure snapshot for the radar debug control screen (phone / optional AA).
+ * Pure snapshot for the Debug radar screen (phone / optional AA).
  */
 data class RadarDebugRadarRow(
     val id: String,

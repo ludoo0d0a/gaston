@@ -23,12 +23,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import fr.geoking.gaston.BuildConfig
 import fr.geoking.gaston.R
 import fr.geoking.gaston.SettingsManager
 import fr.geoking.gaston.aac.DangerZoneRepository
 import fr.geoking.gaston.feature.location.LocationHelper
+import fr.geoking.gaston.radar.RadarDebugReport
 import fr.geoking.gaston.radar.RadarDebugSnapshot
 import fr.geoking.gaston.radar.RadarDebugSnapshotBuilder
+import fr.geoking.gaston.radar.WorkerApiKeyStatus
 import fr.geoking.gaston.road.RadarTileDataStatus
 import fr.geoking.gaston.road.RadarTileRepository
 import fr.geoking.gaston.ui.map.LastMapCameraStore
@@ -113,6 +116,8 @@ fun RadarDebugScreen(
     onBack: () -> Unit,
     /** Explicit map camera from the screen that opened settings (overrides [LastMapCameraStore]). */
     mapCamera: MapCameraSample? = null,
+    /** Latest diagnostic report for the parent TopAppBar « Copier » action (GAS-40). */
+    onReportChanged: (RadarDebugReport) -> Unit = {},
     settingsManager: SettingsManager = koinInject(),
     dangerZoneRepository: DangerZoneRepository = koinInject(),
     tileRepository: RadarTileRepository = koinInject(),
@@ -125,6 +130,9 @@ fun RadarDebugScreen(
     var queryLabel by remember { mutableStateOf("—") }
     var gpsLabel by remember { mutableStateOf<String?>(null) }
     var radarSourceError by remember { mutableStateOf<String?>(null) }
+    val workerApiKeyStatus = remember {
+        if (BuildConfig.GASTON_API_KEY.isNotBlank()) WorkerApiKeyStatus.Set else WorkerApiKeyStatus.Missing
+    }
 
     // Active query camera: GPS once on open (preserving zoom), then stick unless the user moves it.
     var activeCamera by remember(mapCamera) {
@@ -216,6 +224,23 @@ fun RadarDebugScreen(
         }
     }
 
+    val corridorUnavailable =
+        fr.geoking.gaston.radar.RadarCorridorUnavailableUi.debugReasonFr(corridorAvailability)
+    LaunchedEffect(snapshot, queryLabel, gpsLabel, radarSourceError, corridorUnavailable, workerApiKeyStatus) {
+        onReportChanged(
+            RadarDebugReport(
+                appVersionName = BuildConfig.VERSION_NAME,
+                appVersionCode = BuildConfig.VERSION_CODE,
+                queryLabel = queryLabel,
+                gpsLabel = gpsLabel,
+                workerApiKeyStatus = workerApiKeyStatus,
+                radarSourceError = radarSourceError,
+                corridorUnavailableReason = corridorUnavailable.takeIf { it.isNotBlank() },
+                snapshot = snapshot,
+            ),
+        )
+    }
+
     // No nested Scaffold/TopAppBar — SettingsScreen already provides one (GAS-37).
     val snap = snapshot
     LazyColumn(
@@ -248,8 +273,6 @@ fun RadarDebugScreen(
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
-            val corridorUnavailable =
-                fr.geoking.gaston.radar.RadarCorridorUnavailableUi.debugReasonFr(corridorAvailability)
             if (corridorUnavailable.isNotBlank()) {
                 Text(
                     corridorUnavailable,
@@ -374,7 +397,7 @@ private fun SectionTitle(text: String) {
 
 @Composable
 private fun DataStatusBlock(status: RadarTileDataStatus) {
-    val apiKeyConfigured = fr.geoking.gaston.BuildConfig.GASTON_API_KEY.isNotBlank()
+    val apiKeyConfigured = BuildConfig.GASTON_API_KEY.isNotBlank()
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             "Worker API key: ${if (apiKeyConfigured) "set" else "MISSING (tiles/corridors disabled)"}",

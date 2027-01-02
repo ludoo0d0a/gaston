@@ -129,7 +129,7 @@ object AutoFeatureFlagsModels {
             FeatureFlag.Key.PHONE_MAP_RASTER -> "Phone Raster"
             FeatureFlag.Key.PHONE_MAP_MAPSFORGE -> "Phone Mapsforge"
             FeatureFlag.Key.PRICE_ESTIMATION -> "Price estimation"
-            FeatureFlag.Key.RADAR_DEBUG -> "Radar debug"
+            FeatureFlag.Key.RADAR_DEBUG -> "Debug radar"
             else -> key.name
                 .lowercase()
                 .split('_')

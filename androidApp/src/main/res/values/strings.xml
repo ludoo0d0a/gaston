@@ -1001,8 +1001,9 @@
     <string name="dev_network_floating_bar">network floating bar</string>
     <string name="dev_debug_grid">debug grid in map</string>
     <string name="dev_test_aa_map_surface">test AA map surface</string>
-    <string name="dev_radar_debug_title">Radar debug control</string>
+    <string name="dev_radar_debug_title">Debug radar</string>
     <string name="dev_radar_debug_subtitle">Around / next / out-of-zone / tiers / tile cache status</string>
+    <string name="dev_radar_debug_copied">Copied</string>
     <string name="dev_radar_debug_query">Map / query position</string>
     <string name="dev_radar_debug_gps_label">GPS: %1$s</string>
     <string name="dev_radar_debug_data_status">Data status</string>

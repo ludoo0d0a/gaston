@@ -1,7 +1,9 @@
 package fr.geoking.gaston.ui
 
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.annotation.StringRes
+import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -60,6 +63,8 @@ import fr.geoking.gaston.poi.isUserSelectablePoiDataSource
 import fr.geoking.gaston.CacheManager
 import fr.geoking.gaston.premium.BillingManager
 import fr.geoking.gaston.premium.PremiumSubscriptionNotice
+import fr.geoking.gaston.radar.RadarDebugReport
+import fr.geoking.gaston.radar.RadarDebugReportFormatter
 import fr.geoking.gaston.update.InAppUpdateHelper
 import fr.geoking.tools.inappupdate.CheckFeedback
 import org.koin.compose.koinInject
@@ -251,11 +256,17 @@ fun SettingsScreen(
 ) {
     val current by settingsManager.settings.collectAsState()
     val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     var screenStack by remember { mutableStateOf(listOf(SettingsScreenPage.Main)) }
     val currentScreen = screenStack.last()
     var showDisclaimer by remember { mutableStateOf(false) }
     // Survives leave/return within Settings: Main is disposed when another page shows.
     val mainMenuScrollState = rememberScrollState()
+    var radarDebugReport by remember { mutableStateOf<RadarDebugReport?>(null) }
+    val radarDebugCopiedLabel = stringResource(R.string.dev_radar_debug_copied)
+    val radarDebugCopyLabel = stringResource(R.string.action_copy)
 
     if (showDisclaimer) {
         DisclaimerDialog(onAccept = { showDisclaimer = false })
@@ -266,6 +277,12 @@ fun SettingsScreen(
         if (stack != null && stack.isNotEmpty()) {
             screenStack = stack
             onInitialRouteConsumed()
+        }
+    }
+
+    LaunchedEffect(currentScreen) {
+        if (currentScreen != SettingsScreenPage.RadarDebug) {
+            radarDebugReport = null
         }
     }
 
@@ -310,6 +327,32 @@ fun SettingsScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
                     }
                 },
+                actions = {
+                    if (currentScreen == SettingsScreenPage.RadarDebug) {
+                        IconButton(
+                            onClick = {
+                                val report = radarDebugReport ?: return@IconButton
+                                val text = RadarDebugReportFormatter.format(report)
+                                scope.launch {
+                                    clipboard.setClipEntry(
+                                        ClipEntry(ClipData.newPlainText("Debug radar", text)),
+                                    )
+                                    // Android 13+ shows its own clipboard confirmation — avoid a duplicate.
+                                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                        snackbarHostState.showSnackbar(radarDebugCopiedLabel)
+                                    }
+                                }
+                            },
+                            enabled = radarDebugReport != null,
+                            modifier = Modifier.testTag("radar_debug_copy"),
+                        ) {
+                            Icon(
+                                Icons.Default.ContentCopy,
+                                contentDescription = radarDebugCopyLabel,
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                     titleContentColor = MaterialTheme.colorScheme.onSurface,
@@ -317,6 +360,7 @@ fun SettingsScreen(
                 )
             )
         },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background
     ) { padding ->
         Box(
@@ -385,6 +429,7 @@ fun SettingsScreen(
                         }
                     },
                     mapCamera = mapCamera,
+                    onReportChanged = { radarDebugReport = it },
                 )
             }
         }
