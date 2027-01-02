@@ -100,18 +100,4 @@ class MapLibreLabelReadabilityTest {
         assertFalse(MapLibreLabelReadability.shouldBoostPlaceTextSize("highway-name-major", 10f))
         assertFalse(MapLibreLabelReadability.shouldBoostPlaceTextSize("place_city", null))
     }
-
-    /**
-     * Real upright-label evidence requires rendering MapLibre at bearings 0/90/180/270
-     * (light + dark) on an emulator or Desktop Head Unit and saving captures as artifacts.
-     * This environment has no /dev/kvm and no DHU — do not claim visual verification here.
-     */
-    @Test
-    fun realRenderCaptures_notAvailableInThisEnvironment() {
-        val hasKvm = java.io.File("/dev/kvm").exists()
-        assertFalse(
-            "No emulator/DHU in this cloud agent; upright-label pixel captures were not produced",
-            hasKvm,
-        )
-    }
 }
