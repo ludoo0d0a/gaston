@@ -44,3 +44,25 @@ export function cellKeysForLookup(
   }
   return keys;
 }
+
+/**
+ * Versions to try after the stable key + current manifest version.
+ * Must stay in sync for `/v1/tiles/{cell}` and assembleFromTiles — mobile used
+ * to omit these and 404 while the public map still resolved Lorraine cells
+ * from `previous_version` (GAS-39).
+ */
+export function manifestFallbackVersions(manifest: {
+  version?: string | null;
+  previous_version?: string | null;
+}): string[] {
+  const current = manifest.version || "";
+  const out: string[] = [];
+  const push = (v: string | null | undefined) => {
+    if (!v || v === current || out.includes(v)) return;
+    out.push(v);
+  };
+  push(manifest.previous_version);
+  // Last known good full publish before stable keys (Metz / Lux empty-map incident).
+  push("my58rlrd-tiles");
+  return out;
+}

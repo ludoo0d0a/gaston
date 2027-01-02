@@ -93,6 +93,8 @@ export function planAndUploadTiles(opts) {
     tiles_upload: toUpload.length,
     tiles_unchanged: unchanged.length,
     class_a_writes_estimate: toUpload.length + 1, // cells + manifest
+    // Contract: cells always before manifest.json (atomic publish for clients).
+    manifest_after_cells: true,
     dry_run: Boolean(opts.dryRun) || opts.upload === false,
   };
 
@@ -100,6 +102,9 @@ export function planAndUploadTiles(opts) {
     return { plan, uploaded: [] };
   }
 
+  // Atomic publish: upload **all** cell objects first, then the manifest.
+  // Never put manifest.json before cells finish — a mid-run crash must leave
+  // the previous manifest pointing at still-reachable tiles (GAS-39).
   const uploaded = [];
   for (const t of toUpload) {
     const localPath = join(outDir, "cells", `${t.cell}.json`);
@@ -109,6 +114,12 @@ export function planAndUploadTiles(opts) {
     const key = cellObjectKey(t.cell);
     wranglerPut(key, localPath, { dryRun: false });
     uploaded.push(key);
+  }
+
+  if (toUpload.length > 0 && uploaded.length !== toUpload.length) {
+    throw new Error(
+      `refusing manifest publish: uploaded ${uploaded.length}/${toUpload.length} cells`,
+    );
   }
 
   const manifestPath = join(outDir, "manifest.json");

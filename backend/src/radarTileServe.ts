@@ -13,7 +13,11 @@ import {
   getRadarTilesManifest,
   type RadarTilesManifest,
 } from "./r2Tiles";
-import { TILE_PRECISION, TILE_SPLIT_PRECISION } from "./radarTileScheme";
+import {
+  TILE_PRECISION,
+  TILE_SPLIT_PRECISION,
+  manifestFallbackVersions,
+} from "./radarTileScheme";
 
 type TileRadar = {
   id: string;
@@ -84,11 +88,7 @@ export async function assembleFromTiles(
   const seenRadar = new Set<string>();
   const seenApproach = new Set<string>();
 
-  const fallbackVersions = [
-    manifest.previous_version,
-    // Last known good full publish before stable keys (Metz/Lux empty-map incident).
-    "my58rlrd-tiles",
-  ].filter((v): v is string => Boolean(v));
+  const fallbackVersions = manifestFallbackVersions(manifest);
 
   const manifestCells = new Set((manifest.tiles || []).map((t) => t.cell));
   let tileHits = 0;

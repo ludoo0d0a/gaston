@@ -95,4 +95,90 @@ class RadarTileRepositoryTest {
         val bundle = repo.fetchAround(49.1, 6.0, 5.0)
         assertTrue(bundle.radars.size <= 200, "got ${bundle.radars.size}")
     }
+
+    @Test
+    fun cell404KeepsStaleRoomApproaches_andDoesNotWipeOldVersion() = runBlocking {
+        val store = InMemoryRadarTileStore()
+        val lat = 49.20942
+        val lon = 6.14550
+        val cell = Geohash.encode(lat, lon, 5)
+        val oldVersion = "good-v1"
+        val newVersion = "my5byrvr-tiles"
+        val payload = """
+            {"cell":"$cell","radars":[{"id":"fr_dz_227674","lat":$lat,"lon":$lon,"vma":50}],
+            "approaches":[{"id":"a1","radar_id":"fr_dz_227674","provider":"osm","provider_feature_id":"w/1",
+            "coordinates":[[${lon - 0.01},${lat - 0.01}],[$lon,$lat]],"direction":"toward_radar"}]}
+        """.trimIndent()
+        for (c in Geohash.cellsAround(lat, lon, 5.0)) {
+            store.put(
+                CachedRadarTile(
+                    cell = c,
+                    version = oldVersion,
+                    etag = """W/"$oldVersion:$c"""",
+                    payloadJson = payload.replace(cell, c),
+                    fetchedAtMs = 1_000L,
+                ),
+            )
+        }
+
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath
+            when {
+                path.endsWith("/v1/tiles/manifest") -> respond(
+                    """{"scheme":"geohash","version":"$newVersion","tiles":[]}""",
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                path.contains("/v1/tiles/") -> respond(
+                    """{"error":{"code":"no_tile"}}""",
+                    HttpStatusCode.NotFound,
+                    headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                else -> respond("{}", HttpStatusCode.NotFound)
+            }
+        }
+        val api = GastonRadarTilesApiClient(HttpClient(engine), "https://example.test", "test-key")
+        val repo = RadarTileRepository(api, store, clockMs = { 50_000L })
+
+        val bundle = repo.fetchAround(lat, lon, radiusKm = 5.0)
+        assertTrue(bundle.approaches.isNotEmpty(), "stale approaches must survive 404")
+        assertTrue(bundle.radars.any { it.id == "fr_dz_227674" })
+        assertEquals("room-cache", bundle.source)
+        assertEquals("tiles_404_using_stale_cache", repo.status.value.lastError)
+        assertTrue(
+            store.getLatest(cell)?.version == oldVersion,
+            "old Room version must not be wiped on all-404",
+        )
+    }
+
+    @Test
+    fun allCells404WithNoCache_marksNetworkErrorNotEmptySuccess() = runBlocking {
+        val store = InMemoryRadarTileStore()
+        val lat = 49.20942
+        val lon = 6.14550
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath
+            when {
+                path.endsWith("/v1/tiles/manifest") -> respond(
+                    """{"scheme":"geohash","version":"orphan-v","tiles":[]}""",
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                path.contains("/v1/tiles/") -> respond(
+                    """{"error":{"code":"no_tile"}}""",
+                    HttpStatusCode.NotFound,
+                    headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                else -> respond("{}", HttpStatusCode.NotFound)
+            }
+        }
+        val api = GastonRadarTilesApiClient(HttpClient(engine), "https://example.test", "test-key")
+        val repo = RadarTileRepository(api, store, clockMs = { 1L })
+
+        val bundle = repo.fetchAround(lat, lon, radiusKm = 5.0)
+        assertTrue(bundle.approaches.isEmpty())
+        assertEquals("empty", bundle.source)
+        assertEquals("tiles_all_missing", repo.status.value.lastError)
+        assertEquals(RoadGeometryFailureKind.Network, repo.status.value.lastFailureKind)
+    }
 }
