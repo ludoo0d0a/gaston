@@ -88,9 +88,9 @@ class TrafficAlertManager(
 
     private fun fireAlert(event: TrafficEvent, thresholdMeters: Double, isDevMode: Boolean) {
         val phrase = TrafficAlertCopy.frAlert(event.severity, thresholdMeters) ?: return
-        val spoken = if (isDevMode) "[Gaston] $phrase" else phrase
+        // Never prefix spoken text with "[Gaston]" — the system / AA already announces the app name.
         audioNotifier.playOkSpeedBeeps(thresholdMeters)
-        audioNotifier.speakPhrase(spoken)
+        audioNotifier.speakPhrase(phrase)
         notificationHelper?.showTrafficAlertNotification(
             message = phrase,
             latitude = event.poiLatitude,

@@ -174,14 +174,14 @@ open class NotificationHelper(private val context: Context) {
         speedLimitKmH: Int?,
         latitude: Double? = null,
         longitude: Double? = null,
-        isDevMode: Boolean = false,
+        @Suppress("UNUSED_PARAMETER") isDevMode: Boolean = false,
     ) {
         if (!canPostNotifications()) return
         val dedupeKey = "entry-${speedLimitKmH ?: 0}"
         if (shouldSuppressDuplicate("danger_zone", dedupeKey)) return
 
-        val baseTitle = context.getString(R.string.notification_danger_zone_title)
-        val title = if (isDevMode) "[Gaston] $baseTitle" else baseTitle
+        // Never prefix titles with "[Gaston]" (AA / notification TTS may announce the app name).
+        val title = context.getString(R.string.notification_danger_zone_title)
         val message = if (speedLimitKmH != null && speedLimitKmH > 0) {
             context.getString(R.string.notification_danger_zone_message_speed, speedLimitKmH)
         } else {
@@ -207,15 +207,14 @@ open class NotificationHelper(private val context: Context) {
         distanceMeters: Double,
         latitude: Double? = null,
         longitude: Double? = null,
-        isDevMode: Boolean = false,
+        @Suppress("UNUSED_PARAMETER") isDevMode: Boolean = false,
     ) {
         if (!canPostNotifications()) return
         val km = (distanceMeters / 1000.0).toInt().coerceAtLeast(1)
         val dedupeKey = "km-$km-${speedLimitKmH ?: 0}"
         if (shouldSuppressDuplicate("danger_zone_km", dedupeKey)) return
 
-        val baseTitle = context.getString(R.string.notification_danger_zone_title)
-        val title = if (isDevMode) "[Gaston] $baseTitle" else baseTitle
+        val title = context.getString(R.string.notification_danger_zone_title)
         val message = if (speedLimitKmH != null && speedLimitKmH > 0) {
             context.getString(R.string.notification_danger_zone_km_message_speed, km, speedLimitKmH)
         } else {
@@ -240,14 +239,13 @@ open class NotificationHelper(private val context: Context) {
         speedLimitKmH: Int?,
         latitude: Double? = null,
         longitude: Double? = null,
-        isDevMode: Boolean = false,
+        @Suppress("UNUSED_PARAMETER") isDevMode: Boolean = false,
     ) {
         if (!canPostNotifications()) return
         val dedupeKey = "near-${speedLimitKmH ?: 0}"
         if (shouldSuppressDuplicate("near_radar", dedupeKey)) return
 
-        val baseTitle = context.getString(R.string.notification_near_radar_title)
-        val title = if (isDevMode) "[Gaston] $baseTitle" else baseTitle
+        val title = context.getString(R.string.notification_near_radar_title)
         val message = if (speedLimitKmH != null && speedLimitKmH > 0) {
             context.getString(R.string.notification_near_radar_message, speedLimitKmH)
         } else {
@@ -269,13 +267,12 @@ open class NotificationHelper(private val context: Context) {
         message: String,
         latitude: Double? = null,
         longitude: Double? = null,
-        isDevMode: Boolean = false,
+        @Suppress("UNUSED_PARAMETER") isDevMode: Boolean = false,
     ) {
         if (!canPostNotifications()) return
         if (shouldSuppressDuplicate("traffic_alert", message)) return
 
-        val baseTitle = context.getString(R.string.notification_traffic_alert_title)
-        val title = if (isDevMode) "[Gaston] $baseTitle" else baseTitle
+        val title = context.getString(R.string.notification_traffic_alert_title)
 
         postAaOnlyHeadsUp(
             notificationId = NOTIFICATION_ID_TRAFFIC_ALERT,
